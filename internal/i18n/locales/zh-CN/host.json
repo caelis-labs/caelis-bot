@@ -1,4 +1,5 @@
 {
+  "profileListChanged": "模型列表已变化，请重新选择。",
   "approvalTitle": "需要你的确认",
   "approvalBody": "点击打开 Caelis Bot，查看操作并作出决定。",
   "scheduledTitle": "提醒",

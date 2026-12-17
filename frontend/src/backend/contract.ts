@@ -310,6 +310,7 @@ export interface RuntimeConfiguration {
   oauthAvailable: boolean;
 }
 export interface RuntimeConfigurationChange {
+  profiles?: Array<string>;
   action: string;
   id: string;
   name: string;
@@ -348,6 +349,8 @@ export interface RuntimeConnectionInput {
   reasoningLevels: Array<string>;
 }
 export interface RuntimeConnectionModel {
+  profile?: string;
+  remote?: string;
   id: string;
   name: string;
   uses: Array<string>;

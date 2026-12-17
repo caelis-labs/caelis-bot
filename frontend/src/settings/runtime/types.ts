@@ -48,7 +48,7 @@ export interface RuntimeSettingsClient {
  saveModel(scope: ModelScope, value: ModelSelection, revision?: string): Promise<void>;
  changeTeam(change: TeamChange, revision: string): Promise<void>;
  removeModel(group: ConnectionGroup, model: ConnectionModel, revision?: string): Promise<void>;
- catalog(kind: ConnectionKind): Promise<ConnectionCatalog>;
+ catalog(kind: ConnectionKind|'installed-agent'): Promise<ConnectionCatalog>;
  apiKeyOptions(provider: string, baseUrl: string): Promise<APIKeyOptions>;
  startConnection(input: ConnectInput, signal: AbortSignal, progress: (flow: ConnectionFlow) => void): Promise<ConnectionFlow>;
  advanceConnection(flow: ConnectionFlow, action: ConnectAction, input: FlowInput, signal: AbortSignal, progress: (flow: ConnectionFlow) => void): Promise<ConnectionFlow>;

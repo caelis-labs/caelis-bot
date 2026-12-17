@@ -109,6 +109,7 @@ func projectRuntimeConfiguration(status wire.AgentBindingStatus, candidates []wi
 		} `json:"provider"`
 		ACP *struct {
 			AgentID string `json:"agent_id"`
+			Remote  string `json:"remote_model_id"`
 		} `json:"acp"`
 	}
 	descriptions := map[string]string{}
@@ -165,55 +166,77 @@ func projectRuntimeConfiguration(status wire.AgentBindingStatus, candidates []wi
 	for _, a := range disconnected.Candidates {
 		agents[value(a.AgentId)] = value(a.Name)
 	}
+	// A provider config may back several independent profiles. Keep the
+	// execution selector separate from the profile used for removal.
+	byConfig := map[string][]string{}
+	for _, target := range status.Targets {
+		id := value(target.Id)
+		if provider := sources[id].Provider; provider != nil && provider.ModelConfigID != "" {
+			byConfig[provider.ModelConfigID] = append(byConfig[provider.ModelConfigID], id)
+		}
+	}
+	seen := map[string]bool{}
 	for _, m := range candidates {
-		groupID, kind, display := "models", "provider", "模型服务"
-		profileID := ""
-		for id, source := range sources {
-			if source.Provider != nil && source.Provider.ModelConfigID == value(m.ModelConfigId) && value(m.ModelConfigId) != "" {
-				profileID = id
-				break
+		configID := value(m.ModelConfigId)
+		ids := byConfig[configID]
+		switch {
+		case sources[m.Value].ACP != nil:
+			ids = []string{m.Value}
+		case len(ids) > 0:
+		case configID != "":
+			ids = []string{"provider:" + strings.ToLower(configID)}
+		default:
+			ids = []string{""}
+		}
+		for _, profileID := range ids {
+			groupID, kind, display := "models", "provider", "模型服务"
+			source := sources[profileID]
+			if source.ACP != nil {
+				groupID = source.ACP.AgentID
+				kind = "agent"
+				display = agents[groupID]
+				if display == "" {
+					display = groupID
+				}
+			} else if prefix, _, ok := strings.Cut(m.Value, "/"); ok {
+				groupID = prefix
+				display = prefix
 			}
-			if source.ACP != nil && id == m.Value {
-				profileID = id
-				break
+			groupKey := kind + ":" + groupID
+			index, ok := groups[groupKey]
+			if !ok {
+				index = len(out.Connections)
+				groups[groupKey] = index
+				out.Connections = append(out.Connections, api.RuntimeConnectionGroup{ID: groupID, Name: display, Kind: kind, Detail: "保存在本机 Caelis", Models: []api.RuntimeConnectionModel{}})
 			}
-		}
-		source := sources[profileID]
-		if source.ACP != nil {
-			groupID = source.ACP.AgentID
-			kind = "agent"
-			display = agents[groupID]
-			if display == "" {
-				display = groupID
+			if profileID != "" && seen[profileID] {
+				continue
 			}
-		} else if prefix, _, ok := strings.Cut(m.Value, "/"); ok {
-			groupID = prefix
-			display = prefix
-		}
-		groupKey := kind + ":" + groupID
-		index, ok := groups[groupKey]
-		if !ok {
-			index = len(out.Connections)
-			groups[groupKey] = index
-			out.Connections = append(out.Connections, api.RuntimeConnectionGroup{ID: groupID, Name: display, Kind: kind, Detail: "保存在本机 Caelis", Models: []api.RuntimeConnectionModel{}})
-		}
-		v := api.RuntimeConnectionModel{ID: m.Value, Name: value(m.Display), Uses: []string{}, Unavailable: value(m.NoAuth)}
-		if v.Name == "" {
-			v.Name = m.Value
-		}
-		if m.ModelSelection != nil && value(m.ModelSelection.Current) {
-			out.Main = api.WorkExecutionSettings{Model: m.Value, Effort: m.ModelSelection.Effort}
-			if value(m.ModelSelection.Fast) {
-				out.Main.ServiceTier = "priority"
+			seen[profileID] = true
+			v := api.RuntimeConnectionModel{Profile: profileID, ID: m.Value, Name: value(m.Display), Uses: []string{}, Unavailable: value(m.NoAuth)}
+			if source.ACP != nil {
+				v.Remote = source.ACP.Remote
+				if v.Remote == "" {
+					v.Remote = "@default"
+				}
 			}
-			v.Uses = append(v.Uses, "Caelis 主模型")
-		}
-		for _, r := range out.Team.Roles {
-			if profileID != "" && r.Selection.Model == profileID {
-				v.Uses = append(v.Uses, r.ID)
+			if v.Name == "" {
+				v.Name = m.Value
 			}
+			if m.ModelSelection != nil && value(m.ModelSelection.Current) {
+				out.Main = api.WorkExecutionSettings{Model: m.Value, Effort: m.ModelSelection.Effort}
+				if value(m.ModelSelection.Fast) {
+					out.Main.ServiceTier = "priority"
+				}
+				v.Uses = append(v.Uses, "Caelis 主模型")
+			}
+			for _, r := range out.Team.Roles {
+				if profileID != "" && r.Selection.Model == profileID {
+					v.Uses = append(v.Uses, r.ID)
+				}
+			}
+			out.Connections[index].Models = append(out.Connections[index].Models, v)
 		}
-		out.Connections[index].Models = append(out.Connections[index].Models, v)
 	}
 	return out
 }
@@ -276,6 +299,9 @@ func ChangeRuntimeConfiguration(ctx context.Context, settings api.RuntimeSetting
 	case "save-set", "apply-set", "delete-set":
 		body = wire.AgentBindingSetRequest{SetName: change.Name, ExpectedRevision: &rev, OperationId: &op}
 		path = "/agents/" + strings.TrimSuffix(change.Action, "-set") + "-binding-set"
+	case "remove-profiles":
+		body = wire.DeleteModelsRequest{ProfileIds: change.Profiles, ExpectedRevision: &rev, OperationId: &op}
+		path = "/configuration/delete-models"
 	case "remove-model":
 		body = wire.DeleteModelRequest{Model: change.ID, ExpectedRevision: &rev, OperationId: &op}
 		path = "/configuration/delete-model"

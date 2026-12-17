@@ -29,7 +29,7 @@ async page => {
  assert(!await dialog.locator('.model-picker-source-actions,.model-picker-refresh,.model-picker-recovery').count(),'healthy model list exposed manual refresh');
  assert((await probes()).every(([,source])=>source==='codex'),'opening the picker loaded other sources');
  assert(await tab('Codex').evaluate(node=>node===document.activeElement),'initial focus did not enter the active provider tab');
- assert(await dialog.getByRole('heading',{name:'Bot 对话'}).count()===1,'accessible dialog title is missing');
+ assert(await dialog.getByRole('heading',{name:'日常对话'}).count()===1,'accessible dialog title is missing');
  assert(await dialog.locator('.runtime-dialog-heading .visually-hidden').count()===1,'title still has a separate visual row');
  assert(await tab('Caelis').count()===1,'Caelis provider did not use the product name');
  assert(await tab('Codex').locator('img').evaluate(img=>img.complete&&img.naturalWidth>0),'bundled Codex icon did not load');

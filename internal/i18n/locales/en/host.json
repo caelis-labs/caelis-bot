@@ -1,4 +1,5 @@
 {
+  "profileListChanged": "The model list changed. Check your selection and try again.",
   "approvalTitle": "Your confirmation is needed",
   "approvalBody": "Open Caelis Bot to review the action and decide.",
   "scheduledTitle": "Reminder",

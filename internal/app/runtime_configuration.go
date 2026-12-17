@@ -33,7 +33,7 @@ func (s *runtimeSetup) ChangeRuntimeConfiguration(ctx context.Context, r api.Run
 }
 func (s *runtimeSetup) changeProfileConfiguration(ctx context.Context, v api.RuntimeSettings, r api.RuntimeConfigurationChange) (api.RuntimeMutationResult, error) {
 	// Destructive connection changes retain the existing Bot admission guard.
-	if r.Action == "remove-model" || r.Action == "disconnect-agent" {
+	if r.Action == "remove-profiles" || r.Action == "remove-model" || r.Action == "disconnect-agent" {
 		if e := s.app.guardRuntimeChange(); e != nil {
 			return api.RuntimeMutationResult{}, e
 		}
@@ -50,13 +50,12 @@ func (s *runtimeSetup) changeProfileConfiguration(ctx context.Context, v api.Run
 		if err != nil {
 			return api.RuntimeMutationResult{}, err
 		}
-		for _, group := range configuration.Connections {
-			for _, model := range group.Models {
-				match := r.Action == "remove-model" && model.ID == r.ID || r.Action == "disconnect-agent" && group.Kind == "agent" && group.ID == r.ID
-				if match && (model.ID == prefs.Model || model.ID == worker.Model) {
-					return api.RuntimeMutationResult{}, errors.New(s.app.text("host.changeBotModelBeforeDisconnect"))
-				}
-			}
+		blocked, err := removalUsesPreferences(configuration, r, prefs, worker)
+		if err != nil {
+			return api.RuntimeMutationResult{Outcome: "conflicted", Message: s.app.text("host.profileListChanged")}, nil
+		}
+		if blocked {
+			return api.RuntimeMutationResult{}, errors.New(s.app.text("host.changeBotModelBeforeDisconnect"))
 		}
 	}
 	return caelis.ChangeRuntimeConfiguration(ctx, v, r)
@@ -99,4 +98,36 @@ func (s *runtimeSetup) WaitRuntimeConnection(ctx context.Context, id string, aft
 }
 func (s *runtimeSetup) CancelRuntimeConnection(ctx context.Context, id string) error {
 	return s.connections.Cancel(ctx, id)
+}
+
+func removalUsesPreferences(configuration api.RuntimeConfiguration, r api.RuntimeConfigurationChange, prefs api.ExecutionSettings, worker api.WorkExecutionSettings) (bool, error) {
+	harness, selector := api.WorkerProfileTarget(worker.Profile)
+	used := func(id string) bool {
+		return id != "" && (id == prefs.Model || id == worker.Model || id == worker.Profile || harness == "caelis" && id == selector)
+	}
+	targets := map[string]bool{}
+	if r.Action == "remove-profiles" {
+		if len(r.Profiles) == 0 || configuration.Revision != r.ExpectedRevision {
+			return false, errors.New("invalid model selection")
+		}
+		for _, id := range r.Profiles {
+			if id == "" || targets[id] {
+				return false, errors.New("invalid model selection")
+			}
+			targets[id] = true
+		}
+	}
+	for _, group := range configuration.Connections {
+		for _, model := range group.Models {
+			match := targets[model.Profile] || r.Action == "remove-model" && model.ID == r.ID || r.Action == "disconnect-agent" && group.Kind == "agent" && group.ID == r.ID
+			delete(targets, model.Profile)
+			if match && (used(model.ID) || used(model.Profile)) {
+				return true, nil
+			}
+		}
+	}
+	if len(targets) > 0 {
+		return false, errors.New("unknown model profile")
+	}
+	return false, nil
 }

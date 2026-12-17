@@ -29,16 +29,10 @@ function FieldHelpTip({label,text}:{label:string;text:string}) {
  return <span className="provider-field-help-wrap"><button type="button" className="provider-field-help" aria-label={label} aria-expanded={open} {...buttonProps} onClick={!nativePopover?()=>setOpen(value=>!value):undefined}>?</button><span id={tipID} role="tooltip" className="provider-field-tooltip" {...tooltipProps} onToggle={event=>setOpen((event.currentTarget as HTMLElement).matches(':popover-open'))}>{text}</span></span>;
 }
 
-function friendlyModel(name:string) {
- const id=name.includes('/')?name.slice(name.lastIndexOf('/')+1):name;
- if(/^gpt-/i.test(id))return id.replace(/^gpt-/i,'GPT-');
- if(/^grok-/i.test(id))return id.replace(/^grok-/i,'Grok ');
- if(/^mimo-/i.test(id))return id.replace(/^mimo-/i,'MiMo-');
- if(/^deepseek-/i.test(id))return id.replace(/^deepseek-/i,'DeepSeek ');
- return id;
-}
+import {friendlyModel,connectedModels} from './model-label';
+import type {RuntimeConnectionGroup} from '../../backend/contract';
 const emptyCatalog: ConnectionCatalog = { choices: [], unavailable: '' };
-export function ConnectionWizard({ client, onClose, onConnected,active=true,inline=false,initialKind='api-key',initialChoice,hideHeader=false,onboarding=false,onBusyChange }: { onboarding?:boolean; onBusyChange?:(busy:boolean)=>void; hideHeader?:boolean; client: RuntimeSettingsClient; onClose: () => void; onConnected: (model?:string, parameters?:ModelSelection) => Promise<void>;active?:boolean;inline?:boolean;initialKind?:ConnectionKind;initialChoice?:string }) {
+export function ConnectionWizard({ groups=[],client, onClose, onConnected,active=true,inline=false,initialKind='api-key',initialChoice,hideHeader=false,onboarding=false,onBusyChange }: { groups?:RuntimeConnectionGroup[];onboarding?:boolean; onBusyChange?:(busy:boolean)=>void; hideHeader?:boolean; client: RuntimeSettingsClient; onClose: () => void; onConnected: (model?:string, parameters?:ModelSelection) => Promise<void>;active?:boolean;inline?:boolean;initialKind?:ConnectionKind;initialChoice?:string }) {
  const { t, date } = useI18n();
  const actionFailed=useEffectEvent(()=>t('runtime.actionFailed'));
  const [edited,setEdited]=useState(false);
@@ -53,6 +47,8 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
  const [optionsFor,setOptionsFor]=useState('');
  const successfulOptions=useRef('');
  const [optionsFailed,setOptionsFailed]=useState(false);
+ const [search,setSearch]=useState('');
+ const [choosing,setChoosing]=useState(false);
  const [catalogAttempt,setCatalogAttempt]=useState(0),[catalogFailed,setCatalogFailed]=useState(false);
  useEffect(()=>{if(flow?.stage==='complete')setEdited(false)},[flow?.stage]);
  const optionsClient=useRef(client);
@@ -66,9 +62,9 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
  useEffect(() => { alive.current = true; return () => { alive.current = false; serial.current++; abort.current?.abort(); }; }, []);
  useEffect(() => {
   let valid = true; const controller=new AbortController();
-  setLoading(true);setCatalogFailed(false);setCatalog(emptyCatalog);setChoice(null);setFlow(null);setAPIKey('');setOptionsFor('');setError('');accountStarted.current=false;
+  setLoading(true);setCatalogFailed(false);setCatalog(emptyCatalog);setChoice(null);setFlow(null);setAPIKey('');setOptionsFor('');setError('');flowStarted.current=false;
   void recoverRead(async()=>{
-   const value=await client.catalog(kind);
+   const value=await client.catalog(inline&&!onboarding&&kind==='agent'?'installed-agent':kind);
    if(value.unavailable||!value.choices.length||initialChoice&&!value.choices.some(c=>c.id===initialChoice))throw new Error('catalog_unavailable');
    return value;
   },controller.signal).then(value=>{
@@ -102,6 +98,21 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
  const multipleModels=builtinProvider||gateway||ollama;
  const localGateway = localMagpie(choice?.id, baseUrl);
  const reuseAuth = options.endpoints.some(endpoint => endpoint.value === baseUrl && endpoint.reuseAuth);
+ const settings=!onboarding;
+ const connected=connectedModels(groups,kind,choice?.id||'',baseUrl);
+ const existing=connected.map(m=>m.model);
+ const withExisting=(items:{model:string;name:string}[])=>[
+  ...connected.filter(m=>kind!=='agent'&&!items.some(item=>item.model===m.model)),...items
+ ];
+ const filter=(m:{model:string;name:string})=>[m.name,m.model].some(v=>v.toLowerCase().includes(search.trim().toLowerCase()));
+ const searchField=settings&&<div className="profile-tools"><input type="search" aria-label={t('settings.modelSearch')} placeholder={t('settings.modelSearch')} value={search} onChange={e=>setSearch(e.target.value)}/></div>;
+ const pickModels=settings&&multipleModels&&choosing;
+ const needsKey=!ollama&&!reuseAuth&&!localGateway&&!apiKey.trim();
+ const readyForModels=!optionsFailed&&!!baseUrl&&safeWebURL(baseUrl)&&!needsKey&&(options.models.length>0||connected.length>0);
+ const validModel=multipleModels
+  ?selectedModels.length>0&&selectedModels.every(id=>!existing.includes(id)&&options.models.some(m=>m.value===id))
+  :!!model.trim();
+
  const select = (value: ConnectChoice) => { setChoice(value); setSelectedModels([]);setCompletedModels([]); setBaseUrl(value.id === 'magpie' ? 'http://127.0.0.1:3425/v1' : ''); setModel(''); setCommand(''); setContextWindow(''); setMaxOutput(''); setImageInput(false); setReasoningLevels(''); setAPIKey(''); setError(''); };
  const observe = (seq: number, update: ConnectionFlow) => {
   if (!alive.current || seq !== serial.current) return;
@@ -137,15 +148,15 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
    }
   } finally { if (alive.current && seq === serial.current) { working.current = false; setBusy(false); } }
  };
- useEffect(()=>{if(flow?.stage==='models'){setAccountModels(flow.models||[]);setModel(current=>flow.models?.some(m=>m.id===current)?current:flow.models?.[0]?.id||'')}},[flow?.stage,flow?.models]);
- const startAccount = useEffectEvent(() => { void run(); });
- const accountStarted = useRef(false);
+ useEffect(()=>{if(flow?.stage==='models'){setAccountModels(flow.models||[]);setModel(current=>flow.models?.some(m=>m.id===current&&!existing.includes(m.id))?current:flow.models?.find(m=>!existing.includes(m.id))?.id||'')}},[flow?.stage,flow?.models]);
+ const startFlow = useEffectEvent(() => { void run(); });
+ const flowStarted = useRef(false);
  useEffect(() => {
-  if (onboarding && kind === 'account' && choice && !loading && !accountStarted.current) {
-   accountStarted.current = true;
-   startAccount();
+  if ((onboarding&&kind==='account'||inline&&!onboarding&&kind==='agent'&&initialChoice) && choice && !loading && !flowStarted.current) {
+   flowStarted.current = true;
+   startFlow();
   }
- }, [onboarding, kind, choice, loading]);
+ }, [onboarding, inline, initialChoice, kind, choice, loading]);
  const selectedID=selectedModels[0]||model;
  const [discoveredParameters,setDiscoveredParameters]=useState<{id:string;value:ModelOption|null}|null>(null);
  const selectedCapability=flow?.models?.find(m=>m.id===selectedID)?.parameters||options.models.find(m=>m.value===selectedID)?.parameters||(discoveredParameters?.id===selectedID?discoveredParameters.value:null);
@@ -166,9 +177,19 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
  },[client,onboarding,choice,baseUrl,selectedID,selectedCapability]);
  const modelParameters=<ModelParameters model={selectedCapability||undefined} value={parameters} disabled={busy||loading||onboarding&&flow?.stage==='complete'} onChange={patch=>setParameters(current=>({...current,...patch}))}/>;
  const parameterControls=modelParameters;
- const finish = async () => { if(onboarding){try{setBusy(true);await onConnected(selectedModels[0]||model,parameters);}catch(e){setError(messageOf(e,actionFailed()));}finally{if(alive.current)setBusy(false);}}else{onClose();await onConnected();} };
+ const finish = async () => {
+  if(onboarding){
+   try{setBusy(true);await onConnected(selectedModels[0]||model,parameters)}
+   catch(e){setError(messageOf(e,actionFailed()))}
+   finally{if(alive.current)setBusy(false)}
+   return;
+  }
+  if(!inline)onClose();
+  if(!inline||flow?.stage==='complete'||completedModels.length)await onConnected();
+  else onClose();
+ };
  const completed = useRef(false);
- useEffect(()=>{if(onboarding&&flow?.stage==='complete'&&!busy&&!completed.current){completed.current=true;void finish();}},[onboarding,flow?.stage,busy]);
+ useEffect(()=>{if((onboarding||inline)&&flow?.stage==='complete'&&!busy&&!completed.current){completed.current=true;void finish();}},[onboarding,inline,flow?.stage,busy]);
  const cancel = async () => {
   if (canceling) return;
   if (!flow?.id || ['complete', 'failed', 'unknown'].includes(flow.stage)) { if(onboarding)onClose();else await finish(); return; }
@@ -180,7 +201,11 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
   finally { if (alive.current) setCanceling(false); }
  };
  const open = async (url: string) => { if (!safeWebURL(url)) { setError(t('connections.invalidUrl')); return; } try { await client.openURL(url); } catch { setError(t('connections.cannotOpenBrowser')); } };
- const close = () => { setAPIKey(''); setCode(''); if (!flow) onClose(); else void cancel(); };
+ const close = () => {
+  if(pickModels&&!flow){setChoosing(false);setSearch('');return}
+  setAPIKey('');setCode('');
+  if(!flow)onClose();else void cancel();
+ };
  const Surface = inline ? SettingsPage : SettingsDialog;
  const authorization=flow&&['authorization','unknown'].includes(flow.stage)?flow.authorization:undefined;
  const oauthPage = onboarding && !!authorization;
@@ -191,11 +216,10 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
  const modelChoices=completing?accountModels:flow?.models;
  if(onboarding&&!flow&&!error&&(!choice&&loading||choice&&kind==='api-key'&&!optionsFor.startsWith(`${choice.id}:`)))return <SetupLoading/>;
  if(onboarding&&kind==='account'&&!catalogFailed&&!error&&(loading||busy&&!flow||flow?.stage==='preparing'))return <SetupLoading/>;
- return <Surface hideHeader={hideHeader} className={`provider-connection${onboarding ? ' onboarding-connection' : ''}${oauthPage ? ' provider-oauth-page' : ''}`} title={onboarding&&choice?<span className="provider-brand-title"><ProviderLogo id={choice.id}/>{providerNames[choice.id]||(choice.id==='custom'?t('runtime.providerCustom'):choice.name)}</span>:(flow&&!['failed','unknown'].includes(flow.stage)?flow.title:'')||((inline&&choice)?providerNames[choice.id]||choice.name:t('connections.addConnection'))} description={inline||flow?.stage==='failed'||flow?.stage==='unknown'||flow?.stage==='complete'?undefined:flow?.message || undefined} busy={busy || canceling} onClose={close}><div data-settings-dirty={edited} onChangeCapture={()=>setEdited(true)}>
-  {inline&&!onboarding&&flow&&!['failed','unknown'].includes(flow.stage)&&<section className="provider-flow-status" role="status"><h3>{flow.title}</h3>{flow.stage!=='complete'&&flow.message&&<p>{flow.message}</p>}</section>}
+ return <Surface hideHeader={hideHeader} className={`provider-connection${onboarding ? ' onboarding-connection' : ''}${oauthPage ? ' provider-oauth-page' : ''}`} title={onboarding&&choice?<span className="provider-brand-title"><ProviderLogo id={choice.id}/>{providerNames[choice.id]||(choice.id==='custom'?t('runtime.providerCustom'):choice.name)}</span>:(flow&&!['failed','unknown'].includes(flow.stage)?flow.title:'')||((inline&&choice)?providerNames[choice.id]||choice.name:t('connections.addConnection'))} description={inline||flow?.stage==='failed'||flow?.stage==='unknown'||flow?.stage==='complete'?undefined:flow?.message || undefined} busy={busy || canceling} onClose={close}><div data-settings-dirty={edited} onChangeCapture={event=>{if(!(event.target instanceof HTMLInputElement&&event.target.type==='search'))setEdited(true)}}>
+  {settings&&inline&&<div className="profile-header"><button className="text-action" disabled={busy||canceling} onClick={close}>‹ {t('settings.setupBack')}</button><strong>{pickModels?t('settings.selectManyModels'):showModels?t('connections.selectModel'):choice?.id==='codex'?(kind==='agent'?'Codex CLI':'ChatGPT'):choice&&(providerNames[choice.id]||choice.name)}</strong></div>}
   {onboarding&&!oauthPage&&flow&&!['preparing','models','complete','failed','unknown'].includes(flow.stage)&&flow.message&&<p className="settings-note" role="status">{flow.message}</p>}
   {(!flow||keepAPIForm) && <>
-   {choice&&!onboarding&&<div className="provider-config-intro">{!onboarding&&<ProviderLogo id={choice.id}/>}<p>{t(onboarding&&kind==='api-key'?(gateway?'runtime.onboardingGatewayIntro':ollama?'runtime.onboardingOllamaIntro':choice.id==='custom'?'runtime.connectCustomIntro':'runtime.onboardingApiIntro'):kind==='agent'?'settings.acpConnectionHint':kind==='account'?(choice.id==='grok'?'runtime.connectGrokIntro':'runtime.connectCodexIntro'):choice.id==='magpie'?'runtime.connectGatewayIntro':choice.id==='ollama'?'runtime.connectOllamaIntro':choice.id==='custom'?'runtime.connectCustomIntro':'runtime.connectApiIntro')}</p></div>}
    {!choice && !inline && <div className="runtime-segments" aria-label={t('connections.connectionTypeAria')}>{(onboarding ? ['api-key','account'] as const : ['api-key','account','agent'] as const).map(value=><button key={value} disabled={busy} aria-pressed={kind===value} onClick={()=>setKind(value)}>{t(value==='api-key'?'connections.modelService':value==='account'?'connections.accountLogin':'connections.externalAgent')}</button>)}</div>}
    {loading && !choice && <p role="status">{t('connections.loadingChoices')}</p>}
 
@@ -203,18 +227,18 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
    {!choice ? <div className="runtime-connect-catalog">{[...catalog.choices].sort((a,b)=>Number(b.id==='magpie')-Number(a.id==='magpie')).map(c => <button key={c.id} disabled={busy} onClick={() => select(c)}><ProviderLogo id={c.id}/><span><strong>{providerNames[c.id] || c.name}</strong>{c.id==='magpie'&&<small>{t('connections.magpieHint')}</small>}</span><SettingsChevron/></button>)}</div> : <>
     {!inline && !initialChoice && <><button className="text-action" disabled={busy} onClick={() => { optionsSerial.current++; setLoading(false); setChoice(null); setAPIKey(''); setError(''); }}>{t('connections.backToChoices')}</button>
     {!onboarding&&<h3 className="runtime-connect-choice">{providerNames[choice.id] || (choice.id==='custom'?t('runtime.providerCustom'):choice.name)}</h3>}</>}
-    {choice.custom && <label className="provider-command">{t('connections.startCommand')}<input disabled={busy} value={command} onChange={e => setCommand(e.target.value)} placeholder={t('connections.startCommandPlaceholder')}/></label>}
+    {choice.custom && kind==='agent' && <label className="provider-command">{t('connections.startCommand')}<input disabled={busy} value={command} onChange={e => setCommand(e.target.value)} placeholder={t('connections.startCommandPlaceholder')}/></label>}
     {onboarding&&kind==='api-key'&&reuseAuth&&<p className="provider-saved-credentials">{t('settings.setupSavedCredentials')}</p>}
     {kind === 'api-key' ? <div className={onboarding?`provider-config-group${choice.id==='custom'?' provider-custom-config':''}`:'provider-settings-config'}>
-     {onboarding&&builtinProvider&&<>
-      {choice.id==='xiaomi'&&<div className="provider-plan-row"><span>{t('runtime.billingMode')}</span><div className="runtime-segments provider-plan-switch" aria-label="MiMo">{options.endpoints.map(endpoint=><button key={endpoint.value} disabled={busy||loading||onboarding&&flow?.stage==='complete'} aria-pressed={baseUrl===endpoint.value} onClick={()=>{setBaseUrl(endpoint.value);setAPIKey('');}}>{/token.plan/i.test(endpoint.value+' '+endpoint.name)?'Token Plan':t('runtime.payAsYouGo')}</button>)}</div></div>}
+     {!pickModels&&builtinProvider&&<>
+      {choice.id==='xiaomi'&&<div className="provider-plan-row"><span>{t('runtime.billingMode')}</span><div className="runtime-segments provider-plan-switch" aria-label="MiMo">{options.endpoints.map(endpoint=><button key={endpoint.value} disabled={busy||loading||onboarding&&flow?.stage==='complete'} aria-pressed={baseUrl===endpoint.value} onClick={()=>{setBaseUrl(endpoint.value);setAPIKey('');setSelectedModels([]);}}>{/token.plan/i.test(endpoint.value+' '+endpoint.name)?'Token Plan':t('runtime.payAsYouGo')}</button>)}</div></div>}
       {!reuseAuth&&<label className="provider-key-row"><span>{t('connections.apiKey')}</span><input aria-label={t('connections.apiKey')} disabled={busy||loading||onboarding&&flow?.stage==='complete'} type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={e=>setAPIKey(e.target.value)} placeholder={t('connections.enterApiKey')}/></label>}
      </>}
 
-     {!builtinProvider&&<label>{t(gateway?'runtime.gatewayAddress':'connections.serviceUrl')}<input type="url" list={endpointListID} disabled={busy} value={baseUrl} onChange={e => { setBaseUrl(e.target.value); setAPIKey(''); setModel('');setSelectedModels([]); }} placeholder="https://api.example.com/v1"/><datalist id={endpointListID}>{options.endpoints.map(endpoint => <option key={endpoint.value} value={endpoint.value}>{endpoint.name}</option>)}</datalist></label>}
-     {onboarding&&multipleModels?<><ModelRows models={options.models.map(m=>({model:m.value,name:friendlyModel(m.name||m.value)}))} value={selectedModels[0]||''} pending={loading} disabled={busy||loading||completing} onSelect={id=>setSelectedModels([id])}/>{parameterControls}</>:multipleModels?<fieldset className="provider-model-list" disabled={busy||loading||onboarding&&flow?.stage==='complete'}><legend>{t(onboarding?'connections.selectModel':'connections.model')}{(options.models.length>0||!loading)&&<span className="provider-model-count">{options.models.length}</span>}</legend><div className="provider-model-scroll">{loading&&!options.models.length?<p role="status">{t('common.loading')}</p>:options.models.map(m=><label key={m.value}><input type={onboarding?"radio":"checkbox"} name={modelListID} checked={selectedModels.includes(m.value)} onChange={e=>setSelectedModels(old=>onboarding?[m.value]:e.target.checked?[...old,m.value]:old.filter(id=>id!==m.value))}/><span>{m.name}</span></label>)}{!loading&&!options.models.length&&<p>{t('runtime.noModelsFound')}</p>}</div></fieldset>:<label>{t('connections.model')}{gateway ? <SettingsSelect centered={onboarding} disabled={busy || loading} value={model} onChange={e=>setModel(e.target.value)}><option value="">{t(loading?'common.loading':'connections.selectModel')}</option>{options.models.map(m=><option key={m.value} value={m.value} title={m.value} data-description={modelDescription(m.parameters?.description,m.value,m.name,friendlyModel(m.name||m.value))}>{onboarding?friendlyModel(m.name||m.value):m.name}</option>)}</SettingsSelect> : <input disabled={busy || loading} value={model} list={modelListID} onChange={e => setModel(e.target.value)} placeholder={t('runtime.modelIdPlaceholder')}/>}<datalist id={modelListID}>{options.models.map(m => <option key={m.value} value={m.value} title={m.value} data-description={modelDescription(m.parameters?.description,m.value,m.name,friendlyModel(m.name||m.value))}>{onboarding?friendlyModel(m.name||m.value):m.name}</option>)}</datalist></label>}
-     {gateway && !onboarding && !optionsFailed && options.models.length>0 && <div className="gateway-catalog-status">{!loading&&!error&&!options.models.length&&<p role="status">{t('connections.gatewayEmpty')}</p>}<button className="text-action" disabled={busy||loading||onboarding&&flow?.stage==='complete'} onClick={()=>setOptionsRefresh(n=>n+1)}>{t('runtime.recheck')}</button></div>}
-     {!(onboarding&&(builtinProvider||reuseAuth))&&!ollama&&(!gateway || !reuseAuth && !localGateway) && <label>{t('connections.apiKey')}{reuseAuth && <small>{t('connections.reuseAuthHint')}</small>}<input disabled={busy} type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={e => setAPIKey(e.target.value)} placeholder={reuseAuth ? t('connections.handledByCaelis') : t('connections.enterApiKey')}/></label>}
+     {!pickModels&&!builtinProvider&&<label>{t(gateway?'runtime.gatewayAddress':'connections.serviceUrl')}<input type="url" list={endpointListID} disabled={busy} value={baseUrl} onChange={e => { setBaseUrl(e.target.value); setAPIKey(''); setModel('');setSelectedModels([]); }} placeholder="https://api.example.com/v1"/><datalist id={endpointListID}>{options.endpoints.map(endpoint => <option key={endpoint.value} value={endpoint.value}>{endpoint.name}</option>)}</datalist></label>}
+     {onboarding&&multipleModels?<><ModelRows models={options.models.map(m=>({model:m.value,name:friendlyModel(m.name||m.value)}))} value={selectedModels[0]||''} pending={loading} disabled={busy||loading||completing} onSelect={id=>setSelectedModels([id])}/>{parameterControls}</>:multipleModels?pickModels&&<>{searchField}<ModelRows models={withExisting(options.models.map(m=>({model:m.value,name:friendlyModel(m.name||m.value)}))).filter(filter)} value="" selected={selectedModels} unavailable={existing} disabled={busy||loading} onSelect={id=>setSelectedModels(old=>old.includes(id)?old.filter(v=>v!==id):[...old,id])}/></>:<label>{t('connections.model')}{gateway ? <SettingsSelect centered={onboarding} disabled={busy || loading} value={model} onChange={e=>setModel(e.target.value)}><option value="">{t(loading?'common.loading':'connections.selectModel')}</option>{options.models.map(m=><option key={m.value} value={m.value} title={m.value} data-description={modelDescription(m.parameters?.description,m.value,m.name,friendlyModel(m.name||m.value))}>{onboarding?friendlyModel(m.name||m.value):m.name}</option>)}</SettingsSelect> : <input disabled={busy || loading} value={model} list={modelListID} onChange={e => setModel(e.target.value)} placeholder={t('runtime.modelIdPlaceholder')}/>}<datalist id={modelListID}>{options.models.map(m => <option key={m.value} value={m.value} title={m.value} data-description={modelDescription(m.parameters?.description,m.value,m.name,friendlyModel(m.name||m.value))}>{onboarding?friendlyModel(m.name||m.value):m.name}</option>)}</datalist></label>}
+     {!pickModels && gateway && !onboarding && !optionsFailed && options.models.length>0 && <div className="gateway-catalog-status">{!loading&&!error&&!options.models.length&&<p role="status">{t('connections.gatewayEmpty')}</p>}<button className="text-action" disabled={busy||loading||onboarding&&flow?.stage==='complete'} onClick={()=>setOptionsRefresh(n=>n+1)}>{t('runtime.recheck')}</button></div>}
+     {!pickModels&&!builtinProvider&&!(onboarding&&reuseAuth)&&!ollama&&(!gateway || !reuseAuth && !localGateway) && <label>{t('connections.apiKey')}{reuseAuth && <small>{t('connections.reuseAuthHint')}</small>}<input disabled={busy} type="password" autoComplete="off" spellCheck={false} value={apiKey} onChange={e => setAPIKey(e.target.value)} placeholder={reuseAuth ? t('connections.handledByCaelis') : t('connections.enterApiKey')}/></label>}
      {choice.id==='custom' && <>
       <label>{t('connections.contextWindowTokens')}<div className="provider-token-field"><input disabled={busy} aria-label={t('connections.contextWindowTokens')} type="number" min="1" step="1" required value={contextWindow} onChange={e=>setContextWindow(e.target.value)} placeholder="131072"/><FieldHelpTip label={t('runtime.contextTokensHelp')} text={t('runtime.contextTokensHelp')}/></div></label>
       <label>{t('connections.maxOutputTokens')}<div className="provider-token-field"><input disabled={busy} aria-label={t('connections.maxOutputTokens')} type="number" min="1" step="1" required value={maxOutput} onChange={e=>setMaxOutput(e.target.value)} placeholder="32768"/><FieldHelpTip label={t('runtime.outputTokensHelp')} text={t('runtime.outputTokensHelp')}/></div></label>
@@ -223,10 +247,19 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
      </>}
 
     </div> : null}
-    {!(onboarding&&kind==='account')&&<div className="setup-end provider-config-footer">{onboarding&&gateway&&!optionsFailed&&options.models.length>0&&<button className="text-action" disabled={busy||loading||onboarding&&flow?.stage==='complete'} onClick={()=>setOptionsRefresh(n=>n+1)}>{t(loading?'common.loading':'runtime.refreshModels')}</button>}{!onboarding&&<button disabled={busy} onClick={close}>{t('common.cancel')}</button>}<SetupButton className="primary" busy={onboarding&&submitting} disabled={busy || loading || !completing && (!detailsReady || (kind === 'api-key' && ((multipleModels ? !selectedModels.length || selectedModels.some(id=>!options.models.some(m=>m.value===id)) : !model.trim()) || !safeWebURL(baseUrl) || (!ollama && !reuseAuth && !localGateway && !apiKey.trim()))))} onClick={() => completing?void finish():void run()}>{!onboarding&&busy ? t('connections.preparing') : kind === 'account' ? t('connections.continueLogin') : kind === 'agent' ? t('connections.checkAgent') : t(onboarding?(reuseAuth?'settings.setupNext':'settings.setupConnectAndContinue'):'connections.connect')}</SetupButton></div>}
+    {!(onboarding&&kind==='account'||settings&&inline&&kind==='agent')&&<div className="setup-end provider-config-footer">
+     {onboarding&&gateway&&!optionsFailed&&options.models.length>0&&<button className="text-action" disabled={busy||loading||completing} onClick={()=>setOptionsRefresh(n=>n+1)}>{t(loading?'common.loading':'runtime.refreshModels')}</button>}
+     {settings&&multipleModels&&!choosing
+      ?<SetupButton className="primary" disabled={busy||loading||!readyForModels} onClick={()=>setChoosing(true)}>{t('settings.setupNext')}</SetupButton>
+      :<SetupButton className="primary" busy={onboarding&&submitting}
+       disabled={busy||loading||!completing&&(!detailsReady||kind==='api-key'&&(!validModel||!safeWebURL(baseUrl)||needsKey))}
+       onClick={()=>completing?void finish():void run()}>
+       {settings&&busy?t('connections.preparing'):kind==='account'?t('connections.continueLogin'):kind==='agent'?t('connections.checkAgent'):t(onboarding?(reuseAuth?'settings.setupNext':'settings.setupConnectAndContinue'):'connections.connect')}
+      </SetupButton>}
+    </div>}
    </>}
   </>}
-  {!onboarding&&!flow&&kind==='account'&&choice&&<p className="provider-account-hint">{t('settings.providerAccountHint')}</p>}
+
   {!onboarding&&completedModels.length>0&&<p className="settings-note" role="status">{t('settings.providerConnectedModels',{models:completedModels.map(id=>options.models.find(m=>m.value===id)?.name||id).join('、')})}</p>}
   {!onboarding&&flow?.stage === 'preparing' && <p className="settings-note" role="status">{t('connections.waitingLocalCaelis')}</p>}
   {flow?.stage === 'launcher' && <><div className="runtime-connect-catalog">{flow.launchers?.map(launcher => <button disabled={busy} key={launcher.id} onClick={() => void run('choose-launcher', { launcher: launcher.id })}><span><strong>{launcher.name || launcher.id}</strong><small>{launcher.description}</small></span><SettingsChevron/></button>)}</div></>}
@@ -253,11 +286,12 @@ export function ConnectionWizard({ client, onClose, onConnected,active=true,inli
    <div className="authorization-secondary"><SetupButton className="text-action" busy={busy} disabled={busy||canceling} onClick={()=>void run('refresh')}>{t('connections.checkAuthStatus')}</SetupButton>
     {flow?.stage!=='unknown'&&<button className="text-action" disabled={canceling} onClick={()=>void cancel()}>{t(canceling?'connections.canceling':'connections.cancelConnection')}</button>}</div>
   </section>}
-  {showModels && <><div className={onboarding?'provider-config-group':undefined}><ModelRows models={(modelChoices||[]).map(m=>({model:m.id,name:kind==='agent'?(m.name||m.id):friendlyModel(m.name||m.id)}))} value={model} disabled={busy||completing} onSelect={setModel}/>{onboarding&&parameterControls}</div><div className="setup-end"><SetupButton className="primary" busy={onboarding&&submitting} disabled={busy || !modelChoices?.some(m => m.id === model)} onClick={() => completing?void finish():void run('connect', { model })}>{t(onboarding?'settings.setupNext':'connections.connectModel')}</SetupButton></div></>}
+  {showModels && <><div className={onboarding?'provider-config-group':undefined}>{searchField}<ModelRows unavailable={existing} models={withExisting((modelChoices||[]).map(m=>({model:m.id,name:kind==='agent'?(m.name||m.id):friendlyModel(m.name||m.id)}))).filter(filter)} value={model} disabled={busy||completing} onSelect={setModel}/>{onboarding&&parameterControls}</div><div className="setup-end"><SetupButton className="primary" busy={onboarding&&submitting} disabled={busy || existing.includes(model) || !modelChoices?.some(m => m.id === model)} onClick={() => completing?void finish():void run('connect', { model })}>{t(onboarding?'settings.setupNext':'connections.connectModel')}</SetupButton></div></>}
 
-  {flow && (!onboarding||flow.stage!=='complete') && ['complete', 'failed', 'unknown'].includes(flow.stage) && <div className="setup-end">{flow.stage === 'unknown' && !authorization && flow.id && <button disabled={busy} onClick={() => void run('refresh')}>{t('connections.reconcileResult')}</button>}<button className={flow.stage === 'complete' ? 'primary' : ''} disabled={busy} onClick={() => void finish()}>{flow.stage === 'complete' ? t('connections.done') : t('connections.closeAndRefresh')}</button></div>}
-  {!onboarding&&!authorization&&flow?.id && !['complete', 'failed', 'unknown'].includes(flow.stage) && <button className="text-action" disabled={canceling} onClick={() => void cancel()}>{canceling ? t('connections.canceling') : t('connections.cancelConnection')}</button>}
-  {!flow&&!loading&&(optionsFailed||gateway&&!!optionsFor&&!options.models.length)&&<div className="gateway-read-notice" role="status">
+  {flow && (!inline||flow.stage!=='complete') && ['complete', 'failed', 'unknown'].includes(flow.stage) && <div className="setup-end">{flow.stage === 'unknown' && !authorization && flow.id && <button disabled={busy} onClick={() => void run('refresh')}>{t('connections.reconcileResult')}</button>}<button className={flow.stage === 'complete' ? 'primary' : ''} disabled={busy} onClick={() => void finish()}>{flow.stage === 'complete' ? t('connections.done') : t('connections.closeAndRefresh')}</button></div>}
+  {!inline&&!onboarding&&!authorization&&flow?.id && !['complete', 'failed', 'unknown'].includes(flow.stage) && <button className="text-action" disabled={canceling} onClick={() => void cancel()}>{canceling ? t('connections.canceling') : t('connections.cancelConnection')}</button>}
+  {settings&&builtinProvider&&!loading&&!flow&&!optionsFailed&&!options.models.length&&!existing.length&&<p className="settings-note">{t('runtime.noModelsFound')}</p>}
+  {!flow&&!loading&&!pickModels&&(optionsFailed||gateway&&!!optionsFor&&!options.models.length&&!existing.length)&&<div className="gateway-read-notice" role="status">
    <p>{t(optionsFailed?'connections.gatewayUnavailable':'connections.gatewayNoModels')}{isWebSurface()&&gateway&&localGateway&&<> {t('connections.gatewayServerAddress')}</>}</p>
    <button type="button" onClick={()=>setOptionsRefresh(n=>n+1)}>{t('settings.runtimeTryAgain')}</button>
   </div>}

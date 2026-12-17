@@ -181,9 +181,18 @@ func (s *Connections) lookup(id string) (*connectionFlow, error) {
 	}
 	return f, nil
 }
+
+// connect-options also includes providers and arbitrary commands. Neither is
+// evidence that an ACP launcher exists on this Host.
+func installedAdapter(option string) (string, bool) {
+	raw, ok := strings.CutPrefix(option, "acp:")
+	id, launcher, _ := strings.Cut(raw, ":")
+	return id, ok && id != "" && id != "custom" && (launcher == "hosted" || launcher == "installed")
+}
+
 func ConnectionCatalog(ctx context.Context, settings api.RuntimeSettings, kind string) (api.RuntimeConnectionCatalog, error) {
 	out := api.RuntimeConnectionCatalog{Choices: []api.RuntimeConnectChoice{}}
-	command := map[string]string{"account": "connect-provider-account", "api-key": "connect-provider-api-key", "agent": "connect-acp-agent"}[kind]
+	command := map[string]string{"account": "connect-provider-account", "api-key": "connect-provider-api-key", "agent": "connect-acp-agent", "installed-agent": "connect-options"}[kind]
 	if command == "" {
 		return out, errors.New("不支持的连接类型")
 	}
@@ -213,11 +222,21 @@ func ConnectionCatalog(ctx context.Context, settings api.RuntimeSettings, kind s
 		return out, err
 	}
 	for _, choice := range candidates {
+		if kind == "installed-agent" {
+			id, ok := installedAdapter(choice.Value)
+			if !ok {
+				continue
+			}
+			choice.Value = id
+		}
 		out.Choices = append(out.Choices, api.RuntimeConnectChoice{ID: choice.Value, Name: value(choice.Display), Description: value(choice.Detail), Custom: kind == "agent" && choice.Value == "custom"})
 	}
 	return out, nil
 }
 func (s *Connections) Start(ctx context.Context, settings api.RuntimeSettings, input api.RuntimeConnectionInput) (api.RuntimeFlow, error) {
+	if input.Kind == "installed-agent" {
+		return api.RuntimeFlow{}, errors.New("不支持的连接类型")
+	}
 	catalog, err := ConnectionCatalog(ctx, settings, input.Kind)
 	if err != nil {
 		return api.RuntimeFlow{}, err
