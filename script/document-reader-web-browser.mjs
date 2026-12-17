@@ -27,8 +27,15 @@ async (page,code)=>{
   check(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'dialog overflow');
   await page.screenshot({path:out+'/web-'+width+'.png',animations:'disabled'});
  }
- await dialog.locator('.reader-bar button').nth(1).click();
- await dialog.locator('.reader-source').waitFor();
+ check(!await dialog.locator('.reader-bar,.reader-source').count(),'HTML toolbar');
+ await close();
+ await open('interactive.htm');
+ await report.getByText('Bravo',{exact:true}).click();
+ await report.locator('dialog[open]').waitFor();
+ check(await report.locator('dialog p').textContent()==='Bravo','inline handler');
+ await report.getByText('Close',{exact:true}).click();
+ await report.locator('dialog[open]').waitFor({state:'hidden'});
+ await dialog.getByRole('heading').first().click();
  await close();
  await open('rows.csv');
  check(await dialog.locator('tbody tr').count()===3,'table rows');
@@ -39,6 +46,6 @@ async (page,code)=>{
  await open('trend.png');
  await dialog.locator('img').evaluate(el=>el.decode());
  await close();
- check(!errors.length&&reads.length===4&&reads.every(code=>code===200),JSON.stringify({errors,reads}));
+ check(!errors.length&&reads.length===5&&reads.every(code=>code===200),JSON.stringify({errors,reads}));
  return {engine,reads,errors};
 }

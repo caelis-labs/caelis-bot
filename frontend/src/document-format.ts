@@ -7,33 +7,6 @@ export const canOpenExternally=(name:string)=>/\.(md|markdown|txt|log|json|csv|t
 
 export type DocumentPreview={text:string;truncated:boolean;kind?:string;data?:string;size?:number};
 
-// Parse in inert template content. Never attach source nodes to the host
-// document. Only static HTML and inline raster images enter the opaque frame.
-const tags=new Set('main header footer section article aside nav div span p a h1 h2 h3 h4 h5 h6 em i strong b u s code pre kbd blockquote cite small sup sub mark time abbr ul ol li dl dt dd table thead tbody tfoot tr th td caption colgroup col figure figcaption img br hr details summary style address q del ins samp var wbr ruby rt bdi bdo'.split(' '));
-const attributes=new Set('class id title lang dir style width height alt colspan rowspan scope span start type open role'.split(' '));
-const inlineRaster=/^data:image\/(?:png|jpeg|gif|webp);base64,[a-z\d+\/=\s]+$/i;
-const unsafeStyle=/@import|url\s*\(|image-set\s*\(|\\/i;
-const policy="default-src 'none'; script-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'; frame-src 'none'; connect-src 'none'";
-export function staticReport(source:string) {
- const template=document.createElement('template');
- template.innerHTML=source;
- const elements=template.content.querySelectorAll('*');
- if(elements.length>80000)return '';
- for(const el of elements){
-  if(el.namespaceURI!=='http://www.w3.org/1999/xhtml'||!tags.has(el.localName)){
-   el.remove();continue;
-  }
-  if(el.localName==='style'&&unsafeStyle.test(el.textContent??'')){el.remove();continue;}
-  for(const {name,value} of Array.from(el.attributes)){
-   if(el.localName==='img'&&name==='src'&&inlineRaster.test(value))continue;
-   if(!attributes.has(name)||name==='style'&&unsafeStyle.test(value))el.removeAttribute(name);
-  }
- }
- return '<!doctype html><html><head><meta http-equiv="Content-Security-Policy" content="'+policy+'">'+
-  '<meta name="referrer" content="no-referrer"><style>img{max-width:100%;height:auto}body{overflow-wrap:anywhere}</style></head><body>'+
-  template.innerHTML+'</body></html>';
-}
-
 // A bounded table preview. Quoted delimiters, CRLF, double quotes and
 // embedded newlines stay in their own cell. The source remains selectable.
 export function delimitedTable(source:string,delimiter:string) {

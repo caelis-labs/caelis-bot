@@ -130,6 +130,27 @@ func TestDocumentReader(t *testing.T) {
 	if _, err := s.PreviewLocalDocument(local); err == nil {
 		t.Fatal("stale local selection")
 	}
+	preview("interactive.htm", []byte(`<!doctype html>
+<style>body{font:18px system-ui;margin:28px}button{font:inherit;padding:8px 18px;margin:10px}</style>
+<h1>Reading list</h1><input id="filter" type="search"><div id="list"></div>
+<dialog id="detail"><p></p><form method="dialog"><button>Close</button></form></dialog>
+<script>
+const byId = id => document.getElementById(id);
+const rows = ['Alpha', 'Bravo', 'Charlie'];
+let selected = localStorage.getItem('selection');
+function render() {
+  byId('list').innerHTML = rows.filter(label => label.includes(byId('filter').value))
+    .map(label => '<button onclick="selectRow(this.textContent)">' + label + '</button>').join('');
+}
+function selectRow(label) {
+  localStorage.setItem('selection', label);
+  document.querySelector('#detail p').textContent = localStorage.getItem('selection');
+  byId('detail').showModal();
+}
+byId('filter').oninput = render;
+document.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); selectRow('Keyboard'); } });
+if (selected === null) render();
+</script>`), "html")
 	preview("notes.md", []byte("# 季度数据\n\n**共 366 条**\n\n![blocked](https://example.invalid/out)"), "markdown")
 	preview("settings.toml", []byte("quarter = 3\nreports = true"), "text")
 	preview("index.ts", []byte("export const quarter = 3;"), "text")
@@ -162,7 +183,7 @@ func TestDocumentReader(t *testing.T) {
 		}
 	}
 	if root := os.Getenv("BOT_READER_PROFILE"); root != "" {
-		for _, name := range []string{"REPORT.html", "pages.pdf", "trend.png", "rows.csv"} {
+		for _, name := range []string{"REPORT.html", "interactive.htm", "pages.pdf", "trend.png", "rows.csv"} {
 			data := []byte(samples[name].Text)
 			if embedded := samples[name].Data; embedded != "" {
 				_, raw, _ := strings.Cut(embedded, ",")

@@ -1,8 +1,9 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {useI18n} from './i18n';
-import {delimitedTable,staticReport,type DocumentPreview} from './document-format';
+import {delimitedTable,type DocumentPreview} from './document-format';
+import {prepareReport} from './html-reader/markup';
 import './styles/document-reader.css';
 
 function PageControls({page,total,select}:{page:number;total:number;select:(page:number)=>void}){
@@ -66,25 +67,46 @@ function Source({text}:{text:string}){
  </>;
 }
 
+// The opaque frame supplies a one-use channel before any guest code runs.
+// Bind it to this document and window. A later navigation must never receive
+// the preview bytes, even if it replaces the browsing context before delivery.
+function InteractiveReport({name,text}:{name:string;text:string}){
+ const frame=useRef<HTMLIFrameElement>(null);
+ const token=useMemo(()=>crypto.getRandomValues(new Uint32Array(4)).join('-'),[text]);
+ useLayoutEffect(()=>{
+  function ready(event:MessageEvent){
+   if(event.source!==frame.current?.contentWindow||event.origin!=='null'||event.data!==token||event.ports.length!==1)return;
+   window.removeEventListener('message',ready);
+   const [port]=event.ports;
+   port.postMessage(text);
+   port.close();
+  }
+  window.addEventListener('message',ready);
+  return ()=>window.removeEventListener('message',ready);
+ },[token,text]);
+ return <iframe key={token} ref={frame} className="reader-html" title={name} sandbox="allow-scripts"
+  referrerPolicy="no-referrer" src={'./reader.html#'+token}/>;
+}
+
 export function DocumentReader({preview,name}:{preview:DocumentPreview;name:string}){
  const {t}=useI18n();
  const [source,setSource]=useState(false);
  const {kind,text,truncated}=preview;
  const html=kind==='html',markdown=kind==='markdown',table=kind==='csv'||kind==='tsv';
- const report=useMemo(()=>html&&!truncated?staticReport(text):'', [html,truncated,text]);
+ const report=useMemo(()=>html&&!truncated?prepareReport(text):null, [html,truncated,text]);
  const grid=useMemo(()=>table?delimitedTable(text,kind==='tsv'?'\t':','):null,[table,text,kind]);
  const tooLarge=truncated&&!!(html||kind==='image'||kind==='pdf')||html&&!report;
- const toggle=!tooLarge&&(html||markdown||table);
+ const toggle=!tooLarge&&(markdown||table);
  return <div className="document-reader">
   {toggle&&<div className="reader-bar">
    <button type="button" aria-pressed={!source} onClick={()=>setSource(false)}>{t('chat.readerPreview')}</button>
    <button type="button" aria-pressed={source} onClick={()=>setSource(true)}>{t('chat.readerSource')}</button>
-   {html&&<small>{t('chat.readerIsolated')}</small>}
   </div>}
   {kind==='office'&&<p className="reader-note">{t('chat.readerOffice')}</p>}
   {(truncated||tooLarge||grid?.limited&&!source)&&<p className="reader-note" role="status">{t(tooLarge?'chat.readerLimit':truncated?'chat.artifactPreviewTruncated':'chat.readerTableLimit')}</p>}
   {tooLarge&&!text?null:source||tooLarge?<Source text={text}/>:
-   html?<iframe className="reader-html" title={name} sandbox="" referrerPolicy="no-referrer" srcDoc={report}/>:
+   report?.interactive?<InteractiveReport name={name} text={text}/>:
+   report?<iframe className="reader-html" title={name} sandbox="" referrerPolicy="no-referrer" srcDoc={report.page}/>:
    markdown?<article className="artifact-preview-markdown markdown-body reader-scroll"><Markdown skipHtml remarkPlugins={[remarkGfm]} components={{
     a:({children})=><span>{children}</span>,img:({alt})=><span>{alt??''}</span>,
    }}>{text}</Markdown></article>:

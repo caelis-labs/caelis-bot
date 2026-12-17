@@ -13,7 +13,6 @@
 }
 .document-reader .reader-bar button:is(:hover,[aria-pressed="true"]){background:var(--caelis-hover);color:var(--ink)}
 .reader-bar button:disabled {opacity:.4;cursor:default}
-.reader-bar small{margin-inline-start:auto;font-size:12px}
 .reader-note{margin:0;color:var(--muted);padding:10px 16px;font-size:13px}
 .reader-html,.reader-scroll,.reader-media,.reader-source {flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
 .reader-html{border:0;width:100%;background:white;color-scheme:light}
