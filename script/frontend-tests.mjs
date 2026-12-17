@@ -23,6 +23,7 @@ export const frontendTests = [
   'script/connections-loader.test.mjs',
   'script/context-navigation.test.mjs',
   'script/composer-document.test.mjs',
+  'script/document-reader.test.mjs',
   'script/ambient-placeholder.test.mjs',
   'script/attachment-menu.test.mjs',
   'script/codex-runtime-panel.test.mjs',

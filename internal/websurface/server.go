@@ -177,6 +177,12 @@ func New(config Config, services Services, assets fs.FS) (*Server, error) {
 			_, _ = w.Write(body)
 			return
 		}
+		if r.URL.Path == "/reader.html" {
+			// Only the bundled, hash-pinned reader may be embedded by our UI.
+			// Its own CSP denies network access. Keep the main app CSP intact.
+			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+			w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'; sandbox allow-scripts; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
+		}
 		files.ServeHTTP(w, r)
 	})
 	s.workers.Add(2)

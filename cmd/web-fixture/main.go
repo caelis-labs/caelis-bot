@@ -137,7 +137,7 @@ func (e *engine) Decide(_ context.Context, d api.Decision) error {
 func (e *engine) Artifact(id string) (string, error) {
 	if e.reader {
 		switch id {
-		case "REPORT.html", "pages.pdf", "rows.csv", "trend.png":
+		case "REPORT.html", "interactive.htm", "pages.pdf", "rows.csv", "trend.png":
 			return filepath.Join(e.root, id), nil
 		}
 	}
@@ -271,7 +271,7 @@ func main() {
 	if *reader {
 		e.reader = true
 		message := api.Item{ID: "reader", TurnKey: "reader", Kind: "assistant", Status: "completed", Text: "Quarterly report"}
-		for _, name := range []string{"REPORT.html", "rows.csv", "pages.pdf", "trend.png"} {
+		for _, name := range []string{"REPORT.html", "interactive.htm", "rows.csv", "pages.pdf", "trend.png"} {
 			message.Artifacts = append(message.Artifacts, api.Artifact{ID: name, Name: name})
 		}
 		e.state.Items = []api.Item{message}
