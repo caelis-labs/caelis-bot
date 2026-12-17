@@ -8,7 +8,7 @@ The production hair stays intact.
 
 ![Front, back and both sides](review/turnaround.png)
 
-[Obliques and back construction](review/quarters.png) · [Details](review/details.png) · [Desktop sizes](review/desktop.png) · [Action poses](review/motion.png)
+[Obliques and back construction](review/quarters.png) · [Details](review/details.png) · [Desktop sizes](review/desktop.png) · [Action poses](review/motion.png) · [Interrupted actions](review/transitions.png)
 
 ![Idle, drowsy, sleeping, waking and working](review/night.png)
 
@@ -80,22 +80,31 @@ node script/asset-pack.mjs verify
 The browser checks use Playwright and an installed Chromium. Set
 `PLAYWRIGHT_MODULE` to the absolute path of Playwright's `index.mjs`
 if installed separately and `CHROME_CHANNEL=chrome` for an installed Chrome.
-No bridge or model service is contacted. Run the following after the export
-comparison. They read the checked-in GLBs and write to the specified folders.
+No bridge or model service is contacted. Run the following checks in Bash after
+comparing the exports. They read the checked-in GLBs and write only to the
+specified folders. The two action sheets are `witch-standard/motion.png`
+and `witch-transitions/motion.png`.
 
 ```sh
 node "$d/render.mjs" plates "$out/plates"
 node "$d/render.mjs" portraits "$out/portraits"
-node "$d/render.mjs" motion "$out/witch"
-node "$d/render.mjs" sleeves "$out/witch"
-node "$d/render.mjs" motion "$out/sage" --sage
-for variant in witch sage; do
-  file="$scene"
-  if [ "$variant" = sage ]; then file=art/caelis/shipped-sage-dress.blend; fi
-  blender -b --factory-startup --disable-autoexec "$file" --python-exit-code 1 \
-    --python "$d/measure-fit.py" -- "$out/$variant/frames.json" "$out/$variant/contact.json"
+for suite in standard transitions; do
+  for variant in witch sage; do
+    file="$scene"
+    flags=()
+    run="$out/$variant-$suite"
+    if [ "$suite" = transitions ]; then flags+=(--transitions); fi
+    if [ "$variant" = sage ]; then
+      file=art/caelis/shipped-sage-dress.blend
+      flags+=(--sage)
+    fi
+    node "$d/render.mjs" motion "$run" "${flags[@]}"
+    blender -b --factory-startup --disable-autoexec "$file" --python-exit-code 1 \
+      --python "$d/measure-fit.py" -- "$run/frames.json" "$run/contact.json"
+    if [ "$variant" = sage ]; then flags+=(--cuff-control); fi
+    node "$d/render.mjs" sleeves "$run" "${flags[@]}"
+  done
 done
-node "$d/render.mjs" sleeves "$out/sage" --sage --cuff-control
 for engine in chrome webkit; do
   for caseName in clock settings cycles rest quiet masks masks-quiet stale failure corrupt cold; do
     node script/night-rest-browser.mjs "$caseName" "$out/$engine-$caseName" "$engine"
@@ -116,7 +125,11 @@ Atlas encoding and type on review sheets can vary by browser and platform.
 ## Interpreting the probes
 
 - The motion run drives the app's actor and desktop projection at 30 Hz
-  through 32 staged episodes (3,735 frames). It measures deformed mesh bounds
+  through 32 staged episodes (3,735 frames). A further 12 [transition
+  sequences](transitions.js) cover 3,720 frames of interruptions, including
+  a drag mid-stretch and a request during a nap. The transition runs keep
+  the same actor and spring state throughout each sequence.
+  The probe measures deformed mesh bounds
   against the original foot anchor and records all joint transforms. The
   skinning probe applies these matrices to Blender vertices and checks
   mesh pairs, including the lower hair, cuffs and sock frills. Both outfits
@@ -128,7 +141,11 @@ Atlas encoding and type on review sheets can vary by browser and platform.
 - A bent elbow can touch the inside of the sleeve. The separate visibility
   check marks arm skin in bind coordinates, verifies a positive control
   with clothing hidden, then checks six views at 315 × 420 every sixth frame
-  plus the selected poses and endpoints. It requires zero exposed arm pixels
+  (every second frame in transitions) plus selected poses and endpoints.
+  With multisampling, centroid interpolation keeps the bind position inside
+  the covered triangle. At a fingertip the pixel center can fall outside a
+  narrow triangle and extrapolate back into the arm. Across all 15,408
+  sampled projections per outfit the test requires zero exposed arm pixels
   for Star Witch. On the original dress, `--sage` alone will report visible
   wrist skin through the open cuffs. The optional `--cuff-control` test
   temporarily covers exactly those openings with the rim coordinates

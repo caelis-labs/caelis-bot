@@ -4,6 +4,7 @@ import {
  Box3,BufferGeometry,DoubleSide,Float32BufferAttribute,MeshBasicMaterial,
  OrthographicCamera,Scene,SkinnedMesh,Uint16BufferAttribute,WebGLRenderer,
 } from 'three';
+import {transitionEpisodes,transitionTake} from './transitions';
 import {installTransport} from '../../../frontend/src/transport';
 import {characterProfile} from '../../../frontend/src/character/profile';
 import {CharacterMotion} from '../../../frontend/src/character/character-motion';
@@ -12,7 +13,7 @@ import {loadCharacter} from '../../../frontend/src/character/load';
 
 const w=315,h=420,half=1.05,bottom=-2.8*44/240,top=bottom+2.8;
 // Action, duration, sample time for each contact sheet tile.
-const episodes=[
+const singleEpisodes=[
  ['idle',4,1.1],['working',4,2.65],['attention',1.5,.65],['nod',.9,.40],
  ['celebrate',1.6,.81],['wave',2.4,1.02],['think',4.8,2.2],['ask',2.8,1.46],
  ['stretch',8,4.05],['drag-left',1.6,.94],['drag-right',1.6,1.15],['waiting',4.3,2.9],
@@ -65,9 +66,12 @@ function sleeveTest(root,renderer,scene,camera,rings){
  // hands) red. The dark occluders still participate in normal depth tests.
  const blocked=new MeshBasicMaterial({color:0x111111,side:DoubleSide});
  const mask=new MeshBasicMaterial({color:0xff0000,side:DoubleSide});
+ // At MSAA edges the pixel center can be outside a narrow finger. Sample
+ // inside the covered triangle to avoid extrapolating a finger into the
+ // arm range. Keep the positive control and zero-pixel requirement.
  mask.onBeforeCompile=shader=>{
-  shader.vertexShader='varying vec3 bindPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n bindPos=position;');
-  shader.fragmentShader='varying vec3 bindPos;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',
+  shader.vertexShader='centroid varying vec3 bindPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n bindPos=position;');
+  shader.fragmentShader='centroid varying vec3 bindPos;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',
    '#include <opaque_fragment>\n float x=abs(bindPos.x); gl_FragColor=vec4(bindPos.y>.66 && bindPos.y<.985 && x>.092&&x<.398 ? vec3(1.,0.,0.):vec3(0.,.2,.35),1.);');
  };
  if(rings)capOpenCuffs(root,blocked,rings);
@@ -115,7 +119,26 @@ function sleeveTest(root,renderer,scene,camera,rings){
  };
 }
 
-export async function render(data,preview,mode,sage,rings){
+function singleTake(name,motion){
+ const activity=['working','waiting','dreaming'].includes(name)?name:'idle';
+ motion.setActivity(activity,true);
+ if(['nod','celebrate','attention'].includes(name))motion.react(name);
+ if(['wave','think','ask'].includes(name))motion.preview('near',name,activity);
+ if(['stretch','weight_shift','plane_care','plane_play','observe'].includes(name))motion.preview('idle',name,activity);
+ if(name.startsWith('far-'))motion.preview('idle','observe',activity);
+ return i=>{
+  const context=contextAt(name,i);
+  if(context)motion.contextChanged(context);
+  const sleep=name==='asleep'||name==='still'||name==='waking'&&i<=38?1:name==='drowsy'?.7:0;
+  // A reduced nap is one static frame. Repeat its readback, never the
+  // overlay itself, until the first wake event.
+  if(name!=='still'||i===1)motion.update(1/30,i*1000/30,activity,context,sleep);
+ };
+}
+
+export async function render(data,preview,{mode,sage,rings,transitions}){
+ const episodes=transitions?transitionEpisodes:singleEpisodes;
+ const sampleEvery=transitions?2:6;
  installTransport(async(_service,method)=>{if(method==='LaunchPlane')return false;throw Error('Unexpected call '+method);});
  const sleeves=mode==='sleeves',url=URL.createObjectURL(new Blob([data]));
  const source={...characterSource(sage?defaultCharacterKey:starWitchKey,''),url};
@@ -154,12 +177,7 @@ export async function render(data,preview,mode,sage,rings){
    if(!samples.seams.length)throw Error('No sleeve fit');
   }
   if(scene.children.length!==2)throw Error('Missing prop');
-  const activity=['working','waiting','dreaming'].includes(name)?name:'idle';
-  motion.setActivity(activity,true);
-  if(['nod','celebrate','attention'].includes(name))motion.react(name);
-  if(['wave','think','ask'].includes(name))motion.preview('near',name,activity);
-  if(['stretch','weight_shift','plane_care','plane_play','observe'].includes(name))motion.preview('idle',name,activity);
-  if(name.startsWith('far-'))motion.preview('idle','observe',activity);
+  const advance=transitions?transitionTake(name,motion):singleTake(name,motion);
   const lights=sleeves?undefined:characterProfile(renderer,scene,root,true);
   const test=sleeves?sleeveTest(root,renderer,scene,camera,rings):undefined;
   const frames=Math.round(duration*30),peakFrame=Math.round(peak*30);
@@ -168,15 +186,10 @@ export async function render(data,preview,mode,sage,rings){
   samples.bones??=skin.bones.map(b=>b.name);
   if(skin.bones.length!==61)throw Error('Unexpected skeleton');
   for(let i=1;i<=frames;i++){
-   const context=contextAt(name,i);
-   if(context)motion.contextChanged(context);
-   const sleep=name==='asleep'||name==='still'||name==='waking'&&i<=38?1:name==='drowsy'?.7:0;
-   // A reduced nap is one static frame. Repeat its readback, never the
-   // overlay itself, until the first wake event.
-   if(name!=='still'||i===1)motion.update(1/30,i*1000/30,activity,context,sleep);
+   advance(i);
    motion.view();
    if(test){
-    if(i%6===1||i===peakFrame||i===frames)test.sample(i);
+    if(i%sampleEvery===1||i===peakFrame||i===frames)test.sample(i);
     continue;
    }
    if(!preview||i%3===1||i===peakFrame||i===frames){
@@ -216,7 +229,7 @@ export async function render(data,preview,mode,sage,rings){
   await window.save('frames.json',JSON.stringify(samples));
   await window.save('bounds.json',JSON.stringify(report,null,2));
   await window.save('motion.png',sheet.toDataURL());
-  await window.save('night.png',night.toDataURL());
+  if(!transitions)await window.save('night.png',night.toDataURL());
   if(Object.values(report).some(r=>Math.min(...Object.values(r.margins))<=0))throw Error('Clipping');
  }
  renderer.dispose();URL.revokeObjectURL(url);
