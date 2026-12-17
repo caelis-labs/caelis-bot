@@ -44,6 +44,43 @@
               "dreaming": "frontend/public/portraits/caelis-sage-v3/dreaming.webp"
             }
           }
+        },
+        {
+          "id": "star-witch",
+          "model": "frontend/public/models/caelis-star-witch-v1.glb",
+          "capabilities": [
+            "body-v1",
+            "face-v1",
+            "hands-v1",
+            "view-v1",
+            "drag-run-v1"
+          ],
+          "presentation": {
+            "rig": "desktop-pet-v1",
+            "run": {"yaw": 1.15, "strideHz": [1.35, 2.5]},
+            "idle": ["idle"],
+            "activities": {"working": "working"},
+            "feedback": {"waiting": "attention", "attention": "attention", "nod": "nod", "celebrate": "celebrate"}
+          },
+          "portrait": {
+            "version": 1,
+            "sourceSHA256": "24ab6aa93ddfb97a1633ed5b8ee620931b1767da6a76196283966c7029bba7d2",
+            "frameSize": 128,
+            "columns": 12,
+            "frameCount": 120,
+            "fps": 20,
+            "poster": "frontend/public/portraits/caelis-star-witch-v1/poster.png",
+            "clips": {
+              "companion": "frontend/public/portraits/caelis-star-witch-v1/companion.webp",
+              "think": "frontend/public/portraits/caelis-star-witch-v1/think.webp",
+              "scan": "frontend/public/portraits/caelis-star-witch-v1/scan.webp",
+              "focus": "frontend/public/portraits/caelis-star-witch-v1/focus.webp",
+              "waiting": "frontend/public/portraits/caelis-star-witch-v1/waiting.webp",
+              "listen": "frontend/public/portraits/caelis-star-witch-v1/listen.webp",
+              "delight": "frontend/public/portraits/caelis-star-witch-v1/delight.webp",
+              "dreaming": "frontend/public/portraits/caelis-star-witch-v1/dreaming.webp"
+            }
+          }
         }
       ],
       "name": "Caelis"
@@ -98,6 +135,56 @@
       "sha256": "3d57095a5e101b9397d03bbe3496a9586b184cdd4f0022a07196e7ee6a402e90"
     },
     {
+      "path": "frontend/public/models/caelis-star-witch-v1.glb",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "24ab6aa93ddfb97a1633ed5b8ee620931b1767da6a76196283966c7029bba7d2"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/poster.png",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "47d7e5d9115adf562b0c14baf985d2b88394afd7a48c4d27d796ecbce35c9720"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/companion.webp",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "c6804f6bf2641a882b70e8328c637d7a437b9ef1f7a11adcf514c2979b8ae436"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/think.webp",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "adaca1bfc7b7fe6bb8b9cd078fead9e107973b989d3f393bdd0552fb21410f05"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/scan.webp",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "14d1d83f69547ac1cea5667b1b840fbf4be8748f47c2061412d2b37e66254b73"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/focus.webp",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "6f7141f0d45dcfe62f05001a97f8188fa79eb11dd580e54eb03fec58d32cafd2"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/waiting.webp",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "2288cc506dbb806ac1797f2b47b69382f4713658c84f9223c43369e6cf51c770"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/listen.webp",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "7dc6bd750f5dced7d57256b02caa207f76f3bd56090293294a74b6d42661f69a"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/delight.webp",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "168febef17ad1e87dc26abd1a48c034b6adcd0c5bf86c5a293305d4165621560"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v1/dreaming.webp",
+      "license": "LicenseRef-Caelis-Character-2.0",
+      "sha256": "deafc94f54213a8f91ec941263b670a8fc4d33ab8ccb47ab8c69aa00c85fd997"
+    },
+    {
       "path": "frontend/public/models/stick.glb",
       "license": "Apache-2.0",
       "sha256": "5b443c2e6c850426a6bbc09f9960b8bb5dc51ebeccfbefe1f560ba4708022ede"
@@ -110,7 +197,7 @@
     {
       "path": "frontend/public/models/caelis-SOURCES.md",
       "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "4e368efea3b453fda4f54e010c6e431c414509af81da622248248e88a9f99e57"
+      "sha256": "c5ffcf7a731c9de2e7123c1829a8c85048109cbe41bdfe5ae1f8a92630584754"
     },
     {
       "path": "frontend/public/icons/caelis-avatar.png",
@@ -198,5 +285,5 @@
       "sha256": "3e83b5ef32980021751033186e200fd104ee30496c3eec8346fc96981893c422"
     }
   ],
-  "version": "0.6.0"
+  "version": "0.7.0"
 }

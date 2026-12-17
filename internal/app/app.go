@@ -48,7 +48,7 @@ type Host struct {
 	Notify              func(id, title, body string, reminder bool)
 	DismissNotification func(id string)
 	Observe             func(api.Snapshot)
-	ObserveTasks        func([]api.TaskPreview)
+	ObserveTasks        func([]api.TaskPreview, bool)
 	ReportError         func(error)
 	RuntimeChanged      func(string, bool) error
 }
@@ -560,7 +560,7 @@ func (a *Application) startRuntime() error {
 	manager.ConfigureDiagnostics(a.host.Diagnostics)
 	a.configureTaskFiles(manager)
 	if manager != nil {
-		manager.ObserveWatchlist(a.host.ObserveTasks)
+		a.watchTaskPresentation(manager)
 		manager.ObserveStartsWithContext(func(ctx context.Context, task api.Task) {
 			if task.Outcome != "accepted" && !task.InputPending {
 				return

@@ -67,7 +67,7 @@ export class DragRunPose {
  private q=new Quaternion();private euler=new Euler();private xAxis=new Vector3(1,0,0);
  constructor(private root:Object3D){
   this.nearRun=new NearGesturePose(root);
-  for(const name of ['leg.L','leg.R','knee.L','knee.R','foot.L','foot.R','chest','head','hair.back','hair.L','hair.R','upper_arm.L','upper_arm.R','forearm.L','forearm.R','forearm_twist.L','forearm_twist.R','hand.L','hand.R']){
+  for(const name of ['leg.L','leg.R','knee.L','knee.R','foot.L','foot.R','skirt.L','skirt.R','chest','head','hair.back','hair.L','hair.R','upper_arm.L','upper_arm.R','forearm.L','forearm.R','forearm_twist.L','forearm_twist.R','hand.L','hand.R']){
    const node=root.getObjectByName(name.replaceAll('.',''))??root.getObjectByName(name);
    if(node)this.bones.set(name,{node,bind:node.quaternion.clone(),position:node.position.clone(),before:node.quaternion.clone(),beforePosition:node.position.clone()});
   }
@@ -104,12 +104,15 @@ export class DragRunPose {
   this.root.position.y+=amount*(.012+.020*(1-Math.cos(phase*2)));
   for(const [label,offset] of [['L',0],['R',Math.PI]] as const){
    const t=phase+offset,swing=Math.sin(t);
-   const hip=-(.46+pace*.15)*swing;
+   const bell=this.root.userData.desktopPetSoftOutfit?.version===1;
+   const hip=bell&&swing<0?-(.37+pace*.09)*swing:-(.46+pace*.15)*swing;
    // Bend most during rear-leg recovery, then extend before the forward stride.
    // A half-cycle offset made the first version read as stiff straight-leg kicks.
    const recovery=Math.max(0,-Math.sin(t-Math.PI*.22));
    // Keep the returning heel below the long hair/skirt silhouette at pet size.
-   const knee=.18+(1.10+pace*.16)*Math.pow(recovery,.72);
+   // A high returning heel intersects the low back hem of the bell skirt.
+   const knee=.18+(bell?.66+pace*.08:1.10+pace*.16)*Math.pow(recovery,.72);
+   if(bell)this.angle('skirt.'+label,.28*recovery,amount);
    this.angle('leg.'+label,hip,amount);this.angle('knee.'+label,knee,amount);
    const k=this.bones.get('knee.'+label)!,foot=this.bones.get('foot.'+label)!;
    const bend=new Quaternion().setFromAxisAngle(this.xAxis,knee);

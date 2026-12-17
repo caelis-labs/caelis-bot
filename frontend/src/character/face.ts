@@ -15,9 +15,10 @@ export class FacialAnimation {
  private previewing:{kind:FacePreview;elapsed:number}|undefined;
  constructor(root:Object3D,private random=Math.random){
   this.restClosed=root.userData.desktopPetMouthRest==='closed'?1:.88;this.weights.mouthClosed=this.restClosed;
+  this.nextBlink=2+random()*3;this.springs.mouthClosed.value=this.restClosed;
   root.traverse(o=>{if(o instanceof Mesh&&facialTargets.some(k=>o.morphTargetDictionary?.[k]!==undefined))this.meshes.push(o);});
   this.refined=this.meshes.some(m=>m.morphTargetDictionary?.eyeSmile!==undefined);
-  this.nextBlink=2+random()*3;this.springs.mouthClosed.value=this.restClosed;this.write();
+  this.write();
  }
  get available(){return this.meshes.length>0;}
  acknowledge(){this.warmth=1.2;}
@@ -28,7 +29,7 @@ export class FacialAnimation {
    for(const name of facialTargets){const index=mesh.morphTargetDictionary![name];if(index!==undefined)mesh.morphTargetInfluences![index]=name==='happy'&&!refined?this.weights.eyeSmile:this.weights[name];}
   }
  }
- update(dt:number,state:PerformanceState,performance?:PerformanceFrame){
+ update(dt:number,state:PerformanceState,performance?:PerformanceFrame,localSleep=0){
   if(!this.available)return;
   const {activity,feedback,progress,context}=state;
   const hover=!!context?.pointer.hovering,hardQuiet=!!context&&(context.interaction.dragging||context.interaction.menu||context.interaction.pressing);
@@ -52,7 +53,11 @@ export class FacialAnimation {
   for(const name of facialTargets){const base=target[name];target[name]=base+((preset[name]??0)*(name==='mouthClosed'?this.restClosed/.88:1)-base)*amount;}
   for(const name of facialTargets)this.weights[name]=Math.max(0,Math.min(1,this.springs[name].step(target[name],dt,name.startsWith('mouth')?.32:name.startsWith('brow')?.25:.18)));
   const previewBlink=this.previewing?.kind==='blink'?envelope(this.previewing.elapsed/4,0,1,.09):0;
-  const sleeping=this.sleep.step(activity==='dreaming'&&!hardQuiet?1:0,dt,.5);
+  // The blink target retracts the iris into the head midway through a
+  // blink. Use the first part for heavy lids, then finish at blink speed
+  // so the star highlights never linger alone on a closed lid.
+  const lids=.4*localSleep+.6*ease((localSleep-.74)/.012);
+  const sleeping=this.sleep.step(hardQuiet?0:activity==='dreaming'?1:lids,dt,localSleep>.74?.14:.5);
   const left=Math.max(closure(this.blink),previewBlink,sleeping),right=Math.max(closure(this.blink-.012),previewBlink,sleeping);
   this.weights.blinkLeft=left*(1-this.weights.eyeSmile);this.weights.blinkRight=right*(1-this.weights.eyeSmile);
   this.weights.eyeFocused*=1-Math.max(left,right,this.weights.eyeSmile);
@@ -60,6 +65,11 @@ export class FacialAnimation {
   const mouthKeys=['mouthClosed','mouthRound','mouthSmile','mouthFlat'] as const;
   const mouthSum=mouthKeys.reduce((n,k)=>n+this.weights[k],0);
   if(mouthSum>1)for(const k of mouthKeys)this.weights[k]/=mouthSum;
+  this.write();
+ }
+ stillSleep(){
+  this.rest();
+  this.weights.blinkLeft=this.weights.blinkRight=1;
   this.write();
  }
  rest(){

@@ -16,6 +16,8 @@ publication; [content packs](content-packs.md) covers finished asset delivery.
   uses public contracts and explicitly pinned released binaries and hashes.
 - Public builds consume finished character resources. Modeling sources and
   authoring tools live under `art/` in this checkout. Blender is optional for app builds.
+  See [Star Witch](../art/caelis/star-witch/README.md) for costume export, 3D
+  motion and fit probes, clock boundaries and reduced-motion verification.
 - `script/env.sh` selects the pinned Node major, `GOWORK=off` and the
   macOS deployment target from `resources/macos/Info.plist` without modifying the
   user's shell. Ordinary builds do not regenerate protocol schemas.

@@ -1,6 +1,7 @@
 import type { Group, OrthographicCamera, Scene } from 'three';
 import type { Activity, Feedback } from './animation';
 import { characterAssets } from './assets';
+import { exchangeCostume } from './costume';
 import { Spring } from './behavior';
 import { interactionBusy, type DesktopContext } from './context';
 import { DesktopPerformance, type PreviewKind } from './desktop-performance';
@@ -26,7 +27,7 @@ class DwellGreeting {
  played(){this.cooldown=24;}
 }
 
-/** Per-model animation and optional pose layers. A replacement owns fresh state. */
+/** Ordinary replacements own fresh state. Bundled Caelis outfits share one performance. */
 export class CharacterMotion {
  private rig:DesktopPerformance|undefined;
  private pointer:PointerPose|undefined;
@@ -46,6 +47,10 @@ export class CharacterMotion {
   const {root,presentation}=this.character;
   if(presentation.rig){this.rig=new DesktopPerformance(root,scene,camera,this.plane);this.plane=undefined;}
   if(presentation.turn&&presentation.pointer)this.pointer=PointerPose.bind(root,presentation.pointer,presentation.turn);
+ }
+ changeOutfit(next:LoadedCharacter){
+  if(!this.rig||!next.presentation.rig)throw new Error('Incompatible costume rig');
+  exchangeCostume(this.character.root,next.root);
  }
  get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run||this.character.presentation.lift);}
  private restore(){this.pointer?.restore();return this.rig?.restore();}
@@ -76,7 +81,7 @@ export class CharacterMotion {
   }
  }
  preview(kind:PreviewKind,name:string,activity:Activity){this.rig?.preview(kind,name,activity);}
- update(dt:number,now:number,activity:Activity,context?:DesktopContext){
+ update(dt:number,now:number,activity:Activity,context?:DesktopContext,localSleep=0){
   const {player,root,presentation}=this.character;
   const awake=!this.quiet&&!this.sleeping;
   if(!this.quiet)this.restore();
@@ -101,7 +106,7 @@ export class CharacterMotion {
    }
   }
   player.update(dt,interactionBusy(context)||!!context?.pointer.hovering);
-  this.rig?.update(dt,now,activity,context,player,this.quiet,this.drag);
+  this.rig?.update(dt,now,activity,context,player,this.quiet,this.drag,localSleep);
   if(awake)this.pointer?.update(dt,context,player.oneShot||player.idleAccent,this.drag);
  }
  private resetMotion(){

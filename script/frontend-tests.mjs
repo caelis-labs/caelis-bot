@@ -28,6 +28,7 @@ export const frontendTests = [
   'script/attachment-menu.test.mjs',
   'script/codex-runtime-panel.test.mjs',
   'script/content-pack.test.mjs',
+  'script/night-rest.test.mjs',
   'script/asset-pack.test.mjs',
   'script/asset-pack-link.test.mjs',
   'script/question-presentation.test.mjs',

@@ -40,7 +40,10 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 	host.Notify = s.Notify
 	host.DismissNotification = s.DismissNotification
 	host.Observe = s.observeCharacter
-	host.ObserveTasks = s.observeTasks
+	host.ObserveTasks = func(previews []api.TaskPreview, working bool) {
+		s.observeWorkerActivity(working)
+		s.observeTasks(previews)
+	}
 	host.ReportError = logError
 	host.RuntimeChanged = func(directory string, first bool) error {
 		return s.switchSelection(filepath.Join(directory, "draft-files.json"), first)

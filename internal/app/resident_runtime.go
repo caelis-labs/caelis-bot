@@ -158,6 +158,16 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 	return &residentRuntime{settings: settings, engine: engine, bot: resident, bridge: bridge, pluginRevision: configuredPluginRevision}, nil
 }
 
+// Pinned previews cannot tell a resting character whether an unpinned
+// Worker is still running. Reuse the existing in-memory activity projection.
+func (a *Application) watchTaskPresentation(manager *tasks.Manager) {
+	if a.host.ObserveTasks != nil {
+		manager.ObserveWatchlist(func(previews []api.TaskPreview) {
+			a.host.ObserveTasks(previews, manager.RunningCount() > 0)
+		})
+	}
+}
+
 func (a *Application) observeResident(ctx context.Context, entry *residentRuntime) {
 	a.workers.Add(1)
 	go func() {
@@ -256,7 +266,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				manager := a.tasks
 				a.mu.Unlock()
 				if manager != nil {
-					a.host.ObserveTasks(manager.TaskPreviews())
+					a.host.ObserveTasks(manager.TaskPreviews(), manager.RunningCount() > 0)
 				}
 			}
 		}

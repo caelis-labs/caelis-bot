@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2048" height="384" viewBox="0 0 2048 384">
+  <title>Star Witch · one full turn, rear seam at the edges</title>
+  <defs>
+    <linearGradient id="night" x2="0" y2="1">
+      <stop stop-color="#302944"/>
+      <stop offset=".35" stop-color="#383356"/>
+      <stop offset=".7" stop-color="#524778"/>
+      <stop offset=".9" stop-color="#76609a"/>
+      <stop offset="1" stop-color="#574174"/>
+    </linearGradient>
+    <linearGradient id="gold" x2=".35" y2="1">
+      <stop stop-color="#fff8c6"/>
+      <stop offset=".42" stop-color="#ffe595"/>
+      <stop offset="1" stop-color="#f6b960"/>
+    </linearGradient>
+    <path id="spark" d="M0-19 Q2-3 15 0 Q2 3 0 19 Q-2 3-15 0 Q-2-3 0-19Z"/>
+    <g id="moon" fill="url(#gold)">
+      <path d="M30-43 A52 52 0 1 0 49 16 A42 42 0 1 1 30-43Z"/>
+    </g>
+    <g id="plough">
+      <path d="M-109 6L-60-31L-19 11L16-9L43 32L103 4L84-36L16-9" stroke="#ffd891" stroke-width="3" fill="none"/>
+      <use xlink:href="#spark" transform="translate(-109 6) scale(.56)"/>
+      <use xlink:href="#spark" transform="translate(-60 -31) scale(1.06)"/>
+      <use xlink:href="#spark" transform="translate(-19 11) scale(.60)"/>
+      <use xlink:href="#spark" transform="translate(16 -9) scale(.95)"/>
+      <use xlink:href="#spark" transform="translate(43 32) scale(.8)"/>
+      <use xlink:href="#spark" transform="translate(103 4) scale(.68)"/>
+      <use xlink:href="#spark" transform="translate(84 -36) scale(.8)"/>
+    </g>
+    <g id="sky">
+      <use xlink:href="#spark" transform="translate(65 136) scale(.7)"/>
+      <use xlink:href="#spark" transform="translate(107 290) scale(1.25)"/>
+      <use xlink:href="#spark" transform="translate(145 134) scale(.75)"/>
+      <use xlink:href="#spark" transform="translate(191 116) scale(.47)"/>
+      <use xlink:href="#spark" transform="translate(239 300) scale(.45)"/>
+      <use xlink:href="#spark" transform="translate(292 145) scale(1.15)"/>
+      <use xlink:href="#spark" transform="translate(343 75) scale(.55)"/>
+      <use xlink:href="#spark" transform="translate(400 307) scale(.55)"/>
+      <use xlink:href="#spark" transform="translate(448 120) scale(.73)"/>
+      <circle cx="27" cy="104" r="3"/><circle cx="94" cy="178" r="4"/>
+      <circle cx="179" cy="269" r="3"/><circle cx="247" cy="82" r="3"/>
+      <circle cx="303" cy="187" r="4"/><circle cx="373" cy="98" r="3"/>
+      <circle cx="428" cy="157" r="3"/><circle cx="462" cy="294" r="3"/>
+    </g>
+    <pattern id="rim" width="512" height="384" patternUnits="userSpaceOnUse">
+      <use xlink:href="#sky" fill="#ffe4a7"/>
+      <path d="M0 335 Q64 314 128 335 T256 335T384 335T512 335" stroke="#ffd58c" stroke-width="5" stroke-dasharray="1 14.64" stroke-linecap="round" fill="none"/>
+    </pattern>
+  </defs>
+  <path fill="url(#night)" d="M0 0H2048V384H0Z"/>
+  <path fill="url(#rim)" d="M0 0H2048V384H0Z"/>
+  <g fill="#ffe4a7">
+    <use xlink:href="#moon" transform="translate(1024 266) scale(1.07 1)"/>
+    <use xlink:href="#moon" transform="translate(674 255) scale(.91 .82)"/>
+    <use xlink:href="#moon" transform="translate(1374 255) scale(.91 .82)"/>
+    <use xlink:href="#moon" transform="translate(344 249) scale(.88 .82)"/>
+    <use xlink:href="#moon" transform="translate(1704 249) scale(.88 .82)"/>
+    <use xlink:href="#plough" transform="translate(838 236) rotate(9) scale(.89)"/>
+    <use xlink:href="#plough" transform="translate(1203 212) rotate(-8) scale(.78)"/>
+    <use xlink:href="#plough" transform="translate(515 233) rotate(-17) scale(.78)"/>
+    <use xlink:href="#plough" transform="translate(1530 218) rotate(8) scale(.83)"/>
+    <use xlink:href="#plough" transform="translate(170 212) rotate(4) scale(.84)"/>
+    <use xlink:href="#plough" transform="translate(1872 219) rotate(-16) scale(.87)"/>
+    <use xlink:href="#spark" transform="translate(1024 160) scale(.97)"/>
+    <use xlink:href="#spark" transform="translate(932 289) scale(.93)"/>
+    <use xlink:href="#spark" transform="translate(1101 261) scale(1.07)"/>
+    <use xlink:href="#spark" transform="translate(0 252) scale(1.23)"/>
+    <use xlink:href="#spark" transform="translate(2048 252) scale(1.23)"/>
+  </g>
+  <path stroke="#ffdc93" stroke-width="10" d="M0 354H2048"/>
+</svg>

@@ -2,7 +2,7 @@ import {after,test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createServer} from 'vite';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
+import {parseGLB as parse} from './parse-glb.mjs';
 import {AnimationClip,Vector3,NumberKeyframeTrack,Object3D,OrthographicCamera,Scene} from 'three';
 import validator from 'gltf-validator';
 
@@ -14,10 +14,6 @@ const {prepareCharacter}=await server.ssrLoadModule('/src/character/load.ts');
 const {CharacterMotion}=await server.ssrLoadModule('/src/character/character-motion.ts');
 const {installTransport}=await server.ssrLoadModule('/src/transport.ts');
 
-async function parse(file){
- const bytes=readFileSync(file);
- return new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
-}
 const fromShipped=async source=>prepareCharacter(await parse('frontend/public'+source.url),source);
 const track=(name,duration=1)=>new AnimationClip(name,duration,[new NumberKeyframeTrack('.position[y]',[0,duration],[0,1])]);
 const step=(player,seconds)=>{
@@ -89,7 +85,7 @@ test('feedback uses its explicit mode and finishes back at the latest activity',
  player.dispose();
 });
 
-test('both shipped GLBs follow the production mapping; Whale Girl leans and resets on sampled drags',async()=>{
+test('the original costumes follow the production mapping; Whale Girl leans and resets on sampled drags',async()=>{
  const defaultSource=characterSource(defaultCharacterKey,'');
  const caelis=await fromShipped(defaultSource);
  try{

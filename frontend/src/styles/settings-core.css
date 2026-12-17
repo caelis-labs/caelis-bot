@@ -213,6 +213,11 @@
   background: transparent;
 }
 
+.character-preview-surface:has(canvas):not([hidden]) + figcaption {
+  place-items: end start;
+  padding: 12px;
+}
+
 /* Align all 4 Appearance rows strictly to the 240px control column */
 .settings-window .appearance-settings .settings-select,
 .settings-window .appearance-settings .runtime-segments,

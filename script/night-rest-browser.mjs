@@ -1,0 +1,232 @@
+import {build} from 'vite';
+import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
+import assert from 'node:assert/strict';
+// Isolated browser checks with actual GLBs, the web CSP and an in-memory bridge.
+const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+const [mode,dest,engine='chrome']=process.argv.slice(2);
+if(!['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles'].includes(mode)||!dest||!['chrome','webkit'].includes(engine))
+ throw Error('Pass a case, output folder and chrome or webkit. See art/caelis/star-witch/README.md.');
+mkdirSync(dest,{recursive:true});
+const bundle=await build({configFile:false,publicDir:false,logLevel:'error',define:{'process.env.NODE_ENV':'"production"'},oxc:{jsx:{runtime:'automatic'}},build:{
+ write:false,lib:{entry:'script/night-rest-fixture.jsx',name:'BotFixture',formats:['iife']},
+}});
+const script=bundle[0].output.find(f=>f.isEntry).code,css=bundle[0].output.find(f=>f.fileName.endsWith('.css')).source;
+const browser=engine==='chrome'?await chromium.launch({channel:process.env.CHROME_CHANNEL,headless:true}):await webkit.launch({headless:true});
+const page=await browser.newPage({viewport:mode==='settings'?{width:660,height:808}:{width:180,height:240},deviceScaleFactor:2,timezoneId:'Asia/Shanghai',reducedMotion:mode==='quiet'?'reduce':'no-preference'});
+const csp='default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' http: https: data: blob:; font-src \'self\'; connect-src \'self\'; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'';
+const errors=[],events=[],requests=[];
+const day='builtin:caelis',night=day+'/star-witch',auto=day+'/local-time';
+const choose=(key,revision)=>page.evaluate(([key,r])=>window.choose(key,r),[key,revision]);
+const forward=(ms,count=1)=>page.evaluate(([ms,count])=>window.step(ms,count),[ms,count]);
+const wall=(hour,minute=0,event='focus')=>page.evaluate(args=>window.wall(...args),[hour,minute,event]);
+const emit=(name,detail)=>page.evaluate(args=>window.send(...args),[name,detail]);
+const stats=async label=>{
+ const value=await page.evaluate(()=>{const {mask,...data}=window.info;return {...data,maskBytes:mask?atob(mask).length:0};});
+ if(label){
+  console.log(label,value.active,value.depth,value.frames,value.readbacks,value.errors,value.next);
+  events.push({label,...value});
+ }
+ return value;
+};
+async function until(predicate,value){
+ const deadline=performance.now()+15000;
+ while(!await page.evaluate(predicate,value)){
+  if(performance.now()>=deadline)throw Error('Signal missing: '+(value??predicate.toString()));
+  await new Promise(resolve=>setTimeout(resolve,25));
+ }
+}
+const see=key=>until(key=>window.info?.active===key&&window.info.masks>0,key);
+async function shot(name){
+ await page.screenshot({path:dest+'/'+name+'.png',omitBackground:true,timeout:14000});
+}
+const hold=Promise.withResolvers();
+let delay=false,fail=false,corrupt=false;
+const latest=()=>requests.filter(r=>r.endsWith('star-witch-v1.glb')).length;
+const eventLog=[];
+page.on('console',m=>{if(['error','warning'].includes(m.type())&&!m.text().includes('ReadPixels')){console.log(m.type(),m.text().slice(0,160));eventLog.push(m.text().slice(0,160));}});
+page.on('pageerror',err=>{errors.push(err.message);console.log('error',err.message.slice(0,150));});
+await page.route('**/*',async route=>{
+ const url=new URL(route.request().url()),path=url.pathname;
+ if(url.origin!=='https://fixture.invalid')return route.abort();
+ if(url.protocol==='blob:')return route.continue();
+ requests.push(path);
+ if(path==='/')return route.fulfill({headers:{'Content-Security-Policy':csp},contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"></head><body style="background:transparent;margin:0"><div id="settings" class="settings-window" style="display:'+(mode==='settings'?'block':'none')+';width:660px;height:808px;background:var(--caelis-content);padding:24px 32px"><\/div><canvas width="180" height="240" style="width:180px;height:240px;display:'+(mode==='settings'?'none':'block')+'" id="pet"></canvas><script src="/script.js"></script></body></html>'});
+ if(path==='/script.js')return route.fulfill({body:script,contentType:'application/javascript; charset=utf-8'});
+ if(path==='/styles.css')return route.fulfill({body:css,contentType:'text/css'});
+ if(!/^\/(?:models|portraits|icons)\/[a-z0-9._/-]+$/.test(path)||path.includes('..'))return route.abort();
+ const body=readFileSync('frontend/public'+path);
+ if(path.endsWith('star-witch-v1.glb')){
+  if(delay)await hold.promise;
+  if(fail)return route.fulfill({status:503,body:'fixture'});
+  if(corrupt){
+   const at=body.indexOf(Buffer.from('89504e470d0a1a0a','hex'));
+   if(at<0)throw Error('No PNG to mark corrupt');body.writeUInt8(0,at);
+  }
+ }
+ return route.fulfill({body,contentType:path.endsWith('glb')?'model/gltf-binary':path.endsWith('png')?'image/png':'image/webp'});
+});
+try{
+ const starting=mode==='settings'?day:auto;
+ if(mode==='cold')fail=true;
+ await page.goto('https://fixture.invalid/?key='+encodeURIComponent(starting)+(mode==='settings'?'&settings=1&hour=21':['quiet','cold','rest'].includes(mode)?'&hour=23':''));
+ if(mode==='settings'){
+  const label=page.locator('#appearance-character');
+  const select=async pattern=>{
+   await label.click();
+   await page.getByRole('menuitemradio',{name:pattern}).click({timeout:4000});
+   await page.locator('.character-preview figcaption').waitFor({state:'hidden'});
+  };
+  await label.waitFor();
+  const canvas=page.locator('.character-preview canvas');
+  await canvas.waitFor();
+  const original=await canvas.elementHandle();
+  const loading=page.waitForRequest('**/caelis-star-witch-v1.glb');
+  delay=true;
+  const switched=select(/星空小魔女/);
+  await loading;
+  assert.ok(await original.evaluate(el=>el.isConnected),'Retain the last complete preview');
+  delay=false;hold.resolve();await switched;
+  assert.equal(await original.evaluate(el=>el.isConnected),false);
+  assert.equal(await canvas.count(),1);
+  await page.locator('.portrait-avatar img[src*="witch"]').waitFor();
+  await shot('settings-night');
+  await page.evaluate(()=>{window.loseReply=true;});
+  await select(/日夜自动换装/);
+  await label.locator('.settings-select-value > .settings-select-option-copy').filter({hasText:/日夜自动换装/}).waitFor({timeout:4000});
+  assert.equal(await page.locator('.operation-error').count(),0);
+  await page.getByText(/晚上 8 点/).waitFor();
+  await shot('settings-auto');
+  await label.click();await shot('settings-menu');
+  await page.keyboard.press('Escape');
+  await select(/鼠尾草裙/);
+  await page.locator('.portrait-avatar img[src*="sage"]').waitFor();
+  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,3);
+ }else{
+  const expected=['quiet','rest'].includes(mode)?night:day;
+  await see(expected);const initial=await stats('initial');
+  assert.equal(initial.maskBytes,5400);
+  if(mode!=='cold')await forward(34,2);await shot('initial');
+  if(mode==='clock'){
+   await forward(1000,2);
+   await see(night);await forward(34,2);await shot('night');
+   const dressed=await stats('20:00');
+   assert.equal(dressed.revision,initial.revision);
+   assert.deepEqual(dressed.changes,[day,night]);
+   assert.equal(dressed.calls.filter(x=>x==='Appearance').length,1);
+   assert.equal(dressed.calls.filter(x=>x==='Placement').length,1);
+   assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
+   await wall(23,59,'pageshow');await forward(1000,60);
+   assert.equal((await stats('midnight')).active,night);
+   await wall(6,0,'pageshow');await see(day);await forward(34);await shot('dawn');
+   await wall(2,0,'focus');await see(night);
+   await choose(day);await see(day);await wall(23);await forward(1000,2);
+   assert.equal((await stats('fixed day')).active,day);
+   await choose(night);await see(night);await wall(12);
+   await choose(day,1);await forward(1000,2);
+   assert.equal((await stats('manual and stale revision')).active,night);
+   assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
+  }else if(mode==='cycles'){
+   const counts={};
+   for(let i=0;i<12;i++){
+    for(const key of [night,day]){
+     await choose(key);await see(key);await forward(34,3);
+     const {Texture,Buffer}=await stats('cycle '+i);
+     assert.ok(Texture>0&&Buffer>0);
+     counts[key]??={Texture,Buffer};
+     assert.deepEqual({Texture,Buffer},counts[key],key+' resource count');
+    }
+   }
+   assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
+  }else if(mode==='stale'){
+   delay=true;
+   const load=page.waitForRequest('**/caelis-star-witch-v1.glb');
+   await wall(20);await load;await forward(40,3);await shot('delayed');
+   assert.equal((await stats('held')).active,day);
+   await choose(day);delay=false;
+   const done=page.waitForEvent('requestfinished',r=>r.url().endsWith('witch-v1.glb'));
+   hold.resolve();await done;
+   await until(()=>window.info.settled===1);
+   await forward(40,7);
+   assert.deepEqual((await stats('superseded')).changes,[day]);
+   await choose(night);await see(night);
+   assert.deepEqual((await stats('late parse')).changes,[day,night]);
+  }else if(mode==='failure'||mode==='corrupt'||mode==='cold'){
+   fail=mode!=='corrupt';corrupt=mode==='corrupt';
+   if(mode!=='cold')await wall(21);
+   for(const ms of [800,3200]){
+    await until(ms=>{window.step(0);return window.info.next.includes(ms);},ms);
+    assert.equal((await stats('held until '+ms)).active,day);
+    await forward(ms);
+   }
+   await until(()=>window.info.settled===3);
+   await forward(1000,8);
+   assert.equal(latest(),3);
+   assert.equal((await stats('retries exhausted')).active,day);
+   fail=corrupt=false;
+   await choose(day);await see(day);await choose(night);await see(night);
+   assert.equal(latest(),4);
+   assert.deepEqual((await stats('manual recovery')).changes,[day,night]);
+  }else if(mode==='rest'||mode==='quiet'){
+   await wall(23,15,'pageshow');
+   await forward(1000,181);
+   assert.equal((await stats('180s')).depth,0);
+   await forward(500,15);
+   assert.equal((await stats('187.5s')).depth,mode==='rest'?.5:0);
+   await shot('drowsy');
+   await forward(500,15);await forward(100,14);
+   const asleep=await stats('asleep');
+   assert.equal(asleep.depth,1);await shot('asleep');
+   await forward(1000/60,120);
+   const after=await stats('2s asleep');
+   assert.equal(after.frames-asleep.frames,mode==='rest'?20:0);
+   assert.equal(after.readbacks-asleep.readbacks,mode==='rest'?20:0);
+   assert.equal(after.calls.length,asleep.calls.length);
+   assert.ok(!after.calls.includes('LaunchPlane'));
+   await emit('pet-activity','waiting');await forward(50,20);
+   const wake=await stats('approval');
+   assert.equal(wake.depth,0);assert.equal(wake.activity,'waiting');await shot('waiting');
+   await emit('pet-activity','working');await forward(1000,202);
+   assert.equal((await stats('working 202s')).depth,0);
+   await shot('working');await emit('pet-activity','idle');
+   await forward(1000,197);assert.equal((await stats('asleep again')).depth,1);
+   const context={interaction:{dragging:true},pointer:{x:5,y:20,hovering:false},actor:{x:5,y:30,width:180,height:240},activeWindow:{frame:null},desktop:{workArea:{x:0,width:1440}}};
+   await emit('pet-context',context);await forward(50,15);
+   assert.equal((await stats('drag')).depth,0);
+   await emit('pet-context',null);
+   await forward(1000,197);await emit('pet-activity','idle');await forward(50,16);
+   assert.equal((await stats('new idle message')).depth,0);
+   await forward(1000,197);
+   await emit('pet-touch');await emit('pet-touch');await forward(50,6);
+   assert.equal((await stats('repeat touch')).depth,0);
+   for(const event of ['input','hovering']){
+    await forward(1000,199);
+    assert.equal((await stats('asleep before '+event)).depth,1);
+    await emit('pet-context',{...context,interaction:{input:event==='input'},pointer:{x:20,y:120,hovering:event==='hovering'}});
+    await forward(50,8);assert.equal((await stats(event)).depth,0);
+    await emit('pet-context',null);
+   }
+   await emit('pet-visibility',false);
+   const hidden=await stats('hidden');await forward(1000,200);
+   const still=await stats('hidden 200s');
+   assert.equal(still.frames,hidden.frames);assert.equal(still.readbacks,hidden.readbacks);
+   await emit('pet-visibility',true);await forward(40,3);assert.equal((await stats('restore')).depth,0);
+   await wall(5,55);await forward(1000,202);
+   assert.equal((await stats('last night')).depth,1);
+   await wall(6,0,'');await forward(1000,60);
+   await see(day);await forward(50,12);
+   assert.equal((await stats('6am')).depth,0);
+   await shot('day');
+  }
+  const result=await stats('final');
+  assert.ok(!result.calls.includes('FallbackAppearance')&&!result.calls.includes('SelectAppearance')&&!result.calls.includes('Dream'));
+  assert.equal(result.errors,0);
+  await page.evaluate(()=>window.retire());await forward(70000,2);
+  const final=await stats('retired');assert.equal(final.frames,result.frames);
+ }
+ assert.deepEqual(errors,[]);
+ console.log('PASS',mode,engine);
+}finally{
+ hold.resolve();const final=await stats().catch(()=>null);
+ writeFileSync(dest+'/check.json',JSON.stringify({mode,engine,events,requests,errors,eventLog,final},null,2));
+ await browser.close();
+}

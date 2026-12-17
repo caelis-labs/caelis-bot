@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import {defaultCharacterKey} from './character/assets';
 import pack from '../../resources/character-pack.json';
 import { PortraitCache, portraitClock, portraitFrame, type PortraitSheet } from './portrait-player';
 import type { PortraitClip } from './avatar-presentation';
@@ -7,7 +8,14 @@ import { quietAvatarScale } from './avatar-motion';
 type Portrait=PortraitSheet&{poster:string;clips:Record<string,string>};
 // Official build-time contract only. Community packs keep their PNG contract.
 const character=pack.characters.find(c=>c.id===pack.defaultCharacter);
-export const builtinPortrait=(character?.variants.find(v=>v.id===pack.defaultVariant) as {portrait?:Portrait}|undefined)?.portrait;
+const portraits=new Map<string,Portrait>();
+for(const variant of character?.variants??[]){
+ const {portrait}=variant as {portrait?:Portrait};
+ const key=variant.id===pack.defaultVariant?defaultCharacterKey:`${defaultCharacterKey}/${variant.id}`;
+ if(portrait)portraits.set(key,portrait);
+}
+export const portraitFor=(key:string)=>portraits.get(key);
+export const builtinPortrait=portraitFor(defaultCharacterKey);
 const url=(path:string)=>`/${path.replace(/^frontend\/public\//,'')}`;
 const cache=new PortraitCache<HTMLImageElement>(async path=>{
  const image=new Image();image.src=path;await image.decode();return image;

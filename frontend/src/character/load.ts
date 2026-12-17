@@ -1,10 +1,25 @@
-import { Box3, Group, Mesh, Texture, Vector3, type Material, type Object3D } from 'three';
+import { Box3, Group, Mesh, Texture, TextureLoader, Vector3, type Material, type Object3D } from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { CharacterAnimation } from './animation';
 import type { CharacterSource, Presentation } from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export const loadCharacterModel = (url:string) => new GLTFLoader().loadAsync(url);
+export function loadCharacterModel(url:string){
+ const loader=new GLTFLoader();
+ // The web surface permits local blob images under img-src. Three's
+ // ImageBitmapLoader fetches the blob again under connect-src instead.
+ // Keep the same network policy and decode packed PNGs as images.
+ if(typeof document!=='undefined')loader.register(parser=>({
+  name:'caelis-packed-images',
+  loadTexture(index){
+   const source=parser.json.textures[index].source;
+   const image=parser.json.images?.[source];
+   if(image?.bufferView===undefined||image.mimeType!=='image/png')return null;
+   return parser.loadTextureImage(index,source,new TextureLoader(parser.options.manager));
+  },
+ }));
+ return loader.loadAsync(url);
+}
 
 export function releaseModel(root:Object3D) {
  const materials=new Set<Material>(),textures=new Set<Texture>();
@@ -18,7 +33,9 @@ export function releaseModel(root:Object3D) {
   for(const value of Object.values(material))if(value instanceof Texture)textures.add(value);
   material.dispose();
  }
+ const images=new Set(Array.from(textures,texture=>texture.image));
  textures.forEach(texture=>texture.dispose());
+ for(const image of images)if(typeof ImageBitmap!=='undefined'&&image instanceof ImageBitmap)image.close();
 }
 
 export type LoadedCharacter={
@@ -41,7 +58,15 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
   pivot.scale.setScalar(Math.min(2.2/size.y,1.65/size.x));
   pivot.add(offset);offset.add(scene);root=pivot;
  }
- if(rig)pruneEmptyViewTargets(scene);
+ if(rig){
+  // GLTFLoader can resolve a GLB with a missing color map after a decode
+  // failure. Keep the previous outfit instead of showing an unprinted skirt.
+  for(const [material,source] of gltf.parser.associations){
+   if(source.materials===undefined||!gltf.parser.json.materials[source.materials].pbrMetallicRoughness?.baseColorTexture)continue;
+   if(!('map' in material)||!material.map)throw new Error('Missing character fabric');
+  }
+  pruneEmptyViewTargets(scene);
+ }
  const player=new CharacterAnimation(scene,gltf.animations,presentation,{strict:source.bundled,quietIdle:rig});
  return {root,player,presentation,referenceLighting,dispose(){player.dispose();releaseModel(root);}};
 }
