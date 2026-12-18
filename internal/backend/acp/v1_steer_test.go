@@ -1157,12 +1157,21 @@ func TestAGYV1WorkerSteerPermissionAndElicitationBoundaries(t *testing.T) {
 }
 
 func TestAGYV1WorkerSteerDisconnectAndRestartPreserveOutputWithoutReplay(t *testing.T) {
+	t.Run("confirmed", func(t *testing.T) { testSteerDisconnect(t, true) })
+	t.Run("before_confirmation", func(t *testing.T) { testSteerDisconnect(t, false) })
+}
+
+func testSteerDisconnect(t *testing.T, confirmed bool) {
 	e, m, service, _, callTool := agyV1SteerHarness(t)
 	root := e.options.Directory
 	workspace := t.TempDir()
 
+	mode := "stream-initial"
+	if !confirmed {
+		mode = "delayed-handoff"
+	}
 	start := callTool(t.Context(), "delegate", "start-disc", map[string]string{
-		"prompt": "agy-steer:p1:stream-initial", "workspace": workspace,
+		"prompt": "agy-steer:p1:" + mode, "workspace": workspace,
 	})
 	if start.IsError {
 		t.Fatalf("start failed: %v", start.StructuredContent)
@@ -1172,11 +1181,26 @@ func TestAGYV1WorkerSteerDisconnectAndRestartPreserveOutputWithoutReplay(t *test
 		return e.WorkStates()[0].Task.CanPromptWhileActive
 	})
 
+	e.mu.Lock()
+	p1 := e.workers[taskID].active.request
+	e.mu.Unlock()
 	r2 := service.ContinueWorkerTask(t.Context(), taskID, "steer-disc-p2", "agy-steer:p2:hold")
 	if r2.Outcome != "unknown" || !r2.Pending {
 		t.Fatalf("P2 receipt = %+v", r2)
 	}
-	waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
+	// The child writes handed_off before returning the RPC response. Only
+	// the engine's committed receipt proves that the response arrived.
+	if confirmed {
+		waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
+		waitFor(t, e, func(api.Snapshot) bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			return e.workers[taskID].Operations[p1].Outcome == "accepted"
+		})
+	} else {
+		// Hold the reply behind the fixture's unreleased handoff gate.
+		waitReceiptMarker(t, filepath.Join(workspace, "p2.active"))
+	}
 	p1Session := readSessionMarker(t, workspace, "p1.entered")
 
 	// Crash/disconnect child while P2 is in flight.
@@ -1193,7 +1217,7 @@ func TestAGYV1WorkerSteerDisconnectAndRestartPreserveOutputWithoutReplay(t *test
 		return !s.recovering && s.active == nil && s.Task.Status == "unknown"
 	})
 
-	// P2 stays unknown, never replayed, and P1's output survives restart!
+	// P2 stays unknown, never replayed, and only confirmed P1 output survives restart.
 	op, err := m.ReconcileTaskRequest(t.Context(), taskID, "steer-disc-p2")
 	if err != nil || op.Outcome != "unknown" || op.Pending {
 		t.Fatalf("disconnected P2 = %+v %v", op, err)
@@ -1219,10 +1243,19 @@ func TestAGYV1WorkerSteerDisconnectAndRestartPreserveOutputWithoutReplay(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !slices.ContainsFunc(obs.Items, func(i api.Item) bool {
+	hasP1 := slices.ContainsFunc(obs.Items, func(i api.Item) bool {
 		return i.Kind == "assistant" && strings.Contains(i.Text, "P1 part1")
-	}) {
-		t.Fatalf("confirmed P1 output lost across disconnect/restart: %+v", obs.Items)
+	})
+	if confirmed {
+		assertNativeReceipt(t, reopened, taskID, p1, "accepted")
+		if !hasP1 {
+			t.Fatalf("confirmed P1 output lost across disconnect/restart: %+v", obs.Items)
+		}
+	} else {
+		assertNativeReceipt(t, reopened, taskID, p1, "unknown")
+		if hasP1 {
+			t.Fatal("unconfirmed P1 output promoted across disconnect")
+		}
 	}
 	assertNativeReceipt(t, reopened, taskID, "steer-disc-p2", "unknown")
 	original := obs.State.InputReceipt
