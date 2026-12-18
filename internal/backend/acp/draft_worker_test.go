@@ -46,10 +46,7 @@ func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, na
 		return v2.PromptResponse{}, err
 	}
 	marker := []byte(string(in.SessionId) + "|" + string(*in.IdempotencyKey))
-	if err = os.WriteFile(name+".tmp", marker, 0600); err != nil {
-		return v2.PromptResponse{}, err
-	}
-	if err = os.Rename(name+".tmp", name+".entered"); err != nil {
+	if err = publishReceiptMarker(name+".entered", marker); err != nil {
 		return v2.PromptResponse{}, err
 	}
 	wait := func(gate string) error {

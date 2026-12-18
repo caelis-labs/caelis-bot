@@ -366,13 +366,24 @@ func receiptFixture(t *testing.T) (*Engine, *tasks.Manager, string) {
 	return e, m, root
 }
 
+// The peer can read as soon as the final name exists. Publish a closed file
+// in one rename, including when a later load replaces a previous session ID.
+func publishReceiptMarker(path string, data []byte) error {
+	f, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, err = f.Write(data)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
 func releaseReceipt(t *testing.T, workspace, gate, action string) {
 	t.Helper()
-	path := filepath.Join(workspace, gate+".release")
-	if err := os.WriteFile(path+".tmp", []byte(action), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Rename(path+".tmp", path); err != nil {
+	if err := publishReceiptMarker(filepath.Join(workspace, gate+".release"), []byte(action)); err != nil {
 		t.Fatal(err)
 	}
 }

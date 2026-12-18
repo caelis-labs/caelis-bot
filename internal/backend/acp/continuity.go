@@ -277,16 +277,48 @@ func (e *Engine) finishRenewal(s *session, id string, record renewal, outcome st
 	return cause
 }
 
+// Record the single shutdown owner until Engine.Close can join it. The
+// retired connection is detached before closing RPC, so the disconnect
+// observer cannot force-kill a child exiting on EOF before Cmd.Wait reaps it.
+type residentRetirement struct {
+	done   chan struct{}
+	cancel context.CancelFunc
+	err    error // published by closing done
+}
+
+func (r *residentRetirement) wait(ctx context.Context) error {
+	// A shorter caller deadline must still force cleanup and join the SDK waiter.
+	stop := context.AfterFunc(ctx, r.cancel)
+	defer stop()
+	<-r.done
+	return r.err
+}
+
 func (e *Engine) closeRetiredWhenIdle(s *session) {
 	e.mu.Lock()
-	c, t := s.connection, s.active
+	if active := s.active; active != nil {
+		e.mu.Unlock()
+		<-active.done
+		e.mu.Lock()
+	}
+	if e.closed || s.connection == nil {
+		// Engine.Close or the disconnect observer already owns this child.
+		e.mu.Unlock()
+		return
+	}
+	c := s.connection
+	s.connection = nil
+	// Use the idle Worker shutdown budget. Engine.Close cancels e.life before
+	// joining children, which would otherwise force a concurrent normal exit.
+	ctx, cancel := context.WithTimeout(context.Background(), idleAgentShutdownTimeout)
+	r := &residentRetirement{done: make(chan struct{}), cancel: cancel}
+	s.retirement = r
+	e.signal()
 	e.mu.Unlock()
-	if t != nil {
-		<-t.done
-	}
-	if c != nil {
-		_ = c.close()
-	}
+
+	defer cancel()
+	r.err = c.shutdown(ctx)
+	close(r.done)
 }
 
 func (e *Engine) consumeSeed(s *session, tools *api.ToolConnection) {

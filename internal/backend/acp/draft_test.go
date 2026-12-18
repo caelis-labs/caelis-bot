@@ -77,10 +77,7 @@ func (a *draftFixture) ResumeSession(_ context.Context, in v2.ResumeSessionReque
 	}
 	if _, err := os.Stat(filepath.Join(string(in.Cwd), "resume.expected")); err == nil {
 		marker := filepath.Join(string(in.Cwd), "resumed")
-		if err := os.WriteFile(marker+".tmp", []byte(in.SessionId), 0600); err != nil {
-			return v2.ResumeSessionResponse{}, err
-		}
-		if err := os.Rename(marker+".tmp", marker); err != nil {
+		if err := publishReceiptMarker(marker, []byte(in.SessionId)); err != nil {
 			return v2.ResumeSessionResponse{}, err
 		}
 		if _, err := os.Stat("resume.permission"); err == nil {

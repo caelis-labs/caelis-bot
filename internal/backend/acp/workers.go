@@ -657,7 +657,7 @@ func (e *Engine) trimIdleWorkers() {
 	e.signal()
 	e.mu.Unlock()
 	for _, c := range retired {
-		ctx, cancel := context.WithTimeout(e.life, 2*time.Second)
+		ctx, cancel := context.WithTimeout(e.life, idleAgentShutdownTimeout)
 		_ = c.shutdown(ctx)
 		cancel()
 	}
