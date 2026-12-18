@@ -2,7 +2,6 @@ package caelis
 
 import (
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -481,7 +480,7 @@ return 'RESIDENT_SCOPE_OK';
 	const firstID = "native-stdio-start"
 	const assignment = attachmentWorkerFixture + " Read the selected sample, preserve its contents and return the initial synthetic result as a concise bullet."
 	waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend })
-	model.set(attachmentWorkerFixture, modelStep{Name: "js_exec", BuildArgs: func() any {
+	model.set(attachmentWorkerFixture, modelStep{Name: "Write", Args: map[string]string{"path": "worker-result.txt", "content": payload}}, modelStep{Name: "js_exec", BuildArgs: func() any {
 		paths, _ := filepath.Glob(filepath.Join(opts.Directory, "native-worker-inputs", "*", "0-selected.txt"))
 		if len(paths) != 1 {
 			return map[string]any{"code": "throw new Error('worker attachment absent');"}
@@ -490,7 +489,7 @@ return 'RESIDENT_SCOPE_OK';
 		return map[string]any{"code": "const listing = await tools.search({names:['caelis_bot__delegate','caelis_bot__models','caelis_bot__interactions','caelis_bot__schedule','caelis_bot__schedule_update','caelis_bot__tasks','Read']}); " +
 			"if (listing.tools.slice(0,6).some(item => item.error_code !== 'not_found') || !listing.tools[6].entry) throw new Error('unexpected Worker catalog'); " +
 			"const file = await tools.call('Read'," + string(arg) + "); return {taskEntries: listing.tools.slice(0,6), file: file.data ?? file.text};"}
-	}})
+	}}, modelStep{Reply: "ACCEPTANCE_COMPLETE [Worker result](worker-result.txt)"})
 	model.set(first, modelStep{Name: "js_exec", BuildArgs: func() any {
 		var attachments []map[string]any
 		for _, ref := range uploads.References(firstID) {
@@ -574,6 +573,19 @@ return 'RESIDENT_SCOPE_OK';
 	if !strings.Contains(workerOutput, strings.TrimSpace(payload)) || strings.Count(workerOutput, "not_found") != 6 {
 		t.Fatal("original Worker catalog or native attachment Read differs", workerOutput)
 	}
+	messages, err := s.ReadWorkConversation(ctx, task)
+	if err != nil || len(messages) == 0 {
+		t.Fatal("Worker history unavailable", err)
+	}
+	result := messages[len(messages)-1]
+	if len(result.Artifacts) != 1 || len(result.Links) != 1 || result.Links[0].File.ID != result.Artifacts[0].ID {
+		t.Fatal("Worker file missing from original transcript", result)
+	}
+	delivered, err := s.ReadWorkFile(ctx, task, result.Artifacts[0].ID)
+	if err != nil || delivered.Name != "worker-result.txt" || string(delivered.Data) != payload {
+		t.Fatal("Worker result download differs", err)
+	}
+	t.Log("verified native Worker Write, Markdown link and download from the original Session")
 	t.Log("native Worker tool search returned not_found for the six resident tools and found Read; Read returned the selected attachment bytes")
 	for _, server := range readStatus(s, original.Binding.SessionId).Servers {
 		if server.Name == privateBotService {
@@ -656,24 +668,6 @@ return 'RESIDENT_SCOPE_OK';
 		t.Fatal("native Worker create receipt or request differs from owned binding", createID, create.Outcome)
 	}
 	t.Logf("native Worker operation %s %s %s", createID, create.Path, create.Outcome)
-	probe := "native-worker-resource-synthetic"
-	path := "/sessions/" + idPath(workerSID) + "/resources"
-	request := wire.SessionResourceRequest{OperationId: &probe, SessionId: &workerSID, Name: "selected.txt", MediaType: "text/plain",
-		Data: base64.StdEncoding.EncodeToString([]byte(payload)), Sha256: digest([]byte(payload))}
-	response, err := s.client.request(ctx, "POST", path, request, probe, "")
-	if err != nil {
-		t.Fatal("capture native resource route refusal", err)
-	}
-	var resource map[string]any
-	err = json.NewDecoder(response.Body).Decode(&resource)
-	_ = response.Body.Close()
-	if err != nil || response.StatusCode != 404 || resource["session_resource"] != nil {
-		t.Fatal("unexpected native resource probe", response.StatusCode, resource, err)
-	}
-	encoded, _ := json.Marshal(resource)
-	t.Logf("POST /api/control/v1%s with operation_id=%s session_id=%s name=selected.txt media_type=text/plain data=%s sha256=%s returned HTTP %d %s",
-		path, probe, workerSID, request.Data, request.Sha256, response.StatusCode, encoded)
-
 	if restricted {
 		// Change configuration directly through Core to simulate a resident
 		// originally saved without the desired selection.

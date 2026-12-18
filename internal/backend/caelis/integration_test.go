@@ -47,7 +47,6 @@ type acceptanceModel struct {
 	counts    map[string]int
 	requests  map[string][]map[string]any
 	sequence  int
-	failure   string
 }
 
 var casePattern = regexp.MustCompile(`CASE_[A-Z_]+`)
@@ -108,15 +107,6 @@ func (m *acceptanceModel) serveCase(w http.ResponseWriter, r *http.Request, key 
 		step.Args = step.BuildArgs()
 	}
 	args, _ := json.Marshal(step.Args)
-	if strings.Contains(string(args), "$RESOURCE_PATH") {
-		path := regexp.MustCompile(`\.resources/[a-f0-9]{64}`).FindString(string(raw))
-		if path == "" {
-			m.mu.Lock()
-			m.failure = "missing native resource path"
-			m.mu.Unlock()
-		}
-		args = []byte(strings.ReplaceAll(string(args), "$RESOURCE_PATH", path))
-	}
 	reply := step.Reply
 	if reply == "" {
 		reply = "ACCEPTANCE_COMPLETE"
@@ -1142,75 +1132,60 @@ Use this fixture only when asked about private Notebook skill discovery.
 	}) {
 		return
 	}
-	if !t.Run("B10_resources", func(t *testing.T) {
-		data := []byte("resource byte sentinel\n")
-		resource, e := s.UploadResource(ctx, "upload-fixture", "input.txt", "text/plain", data)
-		if e != nil {
-			t.Fatal(e)
-		}
-		// A second application on the same Host cannot read this connection's resource.
-		otherToken := "app-client-" + strings.Repeat("b", 64)
-		other, err := newClient(s.client.origin, otherToken)
-		if err != nil {
+	if !t.Run("B10_native_files", func(t *testing.T) {
+		const key = "CASE_NATIVE_FILES"
+		const body = "NATIVE_INPUT_SENTINEL"
+		source := filepath.Join(root, "report.txt")
+		if err := os.WriteFile(source, []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
-		defer other.http.CloseIdleConnections()
-		var denied wire.SessionResourceContent
-		e = other.json(ctx, "GET", "/sessions/"+idPath(s.state.Session.SessionId)+"/resources/"+idPath(resource.Id)+"/content", nil, &denied, "", "")
-		if !isRemoteStatus(e, 401) {
-			t.Fatal("invalid Host credential accessed resource", e)
+		original := s.ConversationState()
+		in := api.Submission{ID: "files-roundtrip", Text: key}
+		staged := filepath.ToSlash(filepath.Join(filepath.Dir(s.path), residentInputs, digest([]byte(original.Session+"\x00"+in.ID)), "0-report.txt"))
+		model.set(key,
+			modelStep{Name: "Read", Args: map[string]string{"path": staged}},
+			modelStep{Name: "Write", Args: map[string]string{"path": "result.txt", "content": body}},
+			modelStep{Reply: "[Report](result.txt)"})
+		before := s.Snapshot().CurrentTurn
+		if r, err := s.Submit(ctx, in, []api.InputFile{{Name: "report.txt", Path: source}}); err != nil || r.Outcome != "accepted" {
+			t.Fatal(r, err)
 		}
-		model.set("CASE_RESOURCE", modelStep{Name: "ReadResource", Args: map[string]string{"resource_id": resource.Id}}, modelStep{Name: "Read", Args: map[string]string{"path": "$RESOURCE_PATH"}}, modelStep{Name: "RunCommand", Args: map[string]string{"command": "/bin/cat $RESOURCE_PATH > artifact.txt"}}, modelStep{Name: "PublishArtifact", Args: map[string]string{"path": "artifact.txt", "name": "artifact.txt", "media_type": "text/plain"}})
-		submitAcceptance(t, ctx, s, "CASE_RESOURCE")
-		raw, _ := json.Marshal(model.seen("CASE_RESOURCE"))
-		ids := regexp.MustCompile(`app-resource-[a-f0-9]{64}`).FindAllString(string(raw), -1)
-		artifact := ""
-		for _, id := range ids {
-			if id != resource.Id {
-				artifact = id
-			}
-		}
-		if artifact == "" {
-			t.Fatal("native artifact missing")
+		waitTurn(t, ctx, s, before)
+		requests := model.seen(key)
+		if len(requests) != 3 || !strings.Contains(fmt.Sprint(requests[0]), staged) || !strings.Contains(fmt.Sprint(dtwLastToolOutput(requests[:2])), body) {
+			t.Fatal("native reader did not return the staged attachment")
 		}
 		var link string
 		for _, item := range s.Snapshot().Items {
-			for _, a := range item.Artifacts {
-				if a.Name == "artifact.txt" {
-					link = a.ID
+			for _, l := range item.Links {
+				if l.File.Name == "result.txt" {
+					link = l.File.ID
 				}
 			}
 		}
-		if link == "" {
-			t.Fatal("published artifact did not reach Bot snapshot")
+		if link == "" || strings.HasPrefix(link, "resource:") {
+			t.Fatal("missing native file link")
 		}
-		original := s.ConversationState()
-		if link != "resource:"+original.Session+":"+artifact {
-			t.Fatal("published link does not identify the original native artifact")
+		verify := func() {
+			t.Helper()
+			path, err := s.Artifact(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got, err := os.ReadFile(path); err != nil || string(got) != body {
+				t.Fatal("linked file contents differ", err)
+			}
 		}
-		local, e := s.Artifact(link)
-		if e != nil {
-			t.Fatal(e)
+		verify()
+		head := s.ConversationState()
+		if head.Session != original.Session || head.Turn == original.Turn {
+			t.Fatal("file delivery did not finish on the original resident")
 		}
-		localBytes, e := os.ReadFile(local)
-		if e != nil || string(localBytes) != string(data) {
-			t.Fatal("download link bytes", e)
+		if err := s.RenewIdleConversation(ctx, "file-history-rotation", head); err != nil || s.ConversationState().Session == original.Session {
+			t.Fatal("rotate after file delivery", err)
 		}
-		got, descriptor, e := s.ReadResource(ctx, s.state.Session.SessionId, artifact)
-		if e != nil || string(got) != string(data) || descriptor.Sha256 != digest(data) {
-			t.Fatal("artifact integrity", e)
-		}
-		if e = s.RenewIdleConversation(ctx, "artifact-history-rotation", original); e != nil || s.ConversationState().Session == original.Session {
-			t.Fatal("could not rotate the fixture resident after publication", e)
-		}
-		historical, e := s.Artifact(link)
-		if e != nil {
-			t.Fatal("previous resident's verified artifact link stopped working", e)
-		}
-		if content, e := os.ReadFile(historical); e != nil || !bytes.Equal(content, data) {
-			t.Fatal("previous resident's artifact bytes changed", e)
-		}
-		t.Log("native upload, PublishArtifact snapshot link, verified download and historical download matched the original bytes")
+		verify()
+		t.Log("resident read the staged attachment and delivered a file that remained readable after rotation")
 	}) {
 		return
 	}
@@ -1438,12 +1413,6 @@ Use this fixture only when asked about private Notebook skill discovery.
 		return
 	}
 
-	model.mu.Lock()
-	failure := model.failure
-	model.mu.Unlock()
-	if failure != "" {
-		t.Fatal(failure)
-	}
 	if !t.Failed() {
 		t.Logf("external Host acceptance complete; optional terminal observation=%t; synthetic provider, real macOS native tools; no daily Store or real credentials", slices.Contains(s.info.Capabilities, commandObservationCapability))
 	}

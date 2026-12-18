@@ -22,9 +22,9 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 )
 
-func TestLegacyResidentRetainsResourceReaderOnConfigurationChange(t *testing.T) {
+func TestLegacyResidentDropsResourceReaderOnConfigurationChange(t *testing.T) {
 	legacy := []wire.SessionProfileToolSet{"fs", "web", "shell", "artifacts"}
-	applied := wire.SessionProfile{ToolSets: legacy}
+	applied := wire.SessionProfile{ToolSets: []wire.SessionProfileToolSet{"fs", "web", "shell"}}
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		if !strings.HasSuffix(r.URL.Path, "/main/configuration") {
 			t.Error("unexpected operation", r.URL.Path)
@@ -36,8 +36,8 @@ func TestLegacyResidentRetainsResourceReaderOnConfigurationChange(t *testing.T) 
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Error(err)
 			}
-			if !slices.Contains(req.Patch.ToolSets, wire.SessionProfileToolSetArtifacts) {
-				t.Error("configuration removed ReadResource from an existing session")
+			if !slices.Equal(req.Patch.ToolSets, applied.ToolSets) {
+				t.Error("configuration did not replace legacy tool selection")
 			}
 			writeFixture(w, wire.CommandResult{OperationId: "update", Outcome: "committed", Configuration: &wire.SessionConfiguration{SessionId: "main", Revision: "2", Profile: &applied}})
 			return
@@ -51,7 +51,7 @@ func TestLegacyResidentRetainsResourceReaderOnConfigurationChange(t *testing.T) 
 	if _, err := s.UpdateConfiguration(t.Context(), "update", "1", map[string]any{"model": "new"}); err != nil {
 		t.Fatal(err)
 	}
-	if slices.Contains(s.residentToolSets(), wire.SessionProfileToolSetArtifacts) {
+	if !slices.Equal(s.residentToolSets(), applied.ToolSets) {
 		t.Fatal("new sessions inherited the legacy reader")
 	}
 }
@@ -102,7 +102,8 @@ func TestHistoricalResourceAfterViewReplacement(t *testing.T) {
 	s.state.StoreID = "fixture-store"
 	s.state.PastSessions = []string{"past"}
 	v := &view{State: wire.SessionState{SessionId: "past"}}
-	projectPublishedArtifact(v, "turn", json.RawMessage(`{"resource":{"id":"result","session_id":"past","name":"original.pdf"}}`))
+	raw := json.RawMessage(`{"sessionUpdate":"tool_call_update","name":"PublishArtifact","status":"completed","rawOutput":{"resource":{"id":"result","session_id":"past","name":"original.pdf"}}}`)
+	applyEnvelope(v, wire.Envelope{TurnId: pointer("turn"), Update: &raw})
 	if len(v.Items) != 1 {
 		t.Fatal("missing canonical resource")
 	}

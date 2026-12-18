@@ -11,6 +11,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
 )
 
 // workIntent extends the existing native command receipt with its authenticated
@@ -73,11 +74,24 @@ func (s *Session) ObserveWork(ctx context.Context, id string) (api.WorkObservati
 		return api.WorkObservation{}, err
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	w, ok := s.state.Workers[id]
 	if !ok {
+		s.mu.Unlock()
 		return api.WorkObservation{}, errors.New("task is not owned")
 	}
+	out, err := s.observeWorkLocked(id, w)
+	s.mu.Unlock()
+	// File resolution may block. Work on the detached snapshot outside the Session lock.
+	for i := range out.Items {
+		item := &out.Items[i]
+		if item.Kind == "assistant" && item.Status == "completed" && item.HistoryID != "" && item.Text != "" {
+			item.Artifacts, item.Links, _ = w.fileCitations(item.Text)
+		}
+	}
+	return out, err
+}
+
+func (s *Session) observeWorkLocked(id string, w worker) (api.WorkObservation, error) {
 	caps, err := s.workCapabilitiesLocked(id)
 	if err != nil {
 		return api.WorkObservation{}, err
@@ -339,45 +353,62 @@ func (s *Session) ReadWorkOperation(ctx context.Context, q api.WorkOperationQuer
 	// Absence is unknown, not proof that it is safe to dispatch again.
 	return out, nil
 }
+
+func (w worker) fileCitations(text string) ([]api.Artifact, []api.ChatLink, map[string]string) {
+	if !strings.Contains(text, "]") || w.Binding.SessionId == "" || api.ValidateTaskWorkspace(w.Task.Workspace) != nil {
+		return nil, nil, nil
+	}
+	return chatfile.WorkerCitations(w.Task.Workspace, text, func(path string) string {
+		return "file-" + api.WorkFingerprint([]string{w.Task.ID, w.Binding.SessionId, path})
+	})
+}
+
 func (s *Session) ReadWorkFile(ctx context.Context, task, id string) (api.WorkFileContent, error) {
+	if err := ctx.Err(); err != nil {
+		return api.WorkFileContent{}, err
+	}
+	hasFile := func(files []api.Artifact) bool {
+		return slices.ContainsFunc(files, func(file api.Artifact) bool { return file.ID == id })
+	}
 	s.mu.Lock()
 	w, owned := s.state.Workers[task]
+	sid := w.Binding.SessionId
+	legacyID, legacy := strings.CutPrefix(id, "resource:"+sid+":")
 	proven := false
-	if v := s.state.Views[w.Binding.SessionId]; owned && v != nil {
-		for _, item := range v.Items {
-			for _, a := range item.Artifacts {
-				if a.ID == id {
-					proven = true
-				}
-			}
-		}
+	if v := s.state.Views[sid]; legacy && v != nil {
+		proven = slices.ContainsFunc(v.Items, func(item api.Item) bool { return hasFile(item.Artifacts) })
 	}
 	s.mu.Unlock()
-	if !owned {
-		return api.WorkFileContent{}, errors.New("task is not owned")
+	if !owned || sid == "" || !legacy && !strings.HasPrefix(id, "file-") {
+		return api.WorkFileContent{}, errors.New("unknown Worker file")
 	}
 	if !proven {
 		history, err := s.ReadWorkConversation(ctx, task)
 		if err != nil {
 			return api.WorkFileContent{}, err
 		}
-		for _, item := range history {
-			for _, a := range item.Artifacts {
-				if a.ID == id {
-					proven = true
-				}
+		for _, m := range history {
+			if m.Role != "assistant" || !hasFile(m.Artifacts) {
+				continue
+			}
+			if legacy {
+				proven = true
+				break
+			}
+			_, _, paths := w.fileCitations(m.Text)
+			if path := paths[id]; path != "" {
+				return chatfile.ReadWorkerFile(w.Task.Workspace, path)
 			}
 		}
 	}
-	parts := strings.Split(id, ":")
-	if !proven || len(parts) != 3 || parts[0] != "resource" || parts[1] != w.Binding.SessionId {
+	if !proven || legacyID == "" || strings.Contains(legacyID, ":") {
 		return api.WorkFileContent{}, errors.New("file does not belong to this native Worker")
 	}
-	data, resource, err := s.ReadResource(ctx, parts[1], parts[2])
+	data, resource, err := s.readResource(ctx, sid, legacyID, "")
 	if err != nil {
 		return api.WorkFileContent{}, err
 	}
-	return api.WorkFileContent{Name: resource.Name, MediaType: resource.MediaType, Data: data}, nil
+	return api.WorkFileContent{Name: artifactName(resource.Name), MediaType: resource.MediaType, Data: data}, nil
 }
 
 var _ api.WorkCapabilityProvider = (*Session)(nil)

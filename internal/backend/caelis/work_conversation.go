@@ -173,6 +173,12 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			}
 			cursors[next] = true
 		}
+		for i := range projection.Items {
+			m := &projection.Items[i]
+			if projection.Complete[m.ID] && m.Role == "assistant" && m.Text != "" {
+				m.Artifacts, m.Links, _ = w.fileCitations(m.Text)
+			}
+		}
 		if !paged {
 			var older []api.TaskConversationMessage
 			for _, item := range projection.completed() {

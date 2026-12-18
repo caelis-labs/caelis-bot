@@ -19,31 +19,27 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
 )
 
-func projectPublishedArtifact(v *view, turn string, raw json.RawMessage) {
+// Only retained transcripts can carry these handles. Decode both historical
+// result shapes here until the last such transcript is retired.
+func historicalArtifact(sid string, raw json.RawMessage) (api.Artifact, bool) {
 	var output struct {
 		Resource *wire.SessionResource `json:"resource"`
 		Result   string                `json:"result"`
 	}
 	if json.Unmarshal(raw, &output) != nil {
-		return
+		return api.Artifact{}, false
 	}
 	if output.Resource == nil && output.Result != "" {
-		// Older retained events wrapped the descriptor in JSON text.
-		if err := json.Unmarshal([]byte(output.Result), &output); err != nil {
-			return
+		if json.Unmarshal([]byte(output.Result), &output) != nil {
+			return api.Artifact{}, false
 		}
 	}
-	resource := output.Resource
-	if resource == nil || resource.Id == "" || resource.SessionId != v.State.SessionId {
-		return
+	r := output.Resource
+	if sid == "" || r == nil || r.Id == "" || r.SessionId != sid {
+		return api.Artifact{}, false
 	}
-	id := "resource:" + v.State.SessionId + ":" + resource.Id
-	if slices.ContainsFunc(v.Items, func(item api.Item) bool { return item.ID == id }) {
-		return
-	}
-	name := artifactName(resource.Name)
-	v.Items = append(v.Items, api.Item{ID: id, TurnKey: turn, Kind: "tool", Text: "文件已生成", Status: "completed",
-		Artifacts: []api.Artifact{{ID: id, Name: name, A2UI: strings.EqualFold(filepath.Ext(name), ".a2ui")}}})
+	name := artifactName(r.Name)
+	return api.Artifact{ID: "resource:" + sid + ":" + r.Id, Name: name, A2UI: strings.EqualFold(filepath.Ext(name), ".a2ui")}, true
 }
 
 func artifactName(name string) string {
@@ -53,37 +49,6 @@ func artifactName(name string) string {
 	default:
 		return base
 	}
-}
-
-func (s *Session) UploadResource(ctx context.Context, op, name, media string, data []byte) (wire.SessionResource, error) {
-	unlock, lockErr := s.lockNativeStep(ctx, "resident")
-	if lockErr != nil {
-		return wire.SessionResource{}, lockErr
-	}
-	defer unlock()
-	s.mu.Lock()
-	sid := s.state.Session.SessionId
-	s.mu.Unlock()
-	return s.uploadResource(ctx, sid, op, name, media, data)
-}
-func (s *Session) uploadResource(ctx context.Context, sid, op, name, media string, data []byte) (wire.SessionResource, error) {
-	var out wire.SessionResource
-	if len(data) > 8<<20 {
-		return out, errors.New("附件超过 8 MB")
-	}
-	body := wire.SessionResourceRequest{OperationId: &op, SessionId: &sid, Name: name, MediaType: media, Data: base64.StdEncoding.EncodeToString(data), Sha256: digest(data)}
-	path := "/sessions/" + idPath(sid) + "/resources"
-	e := s.typedMutation(ctx, op, path, body, &out)
-	if e != nil {
-		return out, e
-	}
-	if out.SessionId != sid || out.Id == "" || out.Size != len(data) || out.Sha256 != digest(data) {
-		return out, errors.New("Caelis 上传摘要不匹配")
-	}
-	return out, nil
-}
-func (s *Session) ReadResource(ctx context.Context, sid, id string) ([]byte, wire.SessionResource, error) {
-	return s.readResource(ctx, sid, id, "")
 }
 
 func (s *Session) readResource(ctx context.Context, sid, id, owner string) ([]byte, wire.SessionResource, error) {

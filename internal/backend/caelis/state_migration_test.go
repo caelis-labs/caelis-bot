@@ -97,37 +97,22 @@ func TestConnectUsesHostIdentityWithoutEnrollmentOrRenewal(t *testing.T) {
 	}
 }
 
-func TestLostUploadUsesOriginalCommonReceiptWithoutSecondUpload(t *testing.T) {
-	data := []byte("synthetic resource")
-	descriptor := wire.SessionResource{Id: "original-resource", SessionId: "main", Name: "input.txt", MediaType: "text/plain", Size: len(data), Sha256: digest(data)}
-	posts, reads := 0, 0
+func TestRetiredUploadLoadsWithoutReplay(t *testing.T) {
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
-		switch {
-		case r.Method == "POST" && r.URL.Path == "/api/control/v1/sessions/main/resources":
-			posts++
-			drop(w)
-		case r.Method == "GET" && r.URL.Path == "/api/control/v1/operations/upload-original":
-			reads++
-			writeFixture(w, wire.CommandResult{OperationId: "upload-original", Outcome: "committed", SessionId: pointer("main"), SessionResource: &descriptor})
-		default:
-			t.Errorf("unexpected recovery: %s %s", r.Method, r.URL.Path)
-			http.NotFound(w, r)
-		}
+		t.Error("unexpected retired upload request", r.Method, r.URL.Path)
 	})
-	if _, err := s.UploadResource(t.Context(), "upload-original", "input.txt", "text/plain", data); err == nil {
-		t.Fatal("lost upload treated as committed")
+	const op = "upload-original"
+	s.state.Typed[op] = typedRecord{Path: "/sessions/main/resources", Outcome: "unknown", Body: json.RawMessage(`{"name":"old.txt"}`)}
+	if err := s.saveLocked(); err != nil {
+		t.Fatal(err)
 	}
 	restored := New(Options{Directory: filepath.Dir(s.path)})
 	restored.client = s.client
-	got, err := restored.UploadResource(t.Context(), "upload-original", "input.txt", "text/plain", data)
-	if err != nil || got.Id != descriptor.Id || posts != 1 || reads != 1 {
-		t.Fatalf("upload replay or lost identity: %+v, %v; %d posts/%d reads", got, err, posts, reads)
+	if err := restored.recoverConfigurations(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	if len(restored.state.Typed["upload-original"].Body) != 0 {
-		t.Fatal("confirmed upload retained file bytes")
-	}
-	if _, err := restored.UploadResource(t.Context(), "upload-original", "input.txt", "text/plain", []byte("changed")); err == nil || posts != 1 {
-		t.Fatal("changed intent reused original ID")
+	if got := restored.state.Typed[op]; got.Outcome != "unknown" || got.Path != "/sessions/main/resources" {
+		t.Fatal("historical upload changed", got)
 	}
 }
 

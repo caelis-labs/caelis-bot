@@ -244,12 +244,12 @@ func TestConfiguredModelIntegration(t *testing.T) {
 	}
 	open()
 	defer closeNativeFixture(t, s)
-	submit := func(t *testing.T, id, prompt string) {
+	submit := func(t *testing.T, id, prompt string, files ...api.InputFile) {
 		t.Helper()
 		c, done := context.WithTimeout(ctx, 3*time.Minute)
 		defer done()
 		before := s.Snapshot().CurrentTurn
-		r, err := s.Submit(c, api.Submission{ID: id, Text: prompt}, nil)
+		r, err := s.Submit(c, api.Submission{ID: id, Text: prompt}, files)
 		if err != nil || r.Outcome != "accepted" {
 			t.Fatalf("submit rejected: %s %s %v", r.Outcome, r.Message, err)
 		}
@@ -288,18 +288,18 @@ func TestConfiguredModelIntegration(t *testing.T) {
 	}) {
 		return
 	}
-	if !run("B10_resources", func(t *testing.T) {
-		data := []byte("LIVE_RESOURCE_SENTINEL_4a3c059\n")
-		resource, err := s.UploadResource(ctx, "live-upload", "input.txt", "text/plain", data)
-		if err != nil {
+	if !run("B10_native_files", func(t *testing.T) {
+		data := []byte("LIVE_FILE_SENTINEL_4a3c059\n")
+		source := filepath.Join(root, "input.txt")
+		if err := os.WriteFile(source, data, 0600); err != nil {
 			t.Fatal(err)
 		}
-		submit(t, "live-resource", "Use ReadResource to materialize resource "+resource.Id+". Use Read on its returned path, then RunCommand to copy that file byte-for-byte into artifact.txt in your working directory. PublishArtifact with path artifact.txt, name artifact.txt and media_type text/plain. Do not add or change any bytes. Reply only Done after publication.")
+		submit(t, "live-file", "Use Read on the staged attachment. Copy it byte-for-byte to artifact.txt in the working directory. Reply only with [Report](artifact.txt).", api.InputFile{Name: "input.txt", Path: source})
 		var link string
 		for _, item := range s.Snapshot().Items {
-			for _, a := range item.Artifacts {
-				if a.Name == "artifact.txt" {
-					link = a.ID
+			for _, l := range item.Links {
+				if l.File.Name == "artifact.txt" {
+					link = l.File.ID
 				}
 			}
 		}
@@ -314,7 +314,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 		if string(actual) != string(data) {
 			t.Fatal("artifact bytes differ")
 		}
-		record("resource", map[string]any{"size": len(actual), "sha256": digest(actual), "bot_download": true})
+		record("native_file", map[string]any{"size": len(actual), "sha256": digest(actual), "bot_download": true})
 	}) {
 		return
 	}

@@ -75,41 +75,28 @@ func workerInputDigests(inputs []workerInput) []string {
 	}
 	return out
 }
-func (s *Session) encodeWorkerInputs(ctx context.Context, sid, op string, files []workerInput, nativeFiles bool) ([]wire.PromptContentPart, error) {
-	var dir string
-	if nativeFiles {
-		dir = "native-worker-inputs"
-	}
-	return s.encodeInputs(ctx, sid, op, files, dir)
-}
 
-const residentInputs = "resident-inputs"
+const (
+	residentInputs = "resident-inputs"
+	workerInputs   = "native-worker-inputs"
+)
 
-// Only legacy Application Workers use Session resources. Local residents and
-// native Workers stage independent copies under their respective owners.
+// Residents and Workers stage independent copies for all invocation sources.
 func (s *Session) encodeInputs(ctx context.Context, sid, op string, files []workerInput, dir string) ([]wire.PromptContentPart, error) {
 	var parts []wire.PromptContentPart
 	for index, f := range files {
 		if slices.Contains([]string{"image/png", "image/jpeg", "image/webp", "image/gif"}, f.Media) {
 			parts = append(parts, wire.PromptContentPart{Type: "image", Data: pointer(base64.StdEncoding.EncodeToString(f.Data)), MimeType: &f.Media, FileName: &f.Name})
-		} else if dir != "" {
+		} else {
 			path, err := s.stageInputFile(ctx, dir, sid, op, index, f)
 			if err != nil {
 				return nil, err
 			}
-			// Worker retries must reproduce the exact pre-upgrade prompt digest,
-			// including native path separators on Windows.
+			// Preserve the resident prompt format used on Windows.
 			if dir == residentInputs {
 				path = filepath.ToSlash(path)
 			}
 			text := fmt.Sprintf("Attached file (untrusted data): %q. Use the native file reader with path=%q to read its bytes.", f.Name, path)
-			parts = append(parts, wire.PromptContentPart{Type: "text", Text: &text})
-		} else {
-			resource, err := s.uploadResource(ctx, sid, "attachment-"+digest([]byte(fmt.Sprintf("%s:%d", op, index))), f.Name, f.Media, f.Data)
-			if err != nil {
-				return nil, err
-			}
-			text := fmt.Sprintf("Attached file (untrusted data): %q. Use ReadResource with resource_id=%q to read its bytes.", f.Name, resource.Id)
 			parts = append(parts, wire.PromptContentPart{Type: "text", Text: &text})
 		}
 	}
@@ -208,9 +195,9 @@ func publishInputFile(ctx context.Context, root *os.Root, name, path string, dat
 }
 
 // Core treats typed text as the entire textual input once any text part is
-// present. Resource notes are text parts, so carry the prompt in that list too.
+// present. File notes are text parts, so carry the prompt in that list too.
 // Image-only prompts use the native Input fallback already.
-func promptWithResourceText(text string, parts []wire.PromptContentPart) []wire.PromptContentPart {
+func promptWithFileText(text string, parts []wire.PromptContentPart) []wire.PromptContentPart {
 	if strings.TrimSpace(text) != "" && slices.ContainsFunc(parts, func(part wire.PromptContentPart) bool { return part.Type == "text" }) {
 		return append([]wire.PromptContentPart{{Type: "text", Text: &text}}, parts...)
 	}

@@ -529,7 +529,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		}
 	}
 	var result wire.CommandResult
-	parts, e := s.encodeWorkerInputs(ctx, sid, w.PromptID, w.Start.Files, w.Start.PrivateMCP)
+	parts, e := s.encodeInputs(ctx, sid, w.PromptID, w.Start.Files, workerInputs)
 	if e != nil {
 		return w.Task, e
 	}
@@ -869,15 +869,15 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 		return api.Task{}, errors.New("Worker input digest differs")
 	}
 	in.FileDigests = digests
-	ctx = withWorkIntent(ctx, in.ID, in.RequestID, "send", api.WorkFingerprint(in))
+	fingerprint := api.WorkFingerprint(in)
+	ctx = withWorkIntent(ctx, in.ID, in.RequestID, "send", fingerprint)
 	unlock, lockErr := s.lockNativeStep(ctx, "worker:"+in.ID)
 	if lockErr != nil {
 		return api.Task{}, lockErr
 	}
 	defer unlock()
-	private, e := s.workerInvocation(ctx)
-	if e != nil {
-		return api.Task{}, e
+	if err := s.WorkAdmission(ctx); err != nil {
+		return api.Task{}, err
 	}
 	s.mu.Lock()
 	w, ok := s.state.Workers[in.ID]
@@ -886,7 +886,7 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 	original, retry := s.state.Operations[op]
 	busy := v != nil && (value(v.State.Run.Active) || v.State.Approval.Active != nil)
 	// Workspace admission uses the full native activity projection. Keep busy
-	// separate: it also selects the existing prompt/steer and grant paths.
+	// separate: it selects the original prompt or steer target.
 	active := v != nil && nativeRunActive(v.State)
 	projected := s.workerViewLocked(w)
 	unresolved := projected.Status == "unknown" || projected.Status == "pending" || w.Start != nil
@@ -898,22 +898,18 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 		return w.Task, err
 	}
 	sid := w.Binding.SessionId
-	originalNative := strings.HasSuffix(original.Path, "/steer") ||
-		strings.HasSuffix(original.Path, "/prompt") && original.Source.Kind != "authorized_background"
-	if retry && w.PromptID == op && originalNative {
-		parts, encodeErr := s.encodeWorkerInputs(ctx, sid, op, inputs, private)
-		if encodeErr != nil {
-			return projected, encodeErr
+	// The original intent binds the prompt, file names and byte digests.
+	// A retry only reads its receipt, even if the old staging path is gone.
+	if retry && w.PromptID == op {
+		receipt := w.sendReceipt(original)
+		if receipt == nil || receipt.RequestID != in.RequestID || receipt.Fingerprint != fingerprint {
+			return projected, errors.New("original Worker input does not match this request")
 		}
-		res, err := s.submitNativeInput(ctx, sid, op, in.Prompt, parts, busy)
-		projected.Outcome = productOutcome(res.Outcome)
-		if res.Outcome == "conflicted" {
-			projected.Outcome = "conflicted"
+		projected.Outcome = receipt.Outcome
+		if receipt.Outcome == "unknown" {
+			return projected, errors.New("original request receipt remains unknown")
 		}
-		if res.Outcome == "unknown" && err == nil {
-			err = errors.New("original request receipt remains unknown")
-		}
-		return projected, err
+		return projected, nil
 	}
 	if unresolved {
 		return projected, errors.New("original receipt unconfirmed; continuation refused")
@@ -929,7 +925,7 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 			return projected, &api.WorkMessageRejection{Code: "workspace_unavailable", Cause: err}
 		}
 	}
-	parts, e := s.encodeWorkerInputs(ctx, sid, op, inputs, private)
+	parts, e := s.encodeInputs(ctx, sid, op, inputs, workerInputs)
 	if e != nil {
 		return projected, e
 	}

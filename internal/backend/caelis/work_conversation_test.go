@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -326,5 +327,76 @@ func TestWorkerConversationFinalSegmentNeedsCompletedLifecycle(t *testing.T) {
 	items := transcript.current()
 	if len(items) != 3 || items[0].WorkerPhase != "" || items[1].WorkerPhase != "final_answer" || items[2].WorkerPhase != "final_answer" {
 		t.Fatal(items)
+	}
+}
+
+func TestWorkerFilesRequireCompletedOwnedCitations(t *testing.T) {
+	root, err := api.ResolveTaskWorkspace(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"report.txt", "image.png", "unpublished.txt"} {
+		if err := os.WriteFile(filepath.Join(root, name), []byte("payload"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const untrusted = "[unpublished](unpublished.txt)"
+	const reply = "[report](report.txt) [same](./report.txt) ![picture](image.png) [outside](../other.txt)"
+	events := []wire.Envelope{
+		workerHistoryMessage("u", "turn", "user_message_chunk", untrusted, true),
+		workerHistoryMessage("a", "turn", "agent_message_chunk", reply, true),
+		workerHistoryMessage("pending", "next", "agent_message_chunk", untrusted, false),
+	}
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/work/reconnect") {
+			t.Error("unexpected request", r.Method, r.URL.Path)
+		}
+		workerHistoryFrames(w, events, "")
+	})
+	w := worker{Native: true, Task: api.Task{ID: "task", Workspace: root}, Binding: wire.SessionBinding{SessionId: "work"}}
+	s.state.Workers["task"] = w
+	ctx := workerread.WithHistory(t.Context())
+	messages, err := s.ReadWorkConversation(ctx, "task")
+	rows := workerread.History(ctx).Items
+	if err != nil || len(messages) != 2 || len(rows) != 3 || len(messages[0].Artifacts) != 0 || len(rows[2].Artifacts) != 0 {
+		t.Fatal("only completed replies may deliver files", messages, rows, err)
+	}
+	answer := messages[1]
+	if len(answer.Artifacts) != 2 || len(answer.Links) != 3 || answer.Links[2].Image == nil || !reflect.DeepEqual(answer.Links, rows[1].Links) || !reflect.DeepEqual(answer.Artifacts, rows[1].Artifacts) {
+		t.Fatal("file links changed between history and workbench", answer)
+	}
+	id := answer.Artifacts[0].ID
+	file, err := s.ReadWorkFile(t.Context(), "task", id)
+	if err != nil || file.Name != "report.txt" || string(file.Data) != "payload" {
+		t.Fatal(file, err)
+	}
+	hidden, _, _ := w.fileCitations(untrusted)
+	if _, err := s.ReadWorkFile(t.Context(), "task", hidden[0].ID); err == nil {
+		t.Fatal("read file cited only by user and pending assistant")
+	}
+	w.Task.ID = "other"
+	s.state.Workers["other"] = w
+	if _, err := s.ReadWorkFile(t.Context(), "other", id); err == nil {
+		t.Fatal("another task inherited the file")
+	}
+	path := filepath.Join(root, "report.txt")
+	if err := os.Truncate(path, api.MaxWorkFileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReadWorkFile(t.Context(), "task", id); err == nil {
+		t.Fatal("read oversized replacement")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	outside := filepath.Join(t.TempDir(), "outside.txt")
+	if err := os.WriteFile(outside, []byte("private"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, path); err != nil {
+		t.Skip("symlinks unavailable", err)
+	}
+	if _, err := s.ReadWorkFile(t.Context(), "task", id); err == nil {
+		t.Fatal("read replaced link outside workspace")
 	}
 }

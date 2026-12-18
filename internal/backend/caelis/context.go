@@ -412,7 +412,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		if s.residentToolSetsDiffer(config.Profile) || len(config.Profile.Tools) != 0 || !slices.EqualFunc(servers, config.Profile.McpServers, sameMCPServer) {
 			patch := map[string]any{"mcp_servers": servers}
 			clearLegacyCatalog(patch, config.Profile, profile.ToolsVersion)
-			s.applyResidentToolSets(patch, config.Profile)
+			s.applyResidentToolSets(patch)
 			intent, _ := json.Marshal(patch)
 			change := "renew-private-" + digest([]byte(sid+"\x00"+string(config.Revision)+"\x00"+string(intent)))
 			if _, err := s.updateConfiguration(ctx, sid, change, string(config.Revision), patch); err != nil {

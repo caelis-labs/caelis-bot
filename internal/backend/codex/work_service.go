@@ -5,17 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/chatfile"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
-	"github.com/caelis-labs/caelis-bot/internal/markdownfile"
 )
 
 // These ports project the same native bindings used by local Workers. They do
@@ -306,25 +304,11 @@ func workArtifacts(workspace, text string) ([]api.Artifact, map[string]string) {
 }
 
 func workCitations(workspace, text string) ([]api.Artifact, []api.ChatLink, map[string]string) {
-	artifacts := []api.Artifact{}
-	links := []api.ChatLink{}
-	paths := map[string]string{}
-	for _, c := range markdownfile.ResolveWorkspaceCitations(workspace, text) {
-		id := opaque("work-artifact", workspace, c.RealPath)
-		file := api.Artifact{ID: id, Name: c.Name}
-		link := api.ChatLink{Destination: c.Destination, File: file}
-		if c.Image {
-			link.Image = &api.MediaImage{ID: id, Name: c.Name}
-		}
-		links = append(links, link)
-		if _, exists := paths[id]; exists {
-			continue
-		}
-		artifacts = append(artifacts, file)
-		paths[id] = c.RealPath
-	}
-	return artifacts, links, paths
+	return chatfile.WorkerCitations(workspace, text, func(path string) string {
+		return opaque("work-artifact", workspace, path)
+	})
 }
+
 func (s *Session) ReadWorkFile(ctx context.Context, task, id string) (api.WorkFileContent, error) {
 	if err := ctx.Err(); err != nil {
 		return api.WorkFileContent{}, err
@@ -356,22 +340,7 @@ func (s *Session) ReadWorkFile(ctx context.Context, task, id string) (api.WorkFi
 	if path == "" {
 		return api.WorkFileContent{}, errors.New("file is not owned by this Worker")
 	}
-	// Revalidate the resolved native artifact inside this task's workspace before
-	// opening bytes, including persisted proof after a host restart.
-	f, real, err := markdownfile.OpenContainedFile(workspace, path)
-	if err != nil {
-		return api.WorkFileContent{}, err
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil || !info.Mode().IsRegular() || info.Size() > api.MaxWorkFileBytes {
-		return api.WorkFileContent{}, errors.New("Worker file is not a bounded regular file")
-	}
-	data, err := io.ReadAll(io.LimitReader(f, api.MaxWorkFileBytes+1))
-	if err != nil || len(data) > api.MaxWorkFileBytes {
-		return api.WorkFileContent{}, errors.New("Worker file exceeds limit")
-	}
-	return api.WorkFileContent{Name: filepath.Base(real), MediaType: http.DetectContentType(data), Data: data}, nil
+	return chatfile.ReadWorkerFile(workspace, path)
 }
 
 var _ api.WorkCapabilityProvider = (*Session)(nil)

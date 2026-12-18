@@ -10,7 +10,7 @@ Apache-2.0 (`LICENSE`).
 schema/wire hashes. Bot consumes this generated wire SDK rather than importing
 the Core Go module. Update these pins together with the published CLI in
 `resources/caelis-runtime/release.json`; the protocol checker enforces the same
-release version/source and validates artifacts and Session profile fields.
+release version/source and validates the file hashes and Session profile fields.
 Optional fields and catalog entries remain negotiated with the actual Host;
 matching distribution versions is not a connection requirement.
 
@@ -22,8 +22,8 @@ Pre-unification Application clients are outside the supported protocol baseline.
 
 `POST /sessions` creates either a normal native Session or one with an explicit
 profile. Profile selection carries Bot instructions, tools, MCP and Skills; it does
-not create another permission principal. Session configuration, resource uploads
-and background grants return the same `CommandResult` envelope as other mutations.
+not create another permission principal. Session configuration and background
+grants return the same `CommandResult` envelope as other mutations.
 `GET /operations/{operation_id}` returns the original receipt, including its typed
 payload. A current configuration read cannot substitute for a historical receipt.
 
