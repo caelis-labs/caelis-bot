@@ -283,12 +283,12 @@ const WorkerTimeline=memo(function WorkerTimeline({timeline,failure,expandedTurn
  const {t}=useI18n();
  const {turns,runningGroups}=timeline;
  const inputStatus=(message:WorkerMessage)=>{
-  if((message.status==='unknown'||message.status==='completed')&&message.requestId&&message.turnKey){
-   return <WorkerInputDelivery key={message.requestId} request={message.requestId} delivered={message.status==='completed'}/>;
+  if(message.status!=='unknown'&&message.status!=='rejected'&&message.status!=='failed')return null;
+  if(message.requestId&&message.turnKey){
+   return <WorkerInputDelivery key={message.requestId} request={message.requestId} rejected={message.status!=='unknown'}/>;
   }
-  const key=message.status==='pending'?'chat.statusSending':message.status==='unknown'?'chat.workbenchCheckUnavailable':
-   message.status==='rejected'?'chat.workbenchInputRejected':undefined;
-  return key?<p className="worker-input-status" data-state={message.status}>{t(key)}</p>:null;
+  const key=message.status==='unknown'?'chat.workbenchCheckUnavailable':'chat.workbenchInputRejected';
+  return <p className="worker-input-status" data-state={message.status}>{t(key)}</p>;
  };
  const renderMessage=(message:WorkerMessage,finalReply=false)=>{
   const inlineIDs=new Set(message.links?.map(link=>link.file.id).filter(Boolean));

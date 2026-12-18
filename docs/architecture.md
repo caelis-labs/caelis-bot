@@ -177,19 +177,21 @@ session, configuration, prompt, cancellation and reverse-request payloads.
 V1 resolves the turn from its prompt response. V2 records the insertion
 receipt and waits for the matching user message and terminal foreground state.
 A transport loss preserves original request and outcome evidence.
-V1 can confirm the first prompt of a fresh session from prompt activity.
-Further prompts and prompts in loaded sessions require their own RPC response
-for confirmation because V1 streams updates at session scope.
-The resident and Worker presenters show a live wait for that exact in-flight
-response. A lost connection leaves the original outcome unknown when native
-acceptance is missing. The Web and draft stores retain the original request
-through reload, and only its terminal receipt can resolve the draft.
-The Worker timeline shows native input waits as ordinary sending. In v1, a
-native rejection or an unresolved connection loss keeps the outgoing input and
-discards provisional activity without exact turn evidence. A stopped prompt
-can still have unknown insertion. History joins each input to the original
-request and execution to display its terminal state independently. The
-Workbench checks the same receipt on demand without sending another prompt.
+The resident retains its fresh-session activity shortcut. Worker
+[v1 updates](https://github.com/agentclientprotocol/agent-client-protocol/blob/0514d64fa228df0b9def0446829d49046fc2e0f4/docs/protocol/v1/prompt-turn.mdx)
+identify a Session. Even on a fresh Session the Worker's prompt RPC can stay
+open throughout execution. Output, including a tool call, never acknowledges
+an individual input. Losing the connection without confirmation keeps its
+outcome unknown. A stopped prompt can also have unknown delivery.
+
+A live input and a confirmed one both render as ordinary messages. Keep
+the original request for reconciliation, present refusals with guidance and
+offer a single check for an uncertain input. The workbench can accept a new
+draft or stop the current execution while a prompt RPC remains open.
+A new edit stays independent of the submitted one. A v1 rejection or loss
+discards unconfirmed provisional activity while retaining output of other
+confirmed inputs in the same turn.
+
 For live Worker requests outside Guardian scope, Worker list and observation
 include a pending user approval count. Interactions separately exposes a
 restricted status and the original card handle. The list joins the latest host
@@ -198,13 +200,19 @@ the owner or saving the transient wait. The native card retains the
 request. Stop admission fences further choices and pending notices for that
 execution before the cancellation write completes.
 
-In v2, Worker
-prompts can be submitted on the same active Session during running and blocked
-foreground work. Each prompt uses its original request ID as its native
-idempotency key. Its response settles insertion and its matching native message
-places it in the timeline. Foreground state independently drives task status,
-stop targets and completion. A held or rejected prompt leaves existing work and
-native decisions intact.
+[V2 prompts](https://github.com/agentclientprotocol/agent-client-protocol/blob/0514d64fa228df0b9def0446829d49046fc2e0f4/docs/protocol/v2/prompt-lifecycle.mdx)
+target the negotiated Session in every foreground state. An unknown state
+does not establish idle or a stop target. Recovery still requires the original
+owner and resume snapshot. Each prompt uses its original request ID as its
+native idempotency key. Its response settles insertion and its matching message
+places it in the timeline, in either arrival order. Foreground state drives
+task status, stop targets and completion independently. A held or refused
+prompt leaves existing work and native decisions intact.
+
+A successful `session/cancel` write requests a stop. The original foreground's
+`idle(cancelled)` acknowledges cancellation. Covered, uninserted prompts
+receive `-32800`. A newer prompt can follow a successful cancellation write
+before idle. Keep the fence on uncertain writes and turn-bound steering.
 
 The direct Antigravity Worker has a narrow v1 exception. The configured
 Antigravity adapter must negotiate v1 with `Antigravity ACP Server` 1.5.27
@@ -226,10 +234,9 @@ Other v1 peers and the resident keep one prompt at a time.
 
 A proven refusal before Worker dispatch returns its phase and cause. If the
 original submission has crossed the dispatch boundary, retain its task and
-request IDs and read the original receipt. Worker dispatch can briefly wait
-for that receipt. After that wait,
-live input observation remains pending and the task ledger keeps tracking the
-same request. Bounded reconnect attempts reopen the original Worker session
+request IDs and read the original receipt. The Manager returns the live input
+receipt after dispatch. It reconciles the original request on observations
+and explicit reads. Bounded reconnect attempts reopen the original Worker session
 without sending the prompt again. A v2 resume snapshot can restore foreground
 activity. An unanswered prompt without exact insertion evidence remains
 unknown even when its session resumes.
@@ -744,8 +751,8 @@ Codex checks its live thread and run before issuing `turn/steer` with
 `expectedTurnId`. A changed target cannot start an idle prompt or redirect a
 draft. Direct ACP v2 supports concurrent prompts on the negotiated Session. Direct
 ACP v1 keeps single-prompt admission except for the gated Antigravity
-Worker above. Both workbench and delegated active input are fenced to
-the observed execution. Receipt checks read the
+Worker above. Both workbench and delegated Antigravity v1 steering
+are fenced to the observed execution. Receipt checks read the
 original operation. Stop requires an empty editor.
 
 [WorkRuntime](../internal/backend/api/work_service.go) is shared by local adapters and

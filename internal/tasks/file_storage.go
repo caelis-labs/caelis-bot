@@ -85,6 +85,9 @@ func (m *Manager) releaseRejectedInputFiles(id, op string) error {
 		return nil
 	}
 	paths, refs := r.InputPaths[op], r.InputReferences[op]
+	if paths == nil && refs == nil {
+		return nil
+	}
 	delete(r.InputPaths, op)
 	delete(r.InputReferences, op)
 	err := m.write()

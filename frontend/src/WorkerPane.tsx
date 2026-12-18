@@ -73,7 +73,7 @@ export function WorkerPane({tabs,focusRequest,selectTask,selectTab,closeTab,move
    ?workerObservationStatusKey(output.currentObservation):undefined;
   return {
    title:observed?.title||listed?.title||t('chat.taskTitle'),task:listed??observed,
-   running:status==='native.taskRunning'||status==='chat.statusSending',
+   running:status==='native.taskRunning'||status==='chat.statusInProgress',
   };
  };
  const remote=!!current?.machine;

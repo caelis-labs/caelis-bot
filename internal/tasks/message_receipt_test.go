@@ -199,7 +199,7 @@ func (f *polledReceiptRuntime) ReadWorkOperation(_ context.Context, q api.WorkOp
 	return f.read(q, f.reads)
 }
 
-func TestAwaitACPInputDistinguishesIdentityFromReadFailures(t *testing.T) {
+func TestOriginalReceiptDistinguishesIdentityFromReadFailures(t *testing.T) {
 	for _, mode := range []string{"missing digest", "wrong identity", "unsupported", "temporary read", "temporary observer", "read error at cancellation"} {
 		t.Run(mode, func(t *testing.T) {
 			root := t.TempDir()
@@ -246,16 +246,22 @@ func TestAwaitACPInputDistinguishesIdentityFromReadFailures(t *testing.T) {
 				}
 				return api.WorkOperation{WorkOperationQuery: got, Outcome: "accepted"}, nil
 			}
-			got, err := m.awaitACPInput(ctx, task, q.RequestID, nil)
+			got, err := m.ReconcileTaskRequest(ctx, task.ID, q.RequestID)
+			if mode == "temporary read" || mode == "temporary observer" {
+				if err == nil || mode == "temporary read" && settledRequestOutcome(got.Outcome) {
+					t.Fatalf("failed read settled original submission: %+v %v", got, err)
+				}
+				got, err = m.ReconcileTaskRequest(ctx, task.ID, q.RequestID)
+			}
 			var rejection *api.WorkMessageRejection
 			switch mode {
 			case "missing digest", "wrong identity":
 				var identityErr originalOperationReadError
-				if got.Outcome != "unknown" || !errors.As(err, &identityErr) || f.reads > 1 {
+				if settledRequestOutcome(got.Outcome) || !errors.As(err, &identityErr) || f.reads > 1 {
 					t.Fatalf("identity error retried or changed the receipt: %+v reads=%d err=%v", got, f.reads, err)
 				}
 			case "unsupported":
-				if got.Outcome != "unknown" || err != nil || f.reads != 1 {
+				if settledRequestOutcome(got.Outcome) || !errors.Is(err, api.ErrWorkOperationUnsupported) || f.reads != 1 {
 					t.Fatalf("known unsupported read was retried: %+v reads=%d err=%v", got, f.reads, err)
 				}
 			case "temporary read":
@@ -267,7 +273,7 @@ func TestAwaitACPInputDistinguishesIdentityFromReadFailures(t *testing.T) {
 					t.Fatalf("observer did not recover from the durable receipt: %+v reads=%d calls=%d err=%v", got, f.reads, observed, err)
 				}
 			case "read error at cancellation":
-				if got.Outcome != "unknown" || err == nil || !strings.Contains(err.Error(), "temporarily unreachable") || errors.As(err, &rejection) {
+				if settledRequestOutcome(got.Outcome) || err == nil || !strings.Contains(err.Error(), "temporarily unreachable") || errors.As(err, &rejection) {
 					t.Fatalf("last read error was lost or presented as submission rejection: %+v err=%v", got, err)
 				}
 			}
@@ -320,5 +326,28 @@ func TestWorkerFinishRestoresContinuationAcrossRestartAndExecutionAlias(t *testi
 	f.states[id] = state
 	if _, err := m.FinishTask(t.Context(), id, api.TaskFinishToken(state)); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOriginalReceiptReleasesOnlyRefusedInputFiles(t *testing.T) {
+	q := api.WorkOperationQuery{TaskID: "task", RequestID: "original", Kind: "send", Fingerprint: "digest"}
+	r := record{
+		Operations:      map[string]api.WorkOperationQuery{"original": q},
+		InputPaths:      map[string][]string{"original": {"file"}, "other": {"other-file"}},
+		InputReferences: map[string][]api.TaskFileReference{"original": {{ID: "file-id"}}},
+	}
+	refusal := api.WorkOperation{WorkOperationQuery: q, Outcome: "rejected"}
+	refusal.Fingerprint = "different"
+	if r.applyInputReceipt(refusal) != nil || len(r.InputPaths["original"]) != 1 || len(r.InputReferences["original"]) != 1 {
+		t.Fatal("mismatched receipt released the original files")
+	}
+	refusal.Fingerprint = q.Fingerprint
+	rollback := r.applyInputReceipt(refusal)
+	if rollback == nil || len(r.InputPaths["other"]) != 1 || len(r.InputPaths["original"]) != 0 || len(r.InputReferences["original"]) != 0 {
+		t.Fatal("late refusal did not release exactly its own files")
+	}
+	rollback()
+	if r.InputPaths["original"][0] != "file" || r.InputReferences["original"][0].ID != "file-id" || r.RequestOutcomes["original"] != "" {
+		t.Fatal("failed checkpoint did not restore the input")
 	}
 }

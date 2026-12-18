@@ -1043,6 +1043,17 @@ test('an interrupted ACP continuation keeps delivery separate on return and reop
  }
 });
 
+test('a refused or uncertain steer preserves the original Worker output',()=>{
+ for(const status of ['rejected','unknown']){
+  const input={...continuationInput,requestId:continuationInput.id,status:'pending'};
+  const steer={...input,id:'steer',historyId:'steer',requestId:'steer',status};
+  const rows=workerMessages(undefined,[input,continuationTool,steer]);
+  assert.deepEqual(rows.map(r=>r.role),['user','tool','user']);
+  assert.equal(rows[0].status,'pending');
+  assert.equal(rows[2].status,status);
+ }
+});
+
 test('stale unknown input cannot replace an exact accepted receipt',()=>{
  const input={...continuationInput,requestId:continuationInput.id,status:'completed'};
  const unknown={...input,status:'unknown'};

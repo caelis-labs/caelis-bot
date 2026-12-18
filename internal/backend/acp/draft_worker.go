@@ -204,7 +204,7 @@ func (e *Engine) beginDraftWorkerTurn(s *session, resumed bool) *turn {
 		}
 	}
 	s.StopConfirmed, s.StopResolution = false, ""
-	s.active = &turn{id: key, done: make(chan struct{}), cancelPermission: make(chan struct{})}
+	s.active = &turn{id: key, done: make(chan struct{}), cancelWritten: make(chan struct{})}
 	return s.active
 }
 

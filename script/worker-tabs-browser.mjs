@@ -558,7 +558,8 @@ async page=>{
  continuation={id:original,requestId:original,historyId:original,turnKey:'second',kind:'user',text:'Follow-up',status:'pending'};
  d.status='running';
  await row(d).click();
- await scroll.locator('.worker-input-status[data-state=pending]').waitFor();
+ await scroll.locator('.worker-user-text').filter({hasText:'Follow-up'}).waitFor();
+ check(await scroll.locator('.worker-input-status').count()===0,'live follow-up added a delivery line');
  await add();
  d.status='interrupted';
  d.awaitingInput=true;
@@ -600,7 +601,7 @@ async page=>{
  await checkDelivery.click();
  await feedback.getByText(/暂时无法核对|unavailable/).waitFor();
  await checkDelivery.click();
- await feedback.getByText(/已确认送达|Delivery confirmed/).waitFor();
+ await feedback.waitFor({state:'detached'});
  await checkDelivery.waitFor({state:'hidden'});
  await terminal.locator('.worker-turn-terminal-status').waitFor();
  const checked=methodCalls('WorkerTaskReceipt').slice(checks);

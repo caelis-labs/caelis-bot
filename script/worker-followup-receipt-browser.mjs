@@ -12,14 +12,19 @@ async page => {
   case 'WorkerTaskObservation':return window.followupFixture.observation();
   case 'SteerWorkerTask':return window.followupFixture.steer(...args);
   case 'StopWorkerTask':return window.followupFixture.stop(...args);
-  case 'ContinueWorkerTask':return window.followupFixture.send(args[1]);
+  case 'ContinueWorkerTask':return window.followupFixture.send(args[1],args[2]);
   case 'WorkerTaskReceipt':return window.followupFixture.receipt(args[1]);
   case 'UpdateWorkerTaskWindowTitle':return;`;
  const runtime=source.replace('switch(method){',workerMethods);
  await page.addInitScript({content:runtime.replace('export const Call=','window.fixtureCall=')});
  await page.addInitScript(task=>{
   let request='',pending=false,live=false,mode='',steers=[],stops=[],proof,submissions=[],checks=[],failCheck=false,row;
-  let hold,marker,owner='current-owner';
+  let hold,marker,owner='current-owner',second=false;
+  const history=[
+   {id:'first',historyId:'first',requestId:'first',turnKey:'previous',kind:'user',status:'completed',text:'First assignment'},
+   {id:'answer',historyId:'answer',turnKey:'previous',kind:'assistant',status:'completed',text:'First result'},
+  ];
+  const tool={id:'read',historyId:'read',turnKey:'next',kind:'tool',status:'running',text:'Checking changes',workerTool:{kind:'read',title:'fixture.go'}};
   window.followupFixture={
    holdReceipt:()=>{hold=Promise.withResolvers();},
    releaseReceipt:()=>{hold.resolve();hold=undefined;},
@@ -29,9 +34,21 @@ async page => {
     task.status=token?'working':'completed';
     marker={id:label,kind:'assistant',text:label,turnKey:'original',status:'completed'};
    },
-   observation:()=>({task,items:marker?[marker]:row?[row]:[],revision:marker?.id??'fixed-native-revision',canContinue:mode?mode==='steer'&&!pending:live||!pending,
+   secondRound:()=>{
+    second=true;
+    request='second-send';pending=true;live=true;proof={id:request,outcome:'unknown',pending:true};
+    task.status='running';task.canPromptWhileActive=true;
+    row={id:request,historyId:request,requestId:request,turnKey:'next',kind:'user',text:'Review the changes',status:'pending'};
+   },
+   disconnect:()=>{
+    proof={id:request,outcome:'unknown'};row={...row,status:'unknown'};
+    task.status='unknown';task.statusCurrent=false;live=false;task.canPromptWhileActive=false;
+   },
+   observation:()=>second?{task,items:[...history,row,...(live?[tool]:[])],revision:task.status,activeTurnKey:live?'next':undefined,
+    steerToken:live?'next-steer':undefined,stopToken:live?'next-stop':undefined,canContinue:live,
+    pendingFollowup:pending?request:undefined,followupReceipt:proof}:{task,items:marker?[marker]:row?[row]:[],revision:marker?.id??'fixed-native-revision',canContinue:mode?mode==='steer'&&!pending:live||!pending,
     steerToken:mode==='steer'&&!pending?owner:undefined,
-    stopToken:pending||live||mode?'active-turn':undefined,pendingFollowup:pending?request:undefined,followupReceipt:proof}),
+    stopToken:pending||live||mode?'active-turn':undefined,pendingFollowup:pending?request:undefined,followupReceipt:proof},
    running:value=>{mode=value;live=false;task.canPromptWhileActive=false;task.status='working';},
    steer:async(target,id,text,token)=>{
     request=id;steers.push({target,id,text,token});
@@ -41,9 +58,9 @@ async page => {
    },
    stop:(target,token)=>{stops.push({target,token});return 'accepted';},
    actions:()=>({steers,stops,submissions}),
-   send:id=>{
+   send:(id,text)=>{
     request=id;pending=true;proof=live?{id,outcome:'unknown',pending:true}:undefined;
-    if(live)row={id,historyId:id,requestId:id,kind:'user',text:'An instruction while waiting',status:'pending',turnKey:'waiting-input'};
+    if(live)row={id,historyId:id,requestId:id,kind:'user',text,status:'pending',turnKey:'waiting-input'};
     submissions.push(id);
     return proof??{id,outcome:'unknown'};
    },
@@ -60,22 +77,24 @@ async page => {
    submissions:()=>submissions,
   };
  },task);
- await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:runtime}));
- await page.route('**/api/v1/**',async route=>{
-  const path=new URL(route.request().url()).pathname;
-  if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-worker-followup',capabilities:{web:true},fixture:true}});
-  if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
-  if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
-  const method=names[path]==='WorkerTaskHistory'?'WorkerTaskConversation':names[path],args=route.request().postDataJSON()?.args??[];
-  if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
-  try{
-   const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
-   return route.fulfill({json:{value}});
-  }catch(error){
-   if(method!=='WorkerTaskReceipt')throw error;
-   return route.fulfill({status:503,json:{error:'fixture_receipt_unavailable'}});
-  }
- });
+ const routesForSurface=async()=>{
+  await page.route(/\/wails\/runtime\.js(?:\?import)?$/,route=>route.fulfill({contentType:'text/javascript',body:runtime}));
+  await page.route('**/api/v1/**',async route=>{
+   const path=new URL(route.request().url()).pathname;
+   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-worker-followup',capabilities:{web:true},fixture:true}});
+   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
+   if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
+   const method=names[path]==='WorkerTaskHistory'?'WorkerTaskConversation':names[path],args=route.request().postDataJSON()?.args??[];
+   if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
+   try{
+    const value=await page.evaluate(({method,args})=>window.fixtureCall.ByName(method,...args),{method,args});
+    return route.fulfill({json:{value}});
+   }catch(error){
+    if(method!=='WorkerTaskReceipt')throw error;
+    return route.fulfill({status:503,json:{error:'fixture_receipt_unavailable'}});
+   }
+  });
+ };
  const editor=page.locator('.worker-compose textarea');
  const send=page.locator('.worker-compose button').last();
  const status=page.locator('.worker-action-feedback');
@@ -204,19 +223,23 @@ async page => {
   await status.waitFor({state:'hidden'});
   if(surface==='desktop renderer')await page.locator('.worker-chat-status').getByText(/approval|审批/i).waitFor();
   await send.click();
-  const pendingRow=page.locator('.worker-input-status[data-state="pending"]');
-  await pendingRow.waitFor();
-  if(!/Sending|正在发送/.test(await pendingRow.innerText())||await check.count())throw Error(surface+' exposed uncertainty while sending');
+  const quiet=async text=>{
+   await page.locator('.worker-user-text').filter({hasText:text}).waitFor();
+   await send.locator('.composer-stop').waitFor();
+   if(await editor.inputValue()||await send.isDisabled()||await page.locator('.worker-input-status,.worker-action-feedback').count())
+    throw Error(surface+' normal delivery added feedback or blocked Stop');
+  };
+  await quiet('An instruction while waiting');
+  await editor.fill('Preserve this draft after refusal');
+  if(await send.isDisabled())throw Error(surface+' held v2 prompt blocked a new instruction');
   await page.evaluate(()=>window.followupFixture.accept());
-  await pendingRow.waitFor({state:'hidden'});
   const after=await page.evaluate(()=>window.followupFixture.submissions());
   if(after.length!==3||new Set(after).size!==3)throw Error(surface+' held prompt was replayed');
-  await editor.fill('Preserve this draft after refusal');
   await send.click();
-  await pendingRow.waitFor();
+  await quiet('Preserve this draft after refusal');
   await page.evaluate(()=>window.followupFixture.refuse());
-  await status.getByText(/Sign in to the Worker|请先在原执行环境登录/).waitFor();
-  if(await editor.inputValue()!=='Preserve this draft after refusal')throw Error(surface+' lost the refused input');
+  await page.locator('.worker-input-status').getByText(/Sign in to the Worker|请先在原执行环境登录/).waitFor();
+  if(await status.count()||await editor.inputValue()!=='Preserve this draft after refusal')throw Error(surface+' duplicated guidance or lost the refused input');
   await editor.fill('');
   await send.locator('.composer-stop').waitFor();
   await send.click();
@@ -224,13 +247,36 @@ async page => {
   const stopped=await page.evaluate(()=>window.followupFixture.actions().stops);
   if(stopped.length!==1||stopped[0].target!==task.id||stopped[0].token!=='active-turn')throw Error(surface+' changed explicit Stop');
  };
- for(const verify of [heldPresses,run]){
+ const secondRound=async surface=>{
+  await editor.waitFor();
+  await page.evaluate(()=>window.followupFixture.secondRound());
+  await page.locator('.worker-user-text').filter({hasText:'Review the changes'}).waitFor();
+  await page.locator('[data-worker-message="read"]').first().waitFor();
+  await send.locator('.composer-stop').waitFor();
+  if(await send.isDisabled()||await page.locator('.worker-input-status,.worker-action-feedback').count()||/Sending|正在发送/.test(await page.locator('.worker-chat').innerText()))
+   throw Error(surface+' live second turn produced a delivery line or disabled stop');
+  await editor.fill('New instruction');
+  if(await send.isDisabled())throw Error(surface+' live receipt blocked an independent steer');
+  await page.evaluate(()=>window.followupFixture.disconnect());
+  await check.waitFor();
+  if(await page.locator('.worker-receipt-check').count()!==1||await editor.inputValue()!=='New instruction')
+   throw Error(surface+' lost draft or duplicated uncertainty after disconnect');
+  await check.click();
+  await status.getByText(/仍无法确认|still unconfirmed/).waitFor();
+  const result=await page.evaluate(()=>({checks:window.followupFixture.checks(),...window.followupFixture.actions()}));
+  if(result.checks.join()!=='second-send'||result.steers.length||result.stops.length||result.submissions.length)
+   throw Error(surface+' changed the original receipt or attempted a write');
+ };
+ for(const verify of [heldPresses,run,secondRound]){
+  await routesForSurface();
   await page.goto(origin+'/?surface=worker-task&task='+task.id);
   await verify('desktop renderer');
   await page.goto(origin+'/web.html#/chat');
   await page.locator('.desktop-split-toggle').click();
   await page.locator('.desktop-worker-row').filter({hasText:task.title}).click();
   await verify('Web Workbench');
+  // Let fixture reads finish in their own document before navigating away.
+  await page.unrouteAll({behavior:'wait'});
  }
- return {desktop:'passed',web:'passed',heldPresses:true,sameTextEditPreserved:true,submittedEditCleared:true,blockedV2Sending:true,authenticationRefusal:true,blockedDraft:true,originalSteer:true,explicitStop:true};
+ return {desktop:'passed',web:'passed',secondRound:true,heldPresses:true,sameTextEditPreserved:true,submittedEditCleared:true,silentHeldV2:true,authenticationRefusal:true,blockedDraft:true,originalSteer:true,explicitStop:true};
 }

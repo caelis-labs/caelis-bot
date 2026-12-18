@@ -38,8 +38,9 @@ then follow [Resources](resources.md).
 ## Interpret delegation results
 
 Check the top-level outcome first. If delegation or reconciliation reports
-`pending`, let the Host observe the original request and describe ordinary
-sending progress if needed. Reconcile `unconfirmed` results using the original
+`pending`, let the Host observe the original request. Work may already be
+underway. Check activity separately and avoid describing a live request as
+still sending. Reconcile `unconfirmed` results using the original
 task and request. A timeout can leave creation unconfirmed even before a
 Worker is visible. Keep the original receipt and never repeat the assignment
 to test whether it started. A settled refusal applies to that input alone.

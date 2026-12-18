@@ -67,6 +67,25 @@ func (a *draftFixture) bridgePrompt(ctx context.Context, in v2.PromptRequest, na
 		}
 	}
 	switch name {
+	case "held-until-stop":
+		select {
+		case <-ctx.Done():
+			return v2.PromptResponse{}, ctx.Err()
+		case <-a.cancelled:
+		}
+		if err := os.WriteFile("stop.entered", nil, 0600); err != nil {
+			return v2.PromptResponse{}, err
+		}
+		if err := wait("stop"); err != nil {
+			return v2.PromptResponse{}, err
+		}
+		end := v2.IdleStateUpdate{Cancelled: &v2.IdleStateUpdateCancelled{StopReason: "cancelled"}}
+		state := v2.StateUpdate{Idle: &v2.StateUpdateIdle{State: "idle", IdleStateUpdate: end}}
+		update := v2.SessionUpdate{StateUpdate: &v2.SessionStateUpdate{SessionUpdate: "state_update", StateUpdate: state}}
+		if err := a.rpc().SessionUpdate(ctx, v2.UpdateSessionNotification{SessionId: in.SessionId, Update: update}); err != nil {
+			return v2.PromptResponse{}, err
+		}
+		return v2.PromptResponse{}, wire.NewRequestCancelled(nil)
 	case "slow-start":
 		if err := wait(name); err != nil {
 			return v2.PromptResponse{}, err
@@ -239,6 +258,11 @@ func TestACPV2WorkerContinuesOriginalRunningOrBlockedSession(t *testing.T) {
 				if firstSession == "" || secondSession != firstSession || request == "" {
 					t.Fatalf("second prompt changed session or lacked identity: %q %q", firstSession, secondSession)
 				}
+				got := waitReceiptResult(t, result)
+				pending := got.Outcome == "unknown" && got.Pending && entrance == "workbench" || got.Outcome == "pending" && entrance == "delegate"
+				if got.ID != request || !pending && (got.Outcome != "accepted" || mode == "held") {
+					t.Fatalf("wrong submission result: %+v", got)
+				}
 				if mode == "held" {
 					during, _ := service.WorkerTaskObservation(t.Context(), id)
 					if during.Task.Status != wantStatus || during.StopToken != initial.StopToken ||
@@ -248,7 +272,7 @@ func TestACPV2WorkerContinuesOriginalRunningOrBlockedSession(t *testing.T) {
 					old, err := m.ReconcileTaskRequest(t.Context(), id, request)
 					if err != nil || old.Outcome != "unknown" || !old.Pending ||
 						!slices.ContainsFunc(during.Items, func(row api.Item) bool { return row.RequestID == request && row.Status == "pending" }) {
-						t.Fatalf("held prompt not presented as sending: %+v %v", old, err)
+						t.Fatalf("held prompt lost live receipt: %+v %v", old, err)
 					}
 					releaseReceipt(t, workspace, "idle-gap", "finish previous")
 					waitFor(t, e, func(api.Snapshot) bool {
@@ -261,15 +285,7 @@ func TestACPV2WorkerContinuesOriginalRunningOrBlockedSession(t *testing.T) {
 					}
 					releaseReceipt(t, workspace, mode, "insert now")
 				}
-				got := waitReceiptResult(t, result)
-				if got.ID != request || !(got.Outcome == "accepted" || entrance == "workbench" && got.Outcome == "unknown" && got.Pending) {
-					t.Fatalf("wrong submission result: %+v", got)
-				}
-				waitFor(t, e, func(api.Snapshot) bool {
-					op, _ := m.ReconcileTaskRequest(t.Context(), id, request)
-					return op.Outcome == "accepted"
-				})
-				assertNativeReceipt(t, e, id, request, "accepted")
+				waitWorkerInput(t, e, m, id, request, "accepted")
 				current, _ := service.WorkerTaskObservation(t.Context(), id)
 				if (current.StopToken == initial.StopToken) != (mode == "immediate") || current.StopToken == "" {
 					t.Fatalf("wrong foreground cancel target: %q -> %q", initial.StopToken, current.StopToken)
@@ -310,8 +326,8 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 		result <- callTool(ctx, "delegate", "slow-first", map[string]string{"prompt": "worker-bridge:slow-start", "workspace": workspace})
 	}()
 	session, original := bridgeMarker(t, workspace, "slow-start")
-	cancel() // End the request's UI wait while the Agent is still connected.
 	pending := waitReceiptResult(t, result)
+	cancel() // A caller leaving after dispatch must not end the native prompt.
 	data := pending.StructuredContent["data"].(map[string]any)
 	if pending.IsError || data["outcome"] != "pending" || data["requestId"] != original {
 		t.Fatalf("delayed first event treated as failure or acceptance: %v", pending.StructuredContent)
@@ -341,6 +357,16 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 		return op.Outcome == "accepted" && cardStatus() == "running"
 	})
 	rejectArgs := map[string]string{"task": id, "prompt": "worker-bridge:reject"}
+	firstRefusal := callTool(t.Context(), "delegate", "reject", rejectArgs)
+	_, refusedRequest := bridgeMarker(t, workspace, "reject")
+	waitWorkerInput(t, e, m, id, refusedRequest, "rejected")
+	if firstRefusal.IsError {
+		if firstRefusal.StructuredContent["error"].(map[string]string)["reason"] != "worker_auth_required" {
+			t.Fatal(firstRefusal.StructuredContent)
+		}
+	} else if firstRefusal.StructuredContent["data"].(map[string]any)["outcome"] != "pending" {
+		t.Fatal(firstRefusal.StructuredContent)
+	}
 	for range 2 {
 		refused := callTool(t.Context(), "delegate", "reject", rejectArgs)
 		if !refused.IsError || refused.StructuredContent["error"].(map[string]string)["reason"] != "worker_auth_required" {
@@ -350,7 +376,6 @@ func TestACPV2WorkerDelayedStartAndDisconnectReconcileWithoutReplay(t *testing.T
 	if _, err := os.Stat(filepath.Join(workspace, "reject.replayed")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("rechecking a refusal sent its prompt again: %v", err)
 	}
-	_, refusedRequest := bridgeMarker(t, workspace, "reject")
 	reconcile = callTool(t.Context(), "tasks", "check-rejection", map[string]string{"type": "read", "task": id, "requestId": refusedRequest})
 	guidance, _ := reconcile.StructuredContent["guidance"].(string)
 	if reconcile.IsError || reconcile.StructuredContent["outcome"] != "rejected" || !strings.Contains(guidance, "Sign in") {
@@ -440,5 +465,83 @@ func TestACPV2WorkerRecoversAfterReceiptBeforeFirstState(t *testing.T) {
 	assertNativeReceipt(t, e, id, request, "accepted")
 	if _, err := os.Stat(filepath.Join(workspace, prompt+".replayed")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("recovery sent the accepted prompt again: %v", err)
+	}
+}
+
+func TestACPV2WorkerPromptAcrossCancellation(t *testing.T) {
+	for _, entrance := range []string{"workbench", "delegate"} {
+		t.Run(entrance, func(t *testing.T) {
+			e, m, service, call := draftWorkerHarness(t)
+			workspace := t.TempDir()
+			first, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "original-start", Prompt: "worker-bridge:start-running", Workspace: workspace})
+			if err != nil {
+				t.Fatal(err)
+			}
+			id := first.ID
+			waitWorkerInput(t, e, m, id, "original-start", "accepted")
+			before, err := service.WorkerTaskObservation(t.Context(), id)
+			if err != nil || before.StopToken == "" {
+				t.Fatal(before, err)
+			}
+			held := service.ContinueWorkerTask(t.Context(), id, "before-cancel", "worker-bridge:held-until-stop")
+			if !held.Pending || held.Outcome != "unknown" {
+				t.Fatal(held)
+			}
+			session, _ := bridgeMarker(t, workspace, "held-until-stop")
+			if entrance == "workbench" {
+				if outcome := service.StopWorkerTask(t.Context(), id, before.StopToken); outcome != "requested" {
+					t.Fatal("inherited input acceptance", outcome)
+				}
+			} else {
+				out := call(t.Context(), "tasks", "stop", map[string]string{"type": "stop", "task": id})
+				if out.IsError || out.StructuredContent["data"].(map[string]any)["outcome"] != "unknown" {
+					t.Fatal("inherited input acceptance", out.StructuredContent)
+				}
+			}
+			waitReceiptMarker(t, filepath.Join(workspace, "stop.entered"))
+			during, err := service.WorkerTaskObservation(t.Context(), id)
+			if err != nil || during.StopToken != "" || !during.CanContinue || !during.Task.CanPromptWhileActive {
+				t.Fatal(during, err)
+			}
+			status := call(t.Context(), "tasks", "status-after-cancel", map[string]string{"type": "read", "task": id, "view": "status"})
+			if status.IsError || status.StructuredContent["data"].(map[string]any)["canPromptWhileActive"] != true {
+				t.Fatal("missing negotiated Session capability", status.StructuredContent)
+			}
+			if outcome := service.StopWorkerTask(t.Context(), id, before.StopToken); outcome != "rejected" {
+				t.Fatal("reused stop", outcome)
+			}
+			if entrance == "workbench" {
+				got := service.ContinueWorkerTask(t.Context(), id, "after-cancel", "worker-bridge:slow-start")
+				if !got.Pending || got.Outcome != "unknown" {
+					t.Fatal(got)
+				}
+			} else {
+				out := call(t.Context(), "delegate", "after", map[string]string{"task": id, "prompt": "worker-bridge:slow-start"})
+				if out.IsError || out.StructuredContent["outcome"] != "pending" {
+					t.Fatal(out.StructuredContent)
+				}
+			}
+			after, req := bridgeMarker(t, workspace, "slow-start")
+			if session != after || req == held.ID {
+				t.Fatal(session, after, req)
+			}
+			releaseReceipt(t, workspace, "stop", "complete")
+			waitFor(t, e, func(api.Snapshot) bool {
+				state := e.WorkStates()[0]
+				return state.StopAcknowledged && slices.ContainsFunc(state.InputReceipts, func(op api.WorkOperation) bool {
+					return op.RequestID == held.ID && op.Outcome == "rejected" && op.Rejection == "worker_send_cancelled"
+				})
+			})
+			if receipt := service.WorkerTaskReceipt(t.Context(), id, req); !receipt.Pending || receipt.Outcome != "unknown" {
+				t.Fatal(receipt)
+			}
+			releaseReceipt(t, workspace, "slow-start", "insert")
+			waitWorkerInput(t, e, m, id, req, "accepted")
+			waitWorkerInput(t, e, m, id, held.ID, "rejected")
+			next, err := service.WorkerTaskObservation(t.Context(), id)
+			if err != nil || next.StopToken == "" || next.StopToken == before.StopToken || next.ActiveTurnKey == before.ActiveTurnKey {
+				t.Fatal(next, err)
+			}
+		})
 	}
 }

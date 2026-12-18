@@ -84,7 +84,7 @@ type turn struct {
 	origins             []string
 	user                api.Item
 	done                chan struct{}
-	cancelPermission    chan struct{}
+	cancelWritten       chan struct{}
 	stopSent            bool
 	stopRequest         string
 	inserted, echo      v2.MessageId
@@ -430,16 +430,7 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 			}
 		}
 		if !c.usingV2() {
-			if s.LastReceipt.Outcome == "unknown" && s.LastReceipt.ID != "" {
-				s.markRecoveringInput(s.LastReceipt.ID)
-			}
-			if s.active != nil {
-				for _, p := range s.active.v1Prompts {
-					if s.Operations[p.request].Outcome == "unknown" {
-						s.markRecoveringInput(p.request)
-					}
-				}
-			}
+			s.markRecoveringV1Inputs()
 		}
 	}
 	if !resident && c.usingV2() && (workerInProgress || recoverWorker) {
@@ -467,6 +458,21 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 		e.RequestReconnectProbe()
 	} else if recoverWorker {
 		e.recoverWorker(s)
+	}
+}
+
+// Caller holds engine.mu. The prompt waiter and disconnect observer can
+// finish in either order. Both hand the same unresolved inputs to recovery.
+func (s *session) markRecoveringV1Inputs() {
+	if s.LastReceipt.Outcome == "unknown" && s.LastReceipt.ID != "" {
+		s.markRecoveringInput(s.LastReceipt.ID)
+	}
+	if s.active != nil {
+		for _, p := range s.active.v1Prompts {
+			if s.Operations[p.request].Outcome == "unknown" {
+				s.markRecoveringInput(p.request)
+			}
+		}
 	}
 }
 

@@ -78,8 +78,9 @@ switching providers or dispatching work.
 
 Each `delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and
-receipt. A submission with outcome `pending` is still being observed. Describe
-ordinary progress if needed and let the Host reconcile it. When you need the
+receipt. A submission with outcome `pending` can already be executing.
+Report progress from observed activity. Output alone cannot confirm delivery
+or tell you whether the Worker read a particular message. When you need the
 outcome, read that task and request with `tasks` `read`. Keep the
 original submission and wait for the outcome before describing it as accepted
 or asking the user to take action. If the tool returns `submission_rejected`,
@@ -93,8 +94,9 @@ inspect the available messages. Keep the original request open and never
 resubmit it to resolve uncertainty. After reading the complete current result,
 continue verification directly without waiting for another notice.
 
-If the original Worker supports new input during active work, you can send an
-authorized continuation to that same task. Its agent decides when to insert the
+When a status read shows `canPromptWhileActive`, you may send a distinct,
+authorized continuation to the same task even while an earlier receipt is
+pending. Its agent decides when to insert the
 message. An earlier reply ending does not confirm the new input was read.
 Keep each request ID separate. Never stop and restart work to insert a
 message. Resolve pending approvals and questions on their original cards.
@@ -140,7 +142,8 @@ An interrupted run does not settle the delivery of a follow-up. Use
 unconfirmed and do not resend the message.
 
 Chat Stop does not stop independent Workers. Use `tasks` `stop` for obsolete
-running work and inspect its result before replacing it. A stop does not undo
+running work even if a prompt is pending. Check the original task status
+before reporting it stopped or replacing it. A stop does not undo
 earlier effects. A hidden card or closed terminal is not cancellation. Finish
 resource cleanup or record what must wait using [Resources](resources.md).
 
