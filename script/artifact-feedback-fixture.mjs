@@ -4,16 +4,21 @@ export const artifactFeedbackFixture=String.raw`
 const checkFeedback=async()=>{
  const file={id:'old-file',name:'result.pdf'};
  const reply=(id,text,artifacts=[])=>({id,turnKey:id,kind:'assistant',status:'completed',text,artifacts});
+ const upload={...reply('upload','Uploaded',[{id:'upload-html',name:'附件.HTM'}]),kind:'user'};
+ const html={...reply('html','[Prototype](prototype.html)',[{id:'task-file:result',name:'原型 #1.html'}]),
+  links:[{destination:'prototype.html',file:{id:'local-chat-file:prototype',name:'原型 #1.HtMl'}}]};
  const old={...reply('old','[Notes](notes.txt) · [Website](https://example.com/)',[file,{...file,id:'other-file'}]),
   links:[{destination:'notes.txt',file:{id:'notes',name:'notes.txt'}}]};
  Object.assign(snapshot,{phase:'completed',activity:null,canInterrupt:false,currentTurn:'',
-  items:[old,reply('new','Later reply',[file])]});
+  items:[upload,html,old,reply('new','Later reply',[file])]});
  const original=Call.ByName,pending=[];
  Call.ByName=async(name,...args)=>{
   const method=name.split('.').at(-1);
   if(method==='OpenMessageLink')throw Error('synthetic link failure');
-  if(['OpenArtifact','ShowArtifactPreview','RevealArtifact'].includes(method)){
-   return new Promise((resolve,reject)=>pending.push({method,id:args[0],resolve,reject}));
+  if(method==='WorkerFileCopy')return {cached:true,fetchedAt:1};
+  if(method==='ArtifactExcerpt')return '<button>test</button>';
+  if(['OpenHTMLDocument','OpenArtifact','ShowArtifactPreview','RevealArtifact'].includes(method)){
+   return new Promise((resolve,reject)=>pending.push({method,args,id:args[0],resolve,reject}));
   }
   return original(name,...args);
  };
@@ -30,13 +35,22 @@ const checkFeedback=async()=>{
   button.click();
   await wait(()=>pending.length,'missing '+method);
   const call=pending.shift();
-  check(call.method===method&&call.id===id,'wrong file or action');
+  check(call.method===method&&call.id===id&&call.args.length===1,'wrong file or action');
   return async success=>{
    if(success)call.resolve();else call.reject(Error('private-file-detail'));
    await tick();
   };
  };
  await wait(()=>row('new')&&row('old')?.querySelector('.artifact-link'),'history');
+ check(!pending.length,'file opened without a click');
+ const prototype=row('html').querySelector('.message-link');
+ await (await click(prototype,'OpenHTMLDocument','local-chat-file:prototype'))(false);
+ await wait(()=>feedback(prototype),'browser failure at link');
+ check(/browser|浏览器/.test(feedback(prototype).textContent),'missing browser failure');
+ await (await click(prototype,'OpenHTMLDocument','local-chat-file:prototype'))(true);
+ check(!feedback(prototype),'browser failure persisted');
+ await (await click(row('upload').querySelector('.sent-file'),'OpenHTMLDocument','upload-html'))(true);
+ await (await click(row('html').querySelector('.artifact-link'),'OpenHTMLDocument','task-file:result'))(true);
  const [first,second]=row('old').querySelectorAll('.artifact-link');
  const [notes,website]=row('old').querySelectorAll('.message-link');
  const open=()=>click(first,'ShowArtifactPreview',file.id);
@@ -74,7 +88,7 @@ const checkFeedback=async()=>{
  check(!feedback(second)&&feedback(notes),'menu action did not clear its own feedback');
  check(panel.isConnected&&panel.textContent===panelText&&document.querySelectorAll('.chat-feedback').length===1,'panel error changed');
  check(!document.body.textContent.includes('private-file-detail')&&!pending.length,'raw failure or duplicate action');
- check(document.querySelectorAll('[data-message-id]').length===3&&snapshot.items.length===3,'history changed');
+ check(document.querySelectorAll('[data-message-id]').length===5&&snapshot.items.length===5,'history changed');
 };
 void checkFeedback().then(()=>({ok:true}),error=>({ok:false,error:String(error)})).then(result=>{
  window.fixtureExpected=result;

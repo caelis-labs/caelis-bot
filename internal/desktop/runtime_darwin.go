@@ -135,6 +135,7 @@ func Run(assets fs.FS) error {
 	})
 	signals := make(chan os.Signal, 1)
 	s.copyText = nativeApp.Clipboard.SetText
+	s.openHTMLFile = macOpenHTMLFile
 	s.openArtifactFile = func(path string) error { return exec.Command("/usr/bin/open", path).Run() }
 
 	s.openReleasePage = func() error { return exec.Command("/usr/bin/open", updates.ReleasePage).Run() }

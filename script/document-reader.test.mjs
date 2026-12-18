@@ -1,4 +1,5 @@
 import test from 'node:test';
+import {documentAction} from '../frontend/src/document-format.ts';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
@@ -35,5 +36,15 @@ test('guest handlers share ephemeral storage within one preview only',async()=>{
    assert.equal(run(`['parent','top','location','webkit','chrome','wails','XMLHttpRequest','fetch','FileReader','postMessage']
     .every(key => typeof globalThis[key] === 'undefined')`),true);
   }finally{vm.dispose();}
+ }
+});
+
+test('only desktop HTML clicks request a browser launch',()=>{
+ for(const name of ['原型 #1 + 50%.HtMl','report.HTM','report.html']){
+  assert.equal(documentAction(name,false),'OpenHTMLDocument');
+  assert.equal(documentAction(name,true),'ShowArtifactPreview');
+ }
+ for(const name of ['html','report.html.txt','report.xhtml','report.md','report.pdf','report.json']){
+  assert.equal(documentAction(name,false),'ShowArtifactPreview');
  }
 });

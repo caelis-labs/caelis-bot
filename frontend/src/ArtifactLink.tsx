@@ -1,7 +1,7 @@
 import {isWebSurface} from './transport';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChatActionMenu, useChatMenu } from './ChatActionMenu';
-import {canPreview,canOpenExternally} from './document-format';
+import {canPreview,canOpenExternally,documentAction} from './document-format';
 import { isLocalChatFile } from './message-url';
 import { backend, desktop } from './desktop';
 import type { Artifact,TaskFileCopy } from './backend/contract';
@@ -43,21 +43,21 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
  const attachmentLabel=<AttachmentPreview name={name} summary={excerpt}/>;
  const feedbackId=useId();
  const attempt=useRef(0);
- const [failed,setFailed]=useState(false);
+ const [failure,setFailure]=useState<'chat.artifactUnavailable'|'chat.browserOpenFailed'>();
  // Only the latest action on this link can change its feedback.
- const run=async(operation:Promise<unknown>)=>{
+ const run=async(operation:Promise<unknown>,browser=false)=>{
   const current=++attempt.current;
-  try{await operation;if(current===attempt.current)setFailed(false);}
-  catch{if(current===attempt.current)setFailed(true);}
+  try{await operation;if(current===attempt.current)setFailure(undefined);}
+  catch{if(current===attempt.current)setFailure(browser?'chat.browserOpenFailed':'chat.artifactUnavailable');}
  };
  const dismiss=()=>{
   attempt.current++;
-  setFailed(false);
+  setFailure(undefined);
   trigger.current?.focus({preventScroll:true});
  };
  const action = (method:string,...args:unknown[]) => {
   if(file.id.startsWith('task-file:'))void backend<TaskFileCopy>('WorkerFileCopy',file.id,false).then(setCopyInfo).catch(()=>{});
-  void run(desktop(method,file.id,...args));
+  void run(desktop(method,file.id,...args),method==='OpenHTMLDocument');
  };
  const refresh=async()=>{
   if(fetching)return;setFetching(true);
@@ -65,7 +65,7 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
   setFetching(false);
  };
  const open=()=>action(local?'OpenLocalChatFile':'OpenArtifact');
- const preview=()=>action('ShowArtifactPreview',...(web?[name]:[]));
+ const view=()=>action(documentAction(name,web),...(web?[name]:[]));
  const save=()=>local?action('SaveLocalChatFileAs'):action('SaveArtifactAs',name);
  const reveal=()=>local?action('RevealLocalChatFile'):void run(backend('RevealArtifact',file.id));
  if(!available){
@@ -75,13 +75,13 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
  }
  return <span className={inline?'artifact-inline':'artifact-item'}>
   <button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'}
-   aria-describedby={failed?feedbackId:undefined}
+   aria-describedby={failure?feedbackId:undefined}
    title={inline?name:undefined} aria-label={attachment?name:undefined} aria-description={attachment&&excerpt?excerpt:undefined}
-   onClick={readable?preview:external&&!web?open:save} {...menuTrigger}>
+   onClick={readable?view:external&&!web?open:save} {...menuTrigger}>
    {inline?label:attachment?attachmentLabel:<><span aria-hidden="true">↗</span>{name}</>}
   </button>
-  {failed?<span className="artifact-feedback">
-   <small id={feedbackId} role="status">{t('chat.artifactUnavailable')}</small>
+  {failure?<span className="artifact-feedback">
+   <small id={feedbackId} role="status">{t(failure)}</small>
    <button type="button" className="text-action" aria-label={t('common.close')} onClick={dismiss}><XIcon size={14} aria-hidden="true"/></button>
   </span>:copyInfo&&<small className="settings-note" role="status">{t(copyInfo.cached?'chat.workerFileCached':'chat.workerFileFetched',{time:new Date(copyInfo.fetchedAt).toLocaleString()})}</small>}
   {anchor&&<ChatActionMenu anchor={anchor} label={t('chat.moreArtifactActions')} close={close} actions={[

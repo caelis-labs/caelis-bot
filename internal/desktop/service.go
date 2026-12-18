@@ -144,6 +144,7 @@ type Service struct {
 	originalScreenImage     func(string) (api.InputFile, []byte, error)
 	submitLocalImageQuote   func(context.Context, api.Submission, func(api.Item, string) (api.InputFile, error)) (api.Receipt, error)
 	openArtifactFile        func(string) error
+	openHTMLFile            func(string) error
 	saveArtifactPath        func(string) (string, error)
 	exportMu                sync.Mutex
 }

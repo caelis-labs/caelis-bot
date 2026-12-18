@@ -159,6 +159,7 @@
   "approvalSent": "Submitted, waiting for confirmation",
   "approvalUnknown": "Connection or result pending confirmation. Reconnect to verify.",
   "revealInFinder": "Show in Finder",
+  "browserOpenFailed": "Couldn’t open the file in your default browser.",
   "artifactUnavailable": "File no longer available",
   "readerPreview": "Preview",
   "readerSource": "Source",
