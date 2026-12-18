@@ -17,10 +17,8 @@ func TestResidentToolSetsNegotiateComputerUse(t *testing.T) {
 		worker bool
 		want   []wire.SessionProfileToolSet
 	}{
-		{name: "current bundled Core", mode: "workspace-write", caps: []string{"session-profile-tool-sets-v1"}, want: original},
+		{name: "base selection", mode: "workspace-write", caps: []string{"session-profile-tool-sets-v1"}, want: original},
 		{name: "computer use Core", mode: "workspace-write", caps: []string{"session-profile-tool-sets-v1", "session-profile-computer-use-v1"}, want: append(slices.Clone(original), "computer_use")},
-		{name: "older Core", mode: "workspace-write"},
-		{name: "missing base capability", mode: "workspace-write", caps: []string{"session-profile-computer-use-v1"}},
 		{name: "tools only", mode: "tools-only", caps: []string{"session-profile-tool-sets-v1", "session-profile-computer-use-v1"}},
 		{name: "retained Worker", mode: "workspace-write", worker: true, caps: []string{"session-profile-tool-sets-v1", "session-profile-computer-use-v1"}},
 	} {

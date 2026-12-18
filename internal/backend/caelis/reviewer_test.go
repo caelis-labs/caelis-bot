@@ -12,8 +12,8 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 )
 
-func TestGuardianCapabilityFailsBeforeMutation(t *testing.T) {
-	for _, requiredCapability := range []string{"session-guardian-review-v1", "runtime-agent-team-v1"} {
+func TestSessionCapabilityFailsBeforeMutation(t *testing.T) {
+	for _, requiredCapability := range []string{"session-guardian-review-v1", "runtime-agent-team-v1", sessionAssemblyCapability, residentToolSetsCapability} {
 		t.Run(requiredCapability, func(t *testing.T) {
 			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != "GET" || !strings.HasSuffix(r.URL.Path, "/initialize") {
@@ -29,19 +29,13 @@ func TestGuardianCapabilityFailsBeforeMutation(t *testing.T) {
 	}
 }
 
-func TestCallbackPolicyRequiresReviewUnlessExplicitlyDirect(t *testing.T) {
+func TestResidentNeedsNoCallbackCatalog(t *testing.T) {
 	s := New(Options{Directory: t.TempDir()})
 	if err := s.ConfigureBotTools(&api.ToolConnection{ApprovedTools: []string{"FixtureLookup"}}); err != nil {
 		t.Fatal(err)
 	}
-	for _, d := range s.profile.Tools {
-		want := "required"
-		if d.Name == "FixtureLookup" {
-			want = "direct"
-		}
-		if value(d.ApprovalPolicy) != want {
-			t.Fatal(d.Name, d.ApprovalPolicy)
-		}
+	if s.profile.Tools != nil || s.profile.ToolsVersion != nil || s.profile.Version != residentVersion {
+		t.Fatal("resident carried an obsolete callback declaration")
 	}
 }
 

@@ -106,8 +106,15 @@ or external model endpoint.
 
 ### Worker completion delivery
 
-For the Caelis path, set `CAELIS_BOT_TEST_BINARY` to the verified pinned
-release and run the following test. A loopback model holds one resident Turn
+For Caelis use the verified [pinned release](../protocol/caelis/manifest.json).
+Set `CAELIS_BOT_TEST_BINARY` to its absolute path. For two-process acceptance set `CAELIS_BOT_TEST_APP_BINARY`
+to the matching Bot executable and run `make smoke-caelis`. Core will launch
+the real private stdio server with `--bot-tools`. The G12 case also starts
+Bot `serve`, submits a user input through the HTTP composer and checks the
+Worker and report receipts alongside the next resident request. The test owns disposable
+Stores and uses synthetic model responses.
+
+Run the following test to isolate Worker delivery. A loopback model holds one resident Turn
 while three native Workers finish. The test counts actual system submissions,
 resident Turns and model calls, then checks every task's saved receipt.
 

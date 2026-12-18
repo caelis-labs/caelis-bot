@@ -9,6 +9,7 @@ assert.match(runtime.commit,/^[0-9a-f]{40}$/);
 assert.equal(manifest.commit,runtime.commit,'Caelis protocol and runtime release source differ');
 assert.equal(manifest.version,runtime.version,'Caelis protocol and runtime release versions differ');
 assert.equal(manifest.contractOverlayCommit,undefined,'Unified Core protocol must not carry a second overlay');
+assert.equal(manifest.source,undefined,'Only the published Caelis contract is supported');
 assert.equal(hash('protocol/caelis/openapi.json'),manifest.schemaSha256,'Caelis public schema drift');
 assert.equal(hash('internal/backend/caelis/wire/control_v1.gen.go'),manifest.wireSha256,'Caelis generated wire drift');
 const schemaText=readFileSync('protocol/caelis/openapi.json','utf8');
@@ -30,7 +31,10 @@ for(const field of ['mcp_servers','skill_dirs','skill_roots']){
 }
 assert.equal(profile.properties.tool_sets['x-go-omitzero'],true,'Caelis creation cannot distinguish omitted tool sets from []');
 assert.equal(patch.properties.tool_sets['x-go-omitzero'],true,'Caelis patch cannot distinguish omitted tool sets from []');
-for(const toolSet of ['fs','web','shell','computer_use']){
+assert.ok(!profile.required.includes('tools_version'),'New residents must not require a callback catalog');
+assert.equal(schemas.SessionInheritance.properties.cwd_instructions.const,undefined);
+assert.ok(!schemas.SessionProfileToolSet.enum.includes('artifacts'));
+for(const toolSet of ['fs','web','shell','planning','collaboration','computer_use']){
   assert.ok(schemas.SessionProfileToolSet.enum.includes(toolSet),`Caelis tool set ${toolSet} is missing`);
 }
 assert.equal(schemas.CreateSessionRequest.allOf[1].properties.profile.$ref,'#/components/schemas/SessionProfile');

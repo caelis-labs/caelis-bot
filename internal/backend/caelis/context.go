@@ -31,7 +31,12 @@ func (s *Session) conversationLocked() api.ConversationState {
 	if s.tools != nil {
 		out.DesiredRuntimeVersion = s.tools.RuntimeVersion
 	}
-	out.RuntimeVersion, _ = strings.CutPrefix(s.state.Session.Profile.Version, "caelis-bot-application-v1/")
+	version := s.state.Session.Profile.Version
+	if current, ok := strings.CutPrefix(version, residentVersion+"/"); ok {
+		out.RuntimeVersion = current
+	} else if old, ok := strings.CutPrefix(version, "caelis-bot-application-v1/"); ok {
+		out.RuntimeVersion = old
+	}
 	if v := s.state.Views[out.Session]; v != nil {
 		out.Observed = s.connected && !s.closed && v.CommandCaughtUp
 		out.Turn = observedTurn(v)
@@ -348,7 +353,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 			s.configureApproval(&profile)
 		}
 		profile.Tools = nil
-		profile.ToolsVersion = s.profile.ToolsVersion
+		profile.ToolsVersion = nil
 		profile.ToolSets = s.residentToolSets()
 		_, renewalErr = s.createResident(ctx, op, profile)
 	} else if pending.Outcome == "unknown" {
@@ -411,7 +416,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		}
 		if s.residentToolSetsDiffer(config.Profile) || len(config.Profile.Tools) != 0 || !slices.EqualFunc(servers, config.Profile.McpServers, sameMCPServer) {
 			patch := map[string]any{"mcp_servers": servers}
-			clearLegacyCatalog(patch, config.Profile, profile.ToolsVersion)
+			clearLegacyCatalog(patch, config.Profile)
 			s.applyResidentToolSets(patch)
 			intent, _ := json.Marshal(patch)
 			change := "renew-private-" + digest([]byte(sid+"\x00"+string(config.Revision)+"\x00"+string(intent)))

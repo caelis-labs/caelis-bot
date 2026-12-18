@@ -54,7 +54,9 @@ func TestGuardianHostIntegration(t *testing.T) {
 		mu.Unlock()
 		if body["model"] != "codex/gpt-6-luna" {
 			r.Body = io.NopCloser(bytes.NewReader(raw))
-			if body["model"] == "deepseek-v4-flash" && bytes.Contains(raw, []byte(attachmentWorkerFixture)) {
+			if body["model"] == "deepseek-v4-flash" && bytes.Contains(raw, []byte(serveAssignment)) {
+				main.serveCase(w, r, serveAssignment)
+			} else if body["model"] == "deepseek-v4-flash" && bytes.Contains(raw, []byte(attachmentWorkerFixture)) {
 				main.serveCase(w, r, attachmentWorkerFixture)
 			} else {
 				main.serve(w, r)
@@ -105,6 +107,11 @@ func TestGuardianHostIntegration(t *testing.T) {
 	workerSelector := fixtureModelSelector(t, ctx, host, "deepseek-v4-flash")
 	reviewerSelector := fixtureModelSelector(t, ctx, host, "codex/gpt-6-luna")
 	reviewerSelector = bindFixtureGuardian(t, ctx, host, reviewerSelector, "main-guardian-binding")
+	if !t.Run("G12_serve_native_worker", func(t *testing.T) {
+		serveNativeWorker(t, ctx, settings, mainSelector, workerSelector, main)
+	}) {
+		return
+	}
 	if !t.Run("G00_private_stdio_worker_round_trip", func(t *testing.T) {
 		configureReview(`{"option_id":"allow_once"}`, nil)
 		privateStdioWorkerRoundTrip(t, settings, mainSelector, workerSelector, main, configureReview)

@@ -30,7 +30,7 @@ func TestRetainedOwnerPreservesResidentConfigurationWithoutRebinding(t *testing.
 	if err = w.engine.ensureSession(t.Context(), s.client); err != nil {
 		t.Fatal(err)
 	}
-	if reads != 1 || w.engine.state.Session.Profile.ToolsVersion != "original-bot-tools" || len(w.engine.profile.Tools) != 0 {
+	if reads != 1 || value(w.engine.state.Session.Profile.ToolsVersion) != "original-bot-tools" || len(w.engine.profile.Tools) != 0 {
 		t.Fatal("inactive Bot configuration or catalog changed")
 	}
 }

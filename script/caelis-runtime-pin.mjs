@@ -141,7 +141,7 @@ function downloadPin(current, candidate) {
   return {
     [runtimeFile]: formatJSON({version: tag, commit, team: current.team, targets: verified}),
     [protocolFile]: formatJSON({
-      ...json(protocolFile), commit, schemaSha256: digest(schema), wireSha256: digest(wire), version: tag,
+      ...json(protocolFile), source: undefined, commit, schemaSha256: digest(schema), wireSha256: digest(wire), version: tag,
     }),
     [schemaFile]: schema,
     [wireFile]: wire,
@@ -172,7 +172,7 @@ function prepare(candidateOnly) {
   for (const [path, contents] of Object.entries(downloadPin(current, candidate))) {
     writeFileSync(path, contents);
   }
-  command('node', ['script/check-caelis-protocol.mjs'], {stdio: 'inherit'});
+  command('node', ['script/check-caelis-protocol.mjs', '--release'], {stdio: 'inherit'});
   console.log(`Verified ${candidate.tag} archive digests and generated the runtime and protocol pin.`);
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'ready=true\n');
 }
@@ -202,7 +202,7 @@ function publish() {
   const main = git('rev-parse', 'HEAD');
   const basePin = JSON.parse(git('show', `HEAD:${runtimeFile}`));
   if (compareTags(pin.version, basePin.version) <= 0) throw Error('Expected a newer Caelis pin.');
-  command('node', ['script/check-caelis-protocol.mjs'], {stdio: 'inherit'});
+  command('node', ['script/check-caelis-protocol.mjs', '--release'], {stdio: 'inherit'});
 
   const {owned, competing} = openPinRequests();
   if (competing) return deferForPR(competing);

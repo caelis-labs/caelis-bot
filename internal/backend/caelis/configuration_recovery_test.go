@@ -20,7 +20,7 @@ func TestRebindOperationsAreScopedToSessionUnderSharedPrincipal(t *testing.T) {
 	var mu sync.Mutex
 	receipts := map[string]string{}
 	configs := map[string]wire.SessionConfiguration{}
-	profile := wire.SessionProfile{Execution: "workspace-write", ToolsVersion: "same-catalog", SkillDirs: []string{t.TempDir()}}
+	profile := wire.SessionProfile{Execution: "workspace-write", ToolsVersion: pointer("same-catalog"), SkillDirs: []string{t.TempDir()}}
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -57,7 +57,7 @@ func TestRebindOperationsAreScopedToSessionUnderSharedPrincipal(t *testing.T) {
 				}
 				receipts[op] = sid
 				current := profile
-				current.ToolsVersion = ""
+				current.ToolsVersion = nil
 				configs[sid] = wire.SessionConfiguration{SessionId: sid, Revision: "2", Profile: &current}
 				v := configs[sid]
 				writeFixture(w, wire.CommandResult{OperationId: op, Outcome: "committed", Configuration: &v})

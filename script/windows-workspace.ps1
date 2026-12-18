@@ -34,6 +34,7 @@ if ($PinnedHost) {
   $bundle = New-Item -ItemType Directory -Path (Join-Path ([IO.Path]::GetTempPath()) ('bot-core-' + [Guid]::NewGuid().ToString('N')))
   $previousBinary = $env:CAELIS_BOT_TEST_BINARY
   try {
+    Invoke-BotCommand node script/check-caelis-protocol.mjs --release
     Invoke-BotCommand python script/caelis-runtime.py stage-windows $bundle.FullName
     Invoke-BotCommand python script/caelis-runtime.py verify-windows $bundle.FullName
     $pin = Get-Content -Raw -LiteralPath (Join-Path $bundle.FullName 'Resources/Caelis-Runtime.json') | ConvertFrom-Json

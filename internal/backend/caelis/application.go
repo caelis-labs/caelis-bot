@@ -11,6 +11,8 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
 )
 
+const residentVersion = "caelis-bot-resident-v1"
+
 func (*Session) ApplicationCapabilities() api.ApplicationCapabilities {
 	return api.ApplicationCapabilities{NativeFiles: true, WorkerExecution: true, ScheduledActivation: true}
 }
@@ -20,7 +22,7 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 	if c == nil {
 		return errors.New("应用工具绑定无效或已固定")
 	}
-	profile := wire.SessionProfile{Version: "caelis-bot-application-v1", Execution: s.executionMode, Tools: []wire.SessionToolDefinition{}}
+	profile := wire.SessionProfile{Version: residentVersion, Execution: s.executionMode}
 	if c.RuntimeVersion != "" {
 		profile.Version += "/" + c.RuntimeVersion
 	}
@@ -33,9 +35,6 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 			Shell:       &wire.ShellConfig{Login: pointer(false)},
 		}
 	}
-	// Core v0.85.0 requires this field on explicit Session creation even
-	// with an empty application catalog. It does not enable callbacks.
-	profile.ToolsVersion = digest([]byte("[]"))
 	if c.NotebookDirectory != "" {
 		profile.Workspace = &wire.SessionWorkspace{Cwd: &c.NotebookDirectory}
 	}
@@ -272,7 +271,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client, selection ...
 		!slices.EqualFunc(desired.Profile.McpServers, servers, sameMCPServer) || !slices.Equal(desired.Profile.SkillRoots, profile.SkillRoots) ||
 		!slices.Equal(desired.Profile.SkillDirs, profile.SkillDirs)) {
 		patch := map[string]any{"mcp_servers": servers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
-		clearLegacyCatalog(patch, desired.Profile, profile.ToolsVersion)
+		clearLegacyCatalog(patch, desired.Profile)
 		s.applyResidentToolSets(patch)
 		// Operation IDs share the Host principal namespace. Include the Session
 		// and the exact structured intent; never rewrite retained receipt IDs.
@@ -292,12 +291,10 @@ func (s *Session) ensureSession(ctx context.Context, host *client, selection ...
 	return nil
 }
 
-// The released Host needs an explicit empty catalog and a distinct revision
-// token when replacing a pre-migration catalog. Ordinary MCP updates omit both.
-func clearLegacyCatalog(patch map[string]any, current *wire.SessionProfile, emptyVersion string) {
+// Only historical stored catalogs need retirement. Their receipts remain intact.
+func clearLegacyCatalog(patch map[string]any, current *wire.SessionProfile) {
 	if len(current.Tools) != 0 {
 		patch["tools"] = []wire.SessionToolDefinition{}
-		patch["tools_version"] = emptyVersion
 	}
 }
 
@@ -405,7 +402,7 @@ func (s *Session) rebuildResident(ctx context.Context, host *client, old wire.Se
 			return next, err
 		}
 		profile.McpServers = servers
-		profile.Tools, profile.ToolsVersion = nil, s.profile.ToolsVersion
+		profile.Tools, profile.ToolsVersion = nil, nil
 		profile.ToolSets = s.residentToolSets()
 		s.configureApproval(&profile)
 		if _, err := s.createResident(ctx, op, profile); err != nil {

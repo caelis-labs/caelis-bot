@@ -881,7 +881,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 			close(release)
 			t.Fatalf("unsupported configuration lost original rejection: %+v, %v", rejected, readErr)
 		}
-		updated, e := s.UpdateConfiguration(ctx, "hot-update", string(current.Revision), map[string]any{"model": fullSelector, "reasoning_effort": "high", "service_tier": "", "tools_version": s.profile.ToolsVersion, "tools": s.profile.Tools})
+		updated, e := s.UpdateConfiguration(ctx, "hot-update", string(current.Revision), map[string]any{"model": fullSelector, "reasoning_effort": "high", "service_tier": ""})
 		if e != nil {
 			close(release)
 			var remote *remoteError
@@ -922,13 +922,8 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if _, e = s.UpdateConfiguration(ctx, "stale-config", string(current.Revision), map[string]any{"reasoning_effort": "low"}); e == nil {
 			t.Fatal("stale CAS accepted")
 		}
-		// Restore the first app catalog; this is another explicit configuration change.
-		if e = s.ConfigureBotTools(config); e != nil {
-			t.Fatal(e)
-		}
-		_, e = s.UpdateConfiguration(ctx, "restore-catalog", string(updated.Revision), map[string]any{"tools_version": s.profile.ToolsVersion, "tools": s.profile.Tools})
-		if e != nil {
-			t.Fatal(e)
+		if used.Profile.ToolsVersion != nil {
+			t.Fatal("new resident carried a callback catalog identity")
 		}
 		model.set("CASE_REUSED", modelStep{Name: "Read", Args: map[string]string{"path": filepath.Join(vault.Path(), "AGENTS.md")}})
 		submitAcceptance(t, ctx, s, "CASE_REUSED")

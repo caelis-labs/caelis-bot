@@ -343,6 +343,16 @@ Native deferred tool discovery, external MCP services and ordinary sessions reta
 policies. Tool annotations, prose and character state are never permission grants.
 Review failure, rejection or timeout cannot turn into a manual Allow bypass.
 
+The Caelis adapter requires `session-assembly-v1` and
+`session-profile-tool-sets-v1` before any Session mutation. The desktop
+resident selects `fs`, `web`, `shell` and, when available, `computer_use`.
+It omits `planning` and `collaboration`. The native Worker uses ordinary
+Session creation, its own workspace and model, and Core's default tool sets.
+Both use the same Core assembly. Only the resident receives the private
+server and its operation grants. New Sessions carry no callback catalog.
+Historical Worker preparations may recover original receipts. They cannot
+create a replacement Session or grant on restart.
+
 The resident advertises one private stdio MCP server, `caelis_bot`. Its enabled
 catalog is a subset of `delegate`, `tasks`, `models`, `interactions`, `schedule`
 and `schedule_update`. Caelis resolves names such as `caelis_bot__tasks`.
@@ -352,7 +362,7 @@ format. Codex projects direct grants for `tasks`, `interactions` and
 
 ### Caelis resident source consent
 
-The [Core v0.96.1 contract](https://github.com/caelis-labs/caelis/blob/497880de1fba320959eed292bc57685eb39f5bf1/docs/session-profiles.md#pinned-mcp-source-consent)
+The [Core v0.97.0 contract](https://github.com/caelis-labs/caelis/blob/b2ce42978f20d759e34b64fe727f213cbf2681d7/docs/session-profiles.md#pinned-mcp-source-consent)
 requires `session-mcp-source-consent-v1` and a native auto-review resident.
 Older hosts, manual profiles, Workers and
 external ACP drivers receive no new grants. Switching the resident to ACP

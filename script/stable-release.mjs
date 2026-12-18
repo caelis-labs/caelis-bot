@@ -23,6 +23,7 @@ export function resolveStableSource(tag, expected, git = args => execFileSync('g
   }
   git(['merge-base', '--is-ancestor', sha, 'origin/main']);
   const read = path => JSON.parse(git(['show', `${sha}:${path}`]));
+  if (read('protocol/caelis/manifest.json').source) throw new Error('Stable Bot releases require a published Caelis pin');
   const pkg = read('package.json'), lock = read('package-lock.json');
   if ([pkg.version, lock.version, lock.packages[''].version, read('.release-please-manifest.json')['.']].some(v => v !== version)) {
     throw new Error('Stable release version metadata differs from the tag');

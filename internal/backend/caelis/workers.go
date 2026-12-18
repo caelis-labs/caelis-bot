@@ -415,6 +415,16 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 	prompt, promptRecorded := s.state.Operations[w.PromptID]
 	principal := s.state.PrincipalID
 	s.mu.Unlock()
+	// Old profile Workers can reconcile their original receipt. Never turn
+	// an unfinished preparation into a fresh grant or a new native Session.
+	if !w.Native && (!promptRecorded || w.Binding.SessionId == "") {
+		if createRecorded {
+			if err := s.recoverOperation(ctx, op); err != nil {
+				return w.Task, err
+			}
+		}
+		return w.Task, errWorkerStartReceiptPending
+	}
 	partialCreate := false
 	if w.Binding.SessionId == "" {
 		if w.Start.PrivateMCP && !createRecorded {
@@ -427,16 +437,11 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 				return w.Task, errors.Join(&api.WorkMessageRejection{Code: "source_not_authorized", Cause: cause}, s.saveWorker(w))
 			}
 		}
-		path := "/sessions"
-		var request any = wire.CreateSessionRequest{OperationId: &op, Profile: &w.Start.Profile}
-		if w.Native {
-			path = "/sessions"
-			request = wire.CreateSessionRequest{OperationId: &op, Cwd: &w.Task.Workspace, Title: &w.Task.Title, Model: &w.Start.Profile.Model, ReasoningEffort: w.Start.Profile.ReasoningEffort, FastMode: pointer(value(w.Start.Profile.ServiceTier) == "priority")}
-		}
+		request := wire.CreateSessionRequest{OperationId: &op, Cwd: &w.Task.Workspace, Title: &w.Task.Title, Model: &w.Start.Profile.Model, ReasoningEffort: w.Start.Profile.ReasoningEffort, FastMode: pointer(value(w.Start.Profile.ServiceTier) == "priority")}
 		if createRecorded {
 			_ = s.recoverOperation(ctx, op)
 		}
-		result, e := s.command(ctx, op, path, request)
+		result, e := s.command(ctx, op, "/sessions", request)
 		sid := value(result.SessionId)
 		if sid == "" && result.Resource != nil {
 			sid = value(result.Resource.Ref)
@@ -444,7 +449,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		// Core can commit Session creation and fail the requested model change
 		// in the same command. Use the original Session to verify the selection.
 		partialCreate = e == nil && result.OperationId == op && result.Outcome == "unknown" &&
-			w.Native && w.Task.Profile != "" && sid != "" && !promptRecorded
+			w.Task.Profile != "" && sid != "" && !promptRecorded
 		if !partialCreate && (e != nil || !succeeded(result.Outcome)) {
 			if result.Outcome == "rejected" || result.Outcome == "conflicted" {
 				w.Task.Status, w.Task.Outcome, w.Start = "failed", string(result.Outcome), nil
@@ -459,22 +464,15 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		if sid == "" {
 			return w.Task, errors.New("独立任务创建回执缺少 Session")
 		}
-		if w.Native {
-			var state wire.SessionState
-			if e = c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &state, "", ""); e != nil {
-				return w.Task, e
-			}
-			if state.SessionId != sid {
-				return w.Task, errors.New("独立任务状态不匹配")
-			}
-			w.Binding = wire.SessionBinding{SessionId: sid, PrincipalId: principal}
-		} else if e = c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/profile", nil, &w.Binding, "", ""); e != nil {
+		var state wire.SessionState
+		if e = c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &state, "", ""); e != nil {
 			return w.Task, e
 		}
-		if w.Binding.SessionId != sid || w.Binding.PrincipalId != principal {
-			return w.Task, errors.New("独立任务绑定不匹配")
+		if state.SessionId != sid {
+			return w.Task, errors.New("独立任务状态不匹配")
 		}
-		if !w.Native || w.Task.Profile == "" {
+		w.Binding = wire.SessionBinding{SessionId: sid, PrincipalId: principal}
+		if w.Task.Profile == "" {
 			captureWorkerModel(ctx, c, &w)
 		}
 		if !partialCreate {
@@ -502,7 +500,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		}
 		return s.finishWorkerStart(w, outcome, err)
 	}
-	if w.Native && w.Task.Profile != "" {
+	if w.Task.Profile != "" {
 		actual, name, err := readNativeWorkerExecution(ctx, c, sid, w.Start.Profile)
 		if err != nil {
 			return w.Task, err
@@ -533,15 +531,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 	if e != nil {
 		return w.Task, e
 	}
-	if w.Native {
-		result, e = s.command(ctx, w.PromptID, "/sessions/"+idPath(sid)+"/prompt", wire.PromptRequest{OperationId: &w.PromptID, SessionId: &sid, Input: &w.Start.Prompt, ContentParts: parts})
-	} else {
-		grant, grantErr := s.createGrant(ctx, sid, "work-"+w.Task.ID, w.Start.Authorization)
-		if grantErr != nil {
-			return w.Task, grantErr
-		}
-		result, e = s.command(ctx, w.PromptID, "/sessions/"+idPath(sid)+"/prompt", wire.PromptRequest{OperationId: &w.PromptID, SessionId: &sid, SourceKind: pointer("authorized_background"), GrantId: &grant.Id, Input: &w.Start.Prompt, ContentParts: parts})
-	}
+	result, e = s.command(ctx, w.PromptID, "/sessions/"+idPath(sid)+"/prompt", wire.PromptRequest{OperationId: &w.PromptID, SessionId: &sid, Input: &w.Start.Prompt, ContentParts: parts})
 	task, saveErr := s.finishWorkerStart(w, result.Outcome, e)
 	if task.Status == "failed" && result.OperationId == w.PromptID {
 		saveErr = nativeWorkerRefusal(result, saveErr)

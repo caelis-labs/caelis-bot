@@ -7,6 +7,7 @@ import (
 )
 
 const (
+	sessionAssemblyCapability    = "session-assembly-v1"
 	residentToolSetsCapability   = "session-profile-tool-sets-v1"
 	computerUseToolSetCapability = "session-profile-computer-use-v1"
 )
@@ -14,7 +15,7 @@ const (
 // Called under step, which also serializes capability negotiation and binding.
 func (s *Session) residentToolSets() []wire.SessionProfileToolSet {
 	if s.retainedWorkers || s.executionMode != "workspace-write" || s.tools == nil ||
-		s.tools.PublishCaelisMCP == nil || !slices.Contains(s.info.Capabilities, residentToolSetsCapability) {
+		s.tools.PublishCaelisMCP == nil {
 		return nil
 	}
 	sets := []wire.SessionProfileToolSet{
