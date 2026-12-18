@@ -45,7 +45,9 @@ test('approval translation changes only Bot copy, preserving raw labels and deci
  const {approvalChoice,approvalResult,approvalTitle}=await import('../frontend/src/approval-presentation.ts');
  const native={id:'native-allow',label:'chat.allowOnce',scope:'allow_once',details:'原始参数'};
  for(const locale of ['en','zh-CN'])assert.equal(approvalChoice(native,locale),native.label);
- const choice={...native,labelKey:'chat.allowOnce'};
+ const named={...native,labelKey:'chat.allowOnce'};
+ for(const locale of ['en','zh-CN'])assert.equal(approvalChoice(named,locale),native.label);
+ const choice={...named,label:''};
  assert.equal(approvalChoice(choice,'en'),'Allow once');
  assert.equal(approvalChoice(choice,'zh-CN'),'允许这一次');
 	const computerUse=[

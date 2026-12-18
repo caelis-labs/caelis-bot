@@ -47,6 +47,9 @@ async page=>{
  check(!await page.locator('.worker-chat-earlier').count(),'manual history control is still present');
  const approved=page.locator('.interaction-trigger');
  check(await approved.count()===1,'standalone workbench has more than one approval entry');
+ await page.locator('.interaction-collapse').click();
+ // Start the paging probe after the newly auto-opened drawer has closed.
+ await approved.evaluate(node=>Promise.all(node.closest('.interaction-entry').getAnimations().map(a=>a.finished)));
  const oldHead=await page.locator('article[data-worker-message]').first().getAttribute('data-worker-message');
  await page.evaluate(()=>{window.fixtureHoldWorkerPage=true;});
  await scroll.hover();
@@ -105,8 +108,8 @@ async page=>{
  await live.getByText(/实时追加 5。/).waitFor();
  check(await approved.count()===1,'narrow shared window duplicated the #377 bell');
  check(await page.locator('[data-interaction-drawer]').getAttribute('data-count')==='1','the original approval was counted more than once');
- await approved.click();
- await page.getByText('检查隔离记录',{exact:true}).waitFor();
+ await page.locator('.approval-dock-panel').waitFor();
+ await page.getByRole('heading',{name:'检查隔离记录',exact:true}).waitFor();
  await page.screenshot({path:out+'/after-narrow-approval.png'});
  return {mode,first,append,complete,anchorDeltaPx:after-before};
 }

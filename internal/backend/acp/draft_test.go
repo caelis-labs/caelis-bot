@@ -168,7 +168,7 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			}
 			return
 		}
-		if text == "requires-input" && !a.reverseRequests(in.SessionId) {
+		if (text == "requires-input" || text == "persistent-input") && !a.reverseRequests(in.SessionId, text == "persistent-input") {
 			_ = idle(v2.IdleStateUpdate{Refusal: &v2.IdleStateUpdateRefusal{StopReason: "refusal"}})
 			return
 		}
@@ -190,13 +190,20 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 	return v2.PromptResponse{MessageId: inputID}, nil
 }
 
-func (a *draftFixture) reverseRequests(session v2.SessionId) bool {
+func (a *draftFixture) reverseRequests(session v2.SessionId, persistent bool) bool {
 	ctx := context.Background()
-	permission, err := a.rpc().RequestPermission(ctx, v2.RequestPermissionRequest{
+	request := v2.RequestPermissionRequest{
 		SessionId: session, Title: "Allow the original fixture operation?",
 		Subject: &v2.RequestPermissionSubject{Command: &v2.RequestPermissionSubjectCommand{Type: "command", Command: "printf fixture", Cwd: "/fixture"}},
 		Options: []v2.PermissionOption{{OptionId: "original-once", Name: "Allow once", Kind: "allow_once"}, {OptionId: "original-deny", Name: "Reject", Kind: "reject_once"}},
-	})
+	}
+	if persistent {
+		request.Options = append([]v2.PermissionOption{{OptionId: "remember", Name: "Allow this workspace", Kind: "allow_always"}}, request.Options...)
+	}
+	permission, err := a.rpc().RequestPermission(ctx, request)
+	if persistent {
+		return err == nil && permission.Outcome.Selected != nil && permission.Outcome.Selected.OptionId == "original-deny"
+	}
 	if err != nil || permission.Outcome.Selected == nil || permission.Outcome.Selected.OptionId != "original-once" {
 		return false
 	}
@@ -319,4 +326,32 @@ func TestACPDraftWorkerReturnsOriginalImageFileWithoutTerminal(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkTitle(fixtureEngine(t, options, true))
+}
+
+func TestDraftPersistentOfferKeepsCommandAndOriginalOrderOnUserCard(t *testing.T) {
+	options := fixtureOptions(t, "")
+	options.Agent.Args = []string{"--acp-draft-fixture"}
+	e := fixtureEngine(t, options, true)
+	work := api.WorkStart{ID: "draft-options", Workspace: t.TempDir(),
+		TaskStart: api.TaskStart{RequestID: "original", Prompt: "persistent-input"}}
+	if _, err := e.StartWork(t.Context(), work); err != nil {
+		t.Fatal(err)
+	}
+	card := waitFor(t, e, func(s api.Snapshot) bool { return len(s.Approvals) == 1 }).Approvals[0]
+	if card.Command == nil || card.Command.Line != "printf fixture" || card.Command.Directory != "/fixture" || card.Command.BypassSandbox != nil ||
+		card.Details == "" || card.GuardianEligible() || card.WorkerRestriction() != "extended_scope" {
+		t.Fatalf("command lost or permission widened: %+v", card)
+	}
+	if len(card.Choices) != 3 || card.Choices[0].ID != "remember" || card.Choices[0].Label != "Allow this workspace" ||
+		card.Choices[1].ID != "original-once" || card.Choices[2].ID != "original-deny" {
+		t.Fatalf("original ACP offer changed: %+v", card.Choices)
+	}
+	decision := api.Decision{ID: card.ID, Choice: card.Choices[2].ID}
+	if err := e.DecideWork(t.Context(), api.WorkDecision{TaskID: work.ID, RequestID: api.WorkDecisionRequestID(work.ID, decision), Decision: decision}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		final, _ := e.ReadWork(t.Context(), work.ID)
+		return final.Status == "completed"
+	})
 }

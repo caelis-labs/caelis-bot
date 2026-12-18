@@ -13,52 +13,60 @@ export function approvalTitle(value: Approval, locale: Locale) {
  return approvalText(locale, value.titleKey, value.title, {name: value.title});
 }
 
-// Preserve the relative prefix and the containing directory. Never resolve
-// a Worker's path against the desktop's filesystem.
-function filePreview(path: string) {
- if(path.length<=64)return path;
- const separator=path.includes('/')?'/':'\\';
- const parts=path.split(separator);
- const first=parts.findIndex(part=>part!==''&&part!=='.'&&part!=='..');
- if(first<0||first>=parts.length-3)return path;
- return [...parts.slice(0,first+1),'…',...parts.slice(-2)].join(separator);
-}
-
-// Drawer-only presentation. Native titles are display text, never evidence of
-// read/write access, sandbox confinement or the identity of a decision.
+// Use only public adapter fields. Raw disclosures are for inspection, never
+// evidence of a sandbox flag, file effect, or decision identity.
 export function approvalOperation(value: Approval, locale: Locale) {
- const command=value.command;
- if(command)return {
-  title:formatMessage(locale,command.bypassSandbox?'chat.approvalOutsideSandboxTitle':'chat.approvalCommandTitle'),
-  text:command.line,
-  preview:command.line,
- };
- const read=value.titleKey==='chat.approveAgentRead';
- const nativeTitle=!value.titleKey&&(value.action==='permission'||
-  (value.action===value.title&&value.choices?.some(choice=>choice.scope==='allow_once'||choice.scope==='reject_once')));
- if(!read&&!nativeTitle)return null;
- const text=value.title;
- const file=read?text:/^File ([^\r\n]+)$/.exec(text)?.[1];
- // An unprojected request can include conflicting fields. Flag a positive
- // marker for review without parsing the payload into a trusted command.
- const bypass=/"BypassSandbox"\s*:\s*true\b/;
+ const {command,action,target,titleKey}=value;
+ const heading=approvalTitle(value,locale);
+ const read=titleKey==='chat.approveAgentRead';
+ const permission=action==='permission'||(!titleKey&&!!action&&action===value.title);
+ const file=permission&&/^File ([^\r\n]+)$/.exec(value.title)?.[1];
+ let title=heading;
+ let text=action&&action!=='question'&&action!==heading?action:'';
+ if(command){
+  text=command.line;
+  if(!title||title===text||title===command.summary)title=formatMessage(locale,'chat.approvalCommandTitle');
+ }else if(read){
+  title=formatMessage(locale,'chat.approvalReadTitle');
+  text=target||value.title;
+ }else if(permission){
+  title=formatMessage(locale,file?'chat.approvalFileTitle':'chat.approvalOperationTitle');
+  text=file||value.title;
+ }else if(titleKey==='chat.approveCommand'){
+  title=formatMessage(locale,'chat.approvalCommandTitle');
+ }else if(titleKey==='chat.approveFiles'){
+  text=value.details;
+ }else if(value.questions?.length===1&&(!heading||titleKey==='chat.confirmationRequired')){
+  title=value.questions[0].title;
+ }
+ const location=command?.directory||target;
+ if(!text)text=target||'';
+ // Deduplicate a directory only at a path boundary. A substring such as
+ // /work/src in /work/src-old or /archive/work/src is a different location.
+ const directory=!!command?.directory||titleKey==='chat.approveCommand'||titleKey==='chat.approveNetwork';
+ const path=directory&&location?.replace(/\/+$/,'');
+ const duplicate=location&&(location===title||location===text||
+  path&&text.split(/[\s"']/).some(word=>word===path||word.startsWith(path+'/')));
+ const description=value.description||command?.summary;
  return {
-  title:formatMessage(locale,read?'chat.approvalReadTitle':file?'chat.approvalFileTitle':'chat.approvalOperationTitle'),
-  text,
-  preview:file?filePreview(file):text,
-  checkSandbox:bypass.test(value.details)||value.sections?.some(section=>bypass.test(section.text)),
+  title,
+  text:text===title?'':text,
+  location:duplicate?'':location||'',
+  directory,
+  description:description!==title&&description!==text&&description!==location?description:'',
  };
-}
-
-export function onceChoices(choices: readonly Choice[]) {
- if(choices?.length!==2||choices.some(choice=>choice.details))return null;
- const allow=choices.find(choice=>choice.scope==='allow_once');
- const reject=choices.find(choice=>choice.scope==='reject_once');
- return allow&&reject?[reject,allow]:null;
 }
 
 export function approvalChoice(value: Choice, locale: Locale) {
- return approvalText(locale, value.labelKey, value.label);
+ // ACP may also supply a translation key for its kind. The provider's name
+ // takes precedence, even if the name happens to look like a catalog key.
+ return value.label || approvalText(locale, value.labelKey, '');
+}
+
+export function choiceStyle(choice:Choice) {
+ if(['allow_always','reject_always','session','conversation','always','rule'].includes(choice.scope))return 'persistent';
+ if(choice.scope)return ['once','allow_once','turn'].includes(choice.scope)?'primary':'';
+ return ['chat.allowOnce','chat.allowTurn','chat.submitApproval','chat.submitAnswer','chat.authorizationDone'].includes(choice.labelKey)?'primary':'';
 }
 export function approvalResult(value: Approval, locale: Locale) {
  if(value.status!=='resolved')return approvalText(locale,value.status==='sent'||value.status==='sending'?'chat.approvalSent':'chat.approvalUnknown','');

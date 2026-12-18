@@ -252,7 +252,7 @@ test('confirmed Dream has a quiet status that yields to attention and ends with 
 });
 
 
- import {approvalOperation,decisionNotDispatched,onceChoices} from '../frontend/src/approval-presentation.ts';
+ import {approvalOperation,decisionNotDispatched,choiceStyle} from '../frontend/src/approval-presentation.ts';
  test('only structured owning-boundary rejection unlocks an approval',()=>{
   assert.equal(decisionNotDispatched({code:'operation_rejected'}),true);
   assert.equal(decisionNotDispatched({cause:{code:'decision_not_dispatched'}}),true);
@@ -276,55 +276,66 @@ test('drawer keeps ACP operation text out of the heading without inferring a fil
  assert.equal(fallback.title,'允许此操作？');
  assert.equal(approvalOperation({title,action:title,choices:[{scope:'allow_once'}]},'en').text,title);
  assert.equal(fallback.text,title);
- assert.equal(fallback.checkSandbox,true);
+ assert.equal(fallback.checkSandbox,undefined);
  assert.deepEqual(request,original);
  const path='../../../../../demo/deep path/文件.go';
  const file=approvalOperation({action:'permission',title:'File '+path},'zh-CN');
  assert.equal(file.title,'允许此文件操作？');
- assert.equal(file.text,'File '+path);
- assert.equal(file.preview,path);
+ assert.equal(file.text,path);
  const deep='../../../../../demo/'+'nested/'.repeat(12)+'checks/文件.go';
- assert.equal(approvalOperation({action:'permission',title:'File '+deep},'zh-CN').preview,'../../../../../demo/…/checks/文件.go');
+ assert.equal(approvalOperation({action:'permission',title:'File '+deep},'zh-CN').text,deep);
  const read=approvalOperation({titleKey:'chat.approveAgentRead',action:'read',title:path,target:path},'zh-CN');
  assert.equal(read.title,'允许读取文件？');
  assert.equal(read.text,path);
  assert.equal(approvalOperation({action:'permission',title:'Maybe read File '+path},'en').title,'Allow this operation?');
- assert.equal(approvalOperation({titleKey:'chat.approveNetwork',title:'File '+path},'en'),null);
+ assert.equal(approvalOperation({titleKey:'chat.approveNetwork',title:'File '+path},'en').title,'Allow network access?');
  const command={line:title,directory:'/tmp/demo',bypassSandbox:true};
- assert.equal(approvalOperation({...request,command},'zh-CN').title,'允许在沙箱外运行命令？');
+ const typed=approvalOperation({...request,command},'zh-CN');
+ assert.equal(typed.title,'允许运行此命令？');
+ assert.equal(typed.location,command.directory);
+ const typedPath=approvalOperation({...request,title:'Run checks?',command:{line:'cat /work/src/input.txt',directory:'/work/src/'}},'en');
+ assert.deepEqual([typedPath.title,typedPath.text,typedPath.location],['Run checks?','cat /work/src/input.txt','']);
+ for(const line of ['cat /work/src-old/input.txt','cat /archive/work/src/input.txt']){
+  const sibling=approvalOperation({...request,command:{line,directory:'/work/src/'}},'en');
+  assert.equal(sibling.location,'/work/src/');
+ }
+ const diff='【修改】'+deep+'\n+some content';
+ assert.equal(approvalOperation({titleKey:'chat.approveFiles',details:diff},'en').text,diff);
+ const single={titleKey:'chat.confirmationRequired',questions:[{title:'Question?'}]};
+ assert.equal(approvalOperation(single,'en').title,'Question?');
+ assert.equal(approvalOperation({title:'Review',action:path,target:path,description:path},'en').location,'');
+ assert.equal(approvalOperation({title:'Review',action:path,target:path,description:path},'en').description,'');
 });
 
-test('only a plain once pair uses compact ordering and keeps native decision identities', ()=>{
- const allow={id:'a-native',scope:'allow_once',labelKey:'chat.allowOnce'};
- const reject={id:'b-native',scope:'reject_once',labelKey:'chat.decline'};
- const choices=[allow,reject];
- assert.deepEqual(onceChoices(choices),[reject,allow]);
- assert.deepEqual(choices,[allow,reject]);
- for(const others of [[allow,{...reject,details:'terms'}],[allow,{...reject,scope:'reject_always'}],[reject,allow,{scope:'allow_always'}],[allow,allow]])assert.equal(onceChoices(others),null);
+test('provider identifiers cannot turn persistent permissions into primary actions',()=>{
+ for(const scope of ['allow_always','session','conversation','rule','always'])
+  assert.equal(choiceStyle({scope,id:'accept',label:'Allow once'}),'persistent');
+ assert.equal(choiceStyle({id:'allow',scope:'other'}),'');
 });
 
-test('drawer renders the original request, explicit scopes and sandbox facts together',async t=>{
+test('both surfaces render all original choices in place, without guessing sandbox facts',async t=>{
  const {createServer}=await import('vite');
  const {createElement}=await import('react');
  const {renderToStaticMarkup}=await import('react-dom/server');
  const server=await createServer({server:{middlewareMode:true,ws:false,watch:null},appType:'custom'});
  t.after(()=>server.close());
  const {ApprovalPrompt}=await server.ssrLoadModule('/src/ApprovalPrompt.tsx');
- const allow={id:'native-a',scope:'allow_once',labelKey:'chat.allowOnce'};
- const reject={id:'native-b',scope:'reject_once',labelKey:'chat.decline'};
+ const allow={id:'native-a',scope:'allow_once',labelKey:'chat.allowOnce',label:'Yes, run this'};
+ const reject={id:'native-b',scope:'reject_once',labelKey:'chat.decline',label:'Decline the request'};
  const title='File ../../../../../demo/review_test.go';
  const card={id:'file',action:'permission',taskTitle:'Review path',status:'pending',title,choices:[allow,reject],sections:[{titleKey:'chat.approvalDetails',text:'original payload'}]};
- const render=value=>renderToStaticMarkup(createElement(ApprovalPrompt,{value,inDrawer:true,refresh(){}}));
+ const render=value=>renderToStaticMarkup(createElement(ApprovalPrompt,{value,refresh(){}}));
  const html=render(card);
- assert.match(html,/<h3>Allow this file operation\?<\/h3>.*Task: Review path/);
- assert.ok(html.includes(title));
- assert.match(html,/original payload.*Decline.*Allow once/);
- assert.doesNotMatch(html,/<p>once<\/p>/);
+ assert.match(html,/<h3>Allow this file operation\?<\/h3>/);
+ assert.ok(html.includes(title.slice(5)));
+ assert.match(html,/original payload.*Yes, run this.*Decline the request/);
+ assert.doesNotMatch(html,/sandbox|Allow once| · once/i);
  assert.equal(html.match(/<summary>/g).length,1);
- const command={line:'python3 -c demo',directory:'/tmp/demo',bypassSandbox:true};
- const always={id:'persistent',scope:'allow_always',labelKey:'chat.allowAlways',details:'scope details'};
- const mixed=render({...card,command,choices:[allow,reject,always]});
- assert.match(mixed,/outside the sandbox.*python3 -c demo.*\/tmp\/demo.*original payload/);
- assert.match(mixed,/Allow once.*Decline once.*scope details.*Always allow/);
- assert.doesNotMatch(mixed,/<p>once<\/p>/);
+ const command={line:'python3 -c demo',directory:'/tmp/demo',bypassSandbox:null};
+ const always={id:'persistent',scope:'allow_always',label:'Save this rule',details:'scope details'};
+ const mixed=render({...card,command,choices:[reject,always,allow]});
+ assert.match(mixed,/python3 -c demo.*\/tmp\/demo.*original payload/);
+ assert.match(mixed,/Decline the request.*Save this rule.*scope details.*Yes, run this/);
+ assert.doesNotMatch(mixed,/sandbox|remember| · once/i);
+ assert.equal(mixed.match(/python3 -c demo/g).length,1);
 });

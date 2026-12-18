@@ -512,10 +512,13 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 	if known && strings.TrimSpace(card.Title) != "" {
 		card.ChannelDisclosure = draftPermissionDisclosure(in.Subject, fields["subject"])
 	}
+	// A verified command is displayable even with persistent options. Keep
+	// their original opaque details and restrictions on the resident path.
+	if disclosure := card.ChannelDisclosure; disclosure != nil && disclosure.CommandLine != "" {
+		card.Command = &api.ApprovalCommand{Tool: "command", Line: disclosure.CommandLine, Directory: disclosure.Directory}
+	}
 	if known && once && card.ChannelDisclosure != nil {
 		if in.Subject != nil {
-			disclosure := card.ChannelDisclosure
-			card.Command = &api.ApprovalCommand{Tool: "command", Line: disclosure.CommandLine, Directory: disclosure.Directory}
 			card.ChannelDisclosure = &api.ApprovalDisclosure{Tool: "command"}
 		}
 		card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: original}}

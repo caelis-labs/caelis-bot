@@ -123,3 +123,28 @@ func BenchmarkPetSnapshotPolling(b *testing.B) {
 		}
 	})
 }
+
+func TestPetUpdateUsesPresentedQuestionsAndTheirOriginalBindings(t *testing.T) {
+	e := &recentRevisionEngine{revisionEngine: revisionEngine{revision: 7, snapshotEngine: snapshotEngine{value: api.Snapshot{Revision: 7}}}}
+	s := NewService(e, nil, nil, nil, nil)
+	var revision uint64
+	s.SetQuestionLifecycle(nil, func() uint64 { return revision }, nil)
+	cards := []api.QuestionCard{{ShortID: "Q1", Binding: "original", AnswerScope: "scope", Options: []string{"one", "two"}}}
+	s.SetChatQuestions(func() []api.QuestionCard { return cards })
+	first := s.PetSnapshotUpdate(0, "", "").Snapshot
+	if first.InteractionQuestions == nil || len(*first.InteractionQuestions) != 1 {
+		t.Fatal("pet lost the active question")
+	}
+	if q := (*first.InteractionQuestions)[0]; q.Binding != "original" || q.AnswerScope != "scope" || q.Options[1] != "two" {
+		t.Fatal("question identity or options changed", q)
+	}
+	if s.Snapshot().InteractionQuestions != nil || s.PetSnapshotUpdate(first.Revision, first.BotStatus, first.ProcessEpoch).Changed {
+		t.Fatal("question projection escaped its surfaces or invalidated an unchanged snapshot")
+	}
+	revision++
+	cards = []api.QuestionCard{}
+	next := s.PetSnapshotUpdate(first.Revision, first.BotStatus, first.ProcessEpoch)
+	if !next.Changed || next.Snapshot.InteractionQuestions == nil || len(*next.Snapshot.InteractionQuestions) != 0 {
+		t.Fatal("settled question still visible")
+	}
+}

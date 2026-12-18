@@ -62,7 +62,7 @@ async page=>{
  await page.evaluate(()=>localStorage.removeItem('caelis.interaction-notice.closed:approval:fixture-drawer-command'));
  await page.reload();
  const bell=page.locator('.interaction-trigger');
- await bell.click();
+ await page.locator('.approval-dock-panel').waitFor();
  const panel=page.locator('.approval-dock-panel');
  check(await panel.locator('.approval-choices').count()===0,'sent decision was offered again');
  await panel.getByRole('button',{name:'关闭通知',exact:true}).click();

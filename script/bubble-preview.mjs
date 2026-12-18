@@ -583,6 +583,14 @@ if(previewParams.get('fixture')==='interaction-drawer'){
   sessionStorage.setItem('fixture-approval-inbox',JSON.stringify(completed));
  };
  const rawQuestions=[question('Q1','验收记录用哪种格式？',['简洁摘要','完整记录']),question('Q2','需要补充哪一项验证？',[])];
+ window.fixtureInteractions=(approvals,cards=[])=>{
+  snapshot.connection='ready';
+  snapshot.approvals=approvals;
+  snapshot.interactionQuestions=cards;
+  snapshot.items=[...history,item('fixture-questions','',31,{questionCards:cards})];
+  revision++;
+  window.dispatchEvent(new Event('conversation-reset'));
+ };
  window.fixtureInteractionStage=stage=>{
   const cards=structuredClone(rawQuestions);
   const retained=stage.startsWith('retained-');
@@ -607,6 +615,12 @@ if(previewParams.get('fixture')==='interaction-drawer'){
   snapshot.approvals=approvals;
   snapshot.items=stage==='empty'?history:[...history,item('fixture-command-notice','approval',30,{kind:'approvalNotice',status:approvals[0]?.status??'pending'}),
    item('fixture-question-notice','[Q1] 原请求',31,{questionCards:cards}),item('fixture-later-message','继续核对另一项验收结果。',32)];
+  if(stage==='pet'||stage==='pet-side'){
+   const line=stage==='pet-side'?'git diff -- '+('directory/'.repeat(54))+'notes.md':'git diff -- docs/approval.md';
+   snapshot.approvals=[{...command,title:line,description:'核对文档改动，保留本地草稿。',command:{line,directory:'/fixture/neon'},
+    sections:[],choices:[choices[0],{id:'fixture-always',label:'对此项目始终允许',scope:'allow_always'},choices[1]]}];
+   cards.length=0;
+  }
   if(stage==='sent-receipt'){
    snapshot.approvals=[{...command,status:'sent',available:false}];
    snapshot.items=history;
@@ -683,7 +697,8 @@ if(previewParams.get('fixture')==='interaction-drawer'){
       const current=JSON.stringify(geometry());
       stable=current===last?stable+1:0;
       last=current;
-      return stable>=3;
+      return stable>=3&&!document.querySelector('[data-interaction-drawer][data-guarded]')&&
+       !document.querySelector('[data-interaction-drawer]')?.getAnimations().length;
      });
     };
     await settle();
@@ -721,7 +736,7 @@ if(previewParams.get('fixture')==='interaction-drawer'){
    const bell=document.querySelector('.interaction-trigger');
    if(!bell)return;
    bell.click();show.disconnect();
-   if(previewParams.get('openNotices')==='receipt')requestAnimationFrame(()=>document.querySelector('.interaction-navigation button:last-child')?.click());
+   if(previewParams.get('openNotices')==='receipt')requestAnimationFrame(()=>document.querySelector('.interaction-navigation button[aria-label="下一项"]')?.click());
   });
   show.observe(document.documentElement,{childList:true,subtree:true});
  }
@@ -988,7 +1003,7 @@ export const Call={ByName:async(name,...args)=>{
   if(method==='WorkerTaskConversation'||method==='WorkerTaskHistory')return window.fixtureWorkerDrawer.conversation(args[0]);
  }
  if(method==='ContinueWorkerTask'&&window.fixtureWorkerDrawer){window.fixtureWorkerContinue=args;return {id:args[1],outcome:'accepted'};}
- if(method==='Decide'){window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){window.fixtureRememberApproval?.(p.id,args[0].choice);p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
+ if(method==='Decide'){(window.fixtureDecisions??=[]).push(args[0]);window.fixtureDecision=args[0];const p=snapshot.approvals.find(p=>p.id===args[0].id);if(p){window.fixtureRememberApproval?.(p.id,args[0].choice);p.status='sent';revision++;await new Promise(r=>setTimeout(r,900));p.status='resolved';p.resolution={choiceId:args[0].choice,outcome:args[0].choice.includes('deny')?'declined':'allowed',scope:'once'};revision++;}return;}
  if(method==='ReadQuestionReceipt'){
   (window.fixtureReceiptReads??=[]).push(args);
   return snapshot.items.flatMap(item=>item.questionCards??[]).find(card=>card.shortId===args[0]&&card.binding===args[1])?.state??'';

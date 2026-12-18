@@ -822,6 +822,26 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  a.ambientTask.active===b.ambientTask.active&&a.ambientTask.completedUntil===b.ambientTask.completedUntil&&
  a.refresh===b.refresh&&a.onOutgoing===b.onOutgoing&&a.namedRecipient===b.namedRecipient&&a.canAutoFocus===b.canAutoFocus&&sameComposerSnapshot(a.snapshot,b.snapshot));
 
+export function useConversationInteractions(snapshot:Snapshot|null,observationFailed:boolean,
+ workerQuestions?:QuestionCard[],workerQuestionsUnavailable?:boolean,workerQuestionsReadOnly?:boolean) {
+ const runtimeUnavailable=snapshot?.connection!=='ready'&&snapshot?.connection!=='connected'&&snapshot?.connectionIssue!=='workspace_trust';
+ const approvalsBeforeDisconnect=useRef(snapshot?.approvals??[]);
+ const currentApprovals=snapshot?.approvals??[];
+ const observedApprovalIDs=new Set(currentApprovals.map(approval=>approval.id));
+ const cached=runtimeUnavailable?approvalsBeforeDisconnect.current.filter(approval=>approval.available==null&&!observedApprovalIDs.has(approval.id)):[];
+ const approvalQueue=[...currentApprovals,...cached];
+ useEffect(()=>{if(!observationFailed)approvalsBeforeDisconnect.current=approvalQueue;},[observationFailed,approvalQueue]);
+ const chatQuestions=snapshot?.interactionQuestions??snapshot?.items.flatMap(item=>item.questionCards??[])??[];
+ const chatQuestionIDs=new Set(chatQuestions.map(questionIdentity));
+ const localWorkerQuestions=workerQuestions?.filter(card=>!chatQuestionIDs.has(questionIdentity(card)))??[];
+ return interactionQueue(approvalQueue,[...chatQuestions,...localWorkerQuestions]).map(entry=>{
+  if(entry.question&&!chatQuestionIDs.has(questionIdentity(entry.question))){
+   return {...entry,unavailable:workerQuestionsUnavailable,readOnly:workerQuestionsReadOnly};
+  }
+  return {...entry,unavailable:observationFailed||!(entry.approval?.available??!runtimeUnavailable)};
+ });
+}
+
 export function History({composerGeneration=0,composerVisible=true,namedRecipient=false,interactionVisible=composerVisible,onWorkerStatuses,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly,refreshWorker,canAutoFocusComposer,onPresentation}:{
  composerGeneration?:number;composerVisible?:boolean;namedRecipient?:boolean;interactionVisible?:boolean;
  onWorkerStatuses?:(statuses:Readonly<Record<string,string>>|undefined)=>void;workerQuestions?:QuestionCard[];workerQuestionsUnavailable?:boolean;workerQuestionsReadOnly?:boolean;refreshWorker?:()=>void;
@@ -911,22 +931,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
  useLayoutEffect(()=>{timeAnchors.current=timeline.anchors;},[timeline]);
  const contentKey=useMemo(()=>messages.map(i=>i.id+i.status+i.text+(i.quoted?.text??'')+(i.task?.status??'')+JSON.stringify([i.questionCards,i.questionReply])+(i.artifacts??[]).map(a=>a.id+a.name).join('')).join(''),[messages]);
  const prompts=snapshot?.approvals.filter(p=>p.status==='pending')??[];
- const runtimeUnavailable=snapshot?.connection!=='ready'&&snapshot?.connection!=='connected'&&snapshot?.connectionIssue!=='workspace_trust';
- const approvalsBeforeDisconnect=useRef(snapshot?.approvals??[]);
- const currentApprovals=snapshot?.approvals??[];
- const observedApprovalIDs=new Set(currentApprovals.map(approval=>approval.id));
- const cached=runtimeUnavailable?approvalsBeforeDisconnect.current.filter(approval=>approval.available==null&&!observedApprovalIDs.has(approval.id)):[];
- const approvalQueue=[...currentApprovals,...cached];
- useEffect(()=>{if(!observationFailed)approvalsBeforeDisconnect.current=approvalQueue;},[observationFailed,approvalQueue]);
- const chatQuestions=snapshot?.interactionQuestions??snapshot?.items.flatMap(item=>item.questionCards??[])??[];
- const chatQuestionIDs=new Set(chatQuestions.map(questionIdentity));
- const localWorkerQuestions=workerQuestions?.filter(card=>!chatQuestionIDs.has(questionIdentity(card)))??[];
- const queue=interactionQueue(approvalQueue,[...chatQuestions,...localWorkerQuestions]).map(entry=>{
-  if(entry.question&&!chatQuestionIDs.has(questionIdentity(entry.question))){
-   return {...entry,unavailable:workerQuestionsUnavailable,readOnly:workerQuestionsReadOnly};
-  }
-  return {...entry,unavailable:observationFailed||!(entry.approval?.available??!runtimeUnavailable)};
- });
+ const queue=useConversationInteractions(snapshot,observationFailed,workerQuestions,workerQuestionsUnavailable,workerQuestionsReadOnly);
  const refreshQuestions=useCallback(()=>{void refresh().catch(()=>{});refreshWorker?.();},[refresh,refreshWorker]);
  const activity=chatActivity(snapshot,outgoing,settledTurn);
  const avatar=useAvatarPresentation(snapshot,active);

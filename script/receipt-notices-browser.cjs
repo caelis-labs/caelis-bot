@@ -44,10 +44,11 @@ async page=>{
  }
  await load('receipts-mixed');
  await count(web?3:2);
- check(!await panel.isVisible(),'arrival opened the panel');
+ await panel.waitFor();
+ await panel.locator('.interaction-collapse').click();
  await editor.fill('保留这段未发送的草稿');
  await bell.click();
- await panel.waitFor();
+ await page.locator('[data-interaction-drawer][data-state=expanded]:not([data-guarded])').waitFor();
  check(await editor.evaluate(node=>node===document.activeElement),'opening changed focus');
  check(await panel.evaluate(node=>{const r=node.getBoundingClientRect(),editor=document.querySelector('.composer-editor').getBoundingClientRect();return r.left>=0&&r.right<=innerWidth&&r.bottom<editor.top&&node.scrollWidth<=node.clientWidth+1;}),'panel clipped or obscured the editor');
  check(await page.locator('.desktop-window-tools .interaction-trigger').count()===0,'old toolbar entry remains');
@@ -84,7 +85,7 @@ async page=>{
  }
  await page.reload();
  await count(web?2:1);
- await bell.click();
+ if(await bell.isVisible())await bell.click();
  await panel.waitFor();
  if(web)await next.click();
  await row.getByRole('heading',{name:'验收记录用哪种格式？'}).waitFor();
@@ -94,7 +95,7 @@ async page=>{
  await page.keyboard.press('Escape');
  await panel.waitFor({state:'hidden'});
  await count(web?2:1);
- await bell.click();
+ if(await bell.isVisible())await bell.click();
  check(await answer.inputValue()==='暂时保存','collapse discarded the answer draft');
  await page.screenshot({path:out+'/'+(web?'web':'desktop')+'-narrow-pending.png'});
  if(web){
@@ -102,15 +103,14 @@ async page=>{
   await page.locator('.desktop-worker-list').getByText('等待测试确认',{exact:true}).click();
   const worker=page.locator('.desktop-worker-pane');
   await worker.locator('[data-interaction-drawer][data-count="2"]').waitFor();
-  check(await worker.locator('.interaction-trigger').getAttribute('aria-expanded')==='false','opening task acted on pending items');
-  await worker.locator('.interaction-trigger').click();
+  await worker.locator('.approval-dock-panel').waitFor();
   await worker.getByRole('button',{name:'拒绝',exact:true}).waitFor();
   check(calls.length===1,'closing, reload or Worker navigation dispatched a request');
  }else{
   await page.goto(url.origin+'/?surface=worker-task&task=fixture-drawer-worker&lang=zh-CN&fixture=interaction-drawer&questionCase=receipts-mixed');
   const worker=page.locator('.worker-controls');
   await worker.locator('[data-interaction-drawer][data-count="1"]').waitFor();
-  await worker.locator('.interaction-trigger').click();
+  await worker.locator('.approval-dock-panel').waitFor();
   await worker.getByRole('heading',{name:'验收记录用哪种格式？'}).waitFor();
   check(!await page.evaluate(()=>window.fixtureQuestionResult),'restoration submitted a pending question');
   await load('receipts-retry');

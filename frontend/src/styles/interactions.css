@@ -1,0 +1,343 @@
+/* The drawer floats over history. Only the pet's own content sizes its window. */
+.interaction-entry {
+  --pad: 16px;
+  --row-gap: 10px;
+  --body-size: 13px;
+  --code-size: 12.5px;
+  container-type: inline-size;
+  overflow: hidden;
+  font-size: var(--body-size);
+  color: var(--ink);
+}
+
+.interaction-entry:not(.message-bubble) {
+  position: absolute;
+  z-index: 3;
+  inset-block-end: calc(100% + var(--interaction-gap, 2px));
+  inset-inline: var(--interaction-gutter, 0px);
+  max-inline-size: var(--chat-width);
+  margin-inline: auto;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--caelis-popover);
+  box-shadow: var(--shadow-composer);
+}
+
+.interaction-entry:not(.message-bubble)[data-state=expanded] {
+  border-radius: 18px;
+  box-shadow: 0 12px 30px rgba(15,15,25,.12), var(--shadow-sm);
+}
+
+.bubble-shell .interaction-entry {
+  --pad: 13px;
+  --row-gap: 8px;
+  --body-size: 12.5px;
+  --code-size: 12px;
+}
+.bubble-shell .approval-dock-panel {
+  --height: calc(var(--bubble-max-height, 480px) - 14px);
+}
+
+.bubble-shell .interaction-entry[data-state=collapsed] { border-radius: 22px; }
+.bubble-shell .interaction-entry[data-state=expanded] { border-radius: 20px; }
+.interaction-entry[data-state][data-bypass] { border-color: color-mix(in oklab, var(--caelis-warning) 45%, var(--line)); }
+.interaction-entry [hidden], .interaction-entry[hidden], .bubble-shell .message-bubble[hidden] { display: none; }
+.interaction-entry[data-guarded] .interaction-card { pointer-events: none; }
+.interaction-announcement { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+
+.interaction-trigger {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 7px var(--pad);
+  width: 100%;
+  min-height: 38px;
+  text-align: start;
+  background: transparent;
+  border: none;
+}
+.bubble-shell .interaction-trigger { min-height: 54px; }
+.interaction-trigger:focus-visible { outline-offset: -3px; }
+.interaction-trigger:hover { background: var(--caelis-hover); }
+.interaction-trigger svg { flex: none; color: var(--muted); }
+.interaction-summary, .interaction-source, .interaction-summary small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.interaction-summary { flex: 1; font-weight: 550; }
+.interaction-summary small { display: block; margin-top: 2px; color: var(--muted); font-weight: 400; }
+.interaction-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+[data-bypass] .interaction-dot { background: var(--caelis-warning); }
+.interaction-count, .interaction-navigation .interaction-new {
+  background: var(--accent-soft);
+  color: var(--caelis-selected-text);
+  border-radius: 99px;
+  padding: 3px 8px;
+  font-weight: 550;
+  font-size: 11px;
+}
+
+.approval-dock-panel, .interaction-card, .interaction-form, .interaction-entry :is(.approval, .question-prompt) {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  overflow-wrap: anywhere;
+}
+.approval-dock-panel {
+  --height: min(520px, var(--interaction-room, 72dvh));
+  max-height: var(--height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  outline: none;
+}
+.interaction-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: var(--row-gap) calc(var(--pad) - 4px) 9px var(--pad);
+  border-bottom: 1px solid var(--caelis-border-subtle);
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.interaction-source { flex: 1; min-width: 0; font-weight: 550; }
+.interaction-header time, .interaction-warning {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  padding: 3px 7px;
+  border-radius: 20px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  background: var(--wash);
+}
+.interaction-warning { color: var(--caelis-warning); background: var(--warning-soft); }
+.interaction-navigation {
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.interaction-navigation button {
+  display: grid;
+  place-items: center;
+  min-width: 27px;
+  min-height: 27px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+}
+.interaction-navigation button:hover:not(:disabled) { background: var(--wash); color: var(--ink); }
+.interaction-navigation button:disabled { opacity: .35; }
+.interaction-category, .interaction-offline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0;
+  padding: 5px var(--pad);
+  background: var(--wash);
+  font-size: 12px;
+}
+
+.interaction-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  gap: var(--row-gap);
+  min-height: min(56px, calc(var(--height) * .28));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) transparent;
+  padding: calc(var(--row-gap) + 3px) var(--pad) calc(var(--row-gap) + 2px);
+}
+.interaction-body > * { flex: none; }
+.interaction-heading { display: grid; gap: 4px; }
+.interaction-heading h3, .interaction-body p {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.42;
+  white-space: pre-wrap;
+}
+.bubble-shell .interaction-heading h3 { font-size: 14.5px; }
+.interaction-body p { color: var(--muted); font-size: var(--body-size); line-height: 1.5; font-weight: 400; }
+.interaction-body p.question-feedback { color: var(--caelis-warning); }
+.approval-action, .interaction-body details pre {
+  border-radius: 11px;
+  background: color-mix(in oklab, var(--wash) 84%, var(--caelis-content));
+  padding: var(--row-gap) calc(var(--pad) - 4px);
+}
+[data-bypass] .approval-action { background: color-mix(in oklab, var(--warning-soft) 42%, var(--wash)); }
+.interaction-entry :is(pre, code) {
+  margin: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: var(--code-size);
+  line-height: 1.55;
+  user-select: text;
+}
+.approval-target {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11px;
+}
+.approval-target span { flex: none; }
+.approval-action pre + .approval-target { border-top: 1px solid var(--caelis-border-subtle); padding-top: 6px; margin-top: 6px; }
+.interaction-entry .approval-target code, .interaction-body details pre { font-size: 11.5px; }
+.interaction-body summary {
+  display: inline-flex;
+  gap: 3px;
+  align-items: center;
+  min-height: 24px;
+  border-radius: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 500;
+  list-style: none;
+}
+.interaction-body summary::-webkit-details-marker { display: none; }
+.interaction-body summary:hover { background: var(--wash); color: var(--ink); }
+.interaction-body details[open] summary svg { transform: rotate(90deg); }
+.interaction-body details :is(p,pre) { margin-block-start: 6px; }
+
+.approval-choices, .question-prompt-entry, .approval-result {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 8px;
+  max-height: calc(var(--height) * .54);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+  border-top: 1px solid var(--caelis-border-subtle);
+  padding: var(--row-gap) var(--pad) calc(var(--row-gap) + 2px);
+  margin: 0;
+}
+.approval-result { align-items: center; }
+.interaction-entry :is(.setup-button, .question-options button, .question-prompt-options button) {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 7px;
+  min-height: 36px;
+  padding: 7px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--caelis-content);
+  color: var(--ink);
+  font-size: var(--body-size);
+  font-weight: 500;
+  line-height: 1.38;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.interaction-entry .setup-button-label { display: block; min-width: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-choices button { flex: 1 1 96px; }
+.approval-choices[data-stack] { gap: 6px; }
+.interaction-entry .approval-choices[data-stack] button {
+  flex-basis: 100%;
+  justify-content: flex-start;
+  text-align: start;
+}
+.approval-choices code { display: block; font-size: 11px; margin-top: 4px; }
+.interaction-entry button[data-tone=persistent]::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  background: var(--caelis-warning);
+  opacity: .8;
+  border-radius: 50%;
+  flex: none;
+}
+.interaction-entry :is(.setup-button,.question-options button,.question-prompt-options button):hover:not(:disabled) {
+  background: var(--wash);
+  border-color: color-mix(in oklab,var(--muted) 36%,var(--line));
+}
+.interaction-entry button[data-tone=persistent]:hover:not(:disabled) {
+  border-color: color-mix(in oklab, var(--caelis-warning) 50%, var(--line));
+  background: var(--warning-soft);
+}
+.interaction-entry button[data-tone=primary] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  border-color: transparent;
+}
+.interaction-entry button[data-tone=primary]:hover:not(:disabled) { background: var(--caelis-action-hover); border-color: transparent; }
+.interaction-card button:disabled { opacity: .5; }
+.interaction-entry :is(button,input,summary):focus-visible { outline: 2px solid var(--caelis-focus); outline-offset: 2px; }
+.interaction-entry .interaction-trigger:focus-visible { outline-offset: -4px; }
+
+.question-options, .question-prompt-options { display: flex; flex-wrap: wrap; gap: 6px; }
+.interaction-entry .question-options button[aria-pressed=true] { border-color: var(--accent); background: var(--caelis-user-bubble); }
+.interaction-entry .question-prompt-options button.question-long-option { width: 100%; justify-content: flex-start; text-align: start; }
+.question { display: grid; gap: 6px; line-height: 1.5; }
+.question label { font-weight: 550; white-space: pre-wrap; }
+.question label span, .interaction-heading h3 span { color: var(--error); }
+.interaction-entry input {
+  min-width: 0;
+  width: 100%;
+  min-height: 34px;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--caelis-content);
+  padding: 7px 10px;
+}
+.question-prompt-entry { align-items: center; }
+.question-prompt-entry input { flex: 1 1 160px; }
+.question-dismiss { border: 0; background: transparent; font-weight: 550; color: var(--muted); font-size: 11.5px; min-height: 30px; }
+.question-dismiss:hover:not(:disabled) { color: var(--ink); }
+
+@container (max-width: 430px) {
+  .interaction-header { padding-block: 8px; flex-wrap: wrap; }
+  .interaction-source { flex-basis: 52px; }
+  .interaction-navigation { margin-inline-start: auto; }
+  .approval-choices { gap: 5px; }
+  .interaction-entry .approval-choices:has(> :nth-child(3)) button {
+    flex-basis: 100%;
+    justify-content: flex-start;
+    text-align: start;
+    min-height: 32px;
+    padding: 6px 11px;
+  }
+  .question-prompt-entry input { flex-basis: 100%; }
+  .question-prompt-entry { justify-content: space-between; gap: 6px; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .interaction-entry { transition: border-radius 260ms var(--ease-out), box-shadow 260ms var(--ease-out); }
+  .interaction-entry button { transition: background-color var(--duration-fast) ease, border-color var(--duration-fast) ease; }
+  .interaction-body summary svg { transition: transform var(--duration-fast) var(--ease-out); }
+}
+
+/* The tail stays inside the native shadow inset. AppKit owns its direction. */
+.bubble-shell { position: relative; }
+.bubble-shell:has(.interaction-entry)::after {
+  content: "";
+  position: absolute;
+  pointer-events: none;
+  width: 10px;
+  height: 10px;
+  border: solid var(--line);
+  border-width: 0 1px 1px 0;
+  background: var(--bubble-reading-fill);
+  left: calc(var(--bubble-tail-x, 50%) - 5px);
+  bottom: 2px;
+  transform: rotate(45deg);
+}
+:root[data-bubble-placement=below] .bubble-shell::after { top: 2px; transform: rotate(225deg); }
+:root[data-bubble-placement=side-left] .bubble-shell::after { top: 34px; left: auto; right: 2px; transform: rotate(-45deg); }
+:root[data-bubble-placement=side-right] .bubble-shell::after { top: 34px; left: 2px; transform: rotate(135deg); }

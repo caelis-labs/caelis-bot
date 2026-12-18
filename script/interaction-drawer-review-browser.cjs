@@ -30,7 +30,7 @@ async page=>{
   })(),
   (async()=>{
    await page.goto(fixture+'&surface=history&questionCase=retained-online');
-   await drawer.locator('.interaction-trigger').click();
+   await drawer.locator('.approval-dock-panel').waitFor();
    const deny=drawer.getByRole('button',{name:'拒绝',exact:true});
    await deny.waitFor();
    if(!await deny.isEnabled())throw Error('healthy retained Worker was blocked by the main Runtime');

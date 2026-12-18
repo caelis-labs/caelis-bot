@@ -52,7 +52,7 @@ static NSWindowCollectionBehavior bot_space_behavior(BOOL pet) {
 @property BotInputPanel *bubble;
 @property BOOL bubbleWanted;
 @property double bubbleRequestedHeight;
-@property double bubbleMaxHeight;
+@property NSString *bubbleStyle;
 @property BotTaskDock *taskDock;
 @property BotInputPanel *prop;
 @property BOOL propReady;
@@ -343,6 +343,7 @@ static NSWindowCollectionBehavior bot_space_behavior(BOOL pet) {
 - (void)updateHit {
     NSPoint point = NSEvent.mouseLocation;
     [self.taskDock updateHitAt:point];
+    [(BotBubbleSurface *)self.bubble.contentView updateHitAt:point];
     if (self.dragging || [self.inputView capturesPointer:point atTime:NSProcessInfo.processInfo.systemUptime]) return;
     NSRect frame = self.pet.frame;
     BOOL hit = NO;
@@ -369,13 +370,15 @@ static NSWindowCollectionBehavior bot_space_behavior(BOOL pet) {
     NSRect bounds = (self.pet.screen ?: NSScreen.mainScreen).visibleFrame;
     BotBubbleLayout layout=bot_bubble_layout(pet.origin.x,pet.origin.y,pet.size.width,pet.size.height,
         bounds.origin.x,bounds.origin.y,bounds.size.width,bounds.size.height,self.bubbleRequestedHeight);
-    if(self.bubbleMaxHeight!=layout.maxHeight) {
-        self.bubbleMaxHeight=layout.maxHeight;
-        bot_js(self.bubble,[NSString stringWithFormat:@"document.documentElement.style.setProperty('--bubble-max-height','%gpx')",layout.maxHeight]);
+    NSString *style=bot_bubble_style(layout);
+    if(![self.bubbleStyle isEqualToString:style]) {
+        self.bubbleStyle=style;
+        bot_js(self.bubble,style);
     }
     NSRect frame=NSMakeRect(layout.x,layout.y,layout.width,layout.height);
     if(!NSEqualRects(self.bubble.frame,frame)) [self.bubble setFrame:frame display:YES];
     if (!self.bubble.visible) [self.bubble orderFrontRegardless];
+    [(BotBubbleSurface *)self.bubble.contentView updateHitAt:NSEvent.mouseLocation];
 }
 @end
 
@@ -761,7 +764,7 @@ void bot_bubble_height(void *pointer,int height) {
  host.bubbleRequestedHeight=height;
  // A reloaded renderer may have lost its CSS variable without changing the
  // display's geometry. Re-send the limit when it reports its content height.
- host.bubbleMaxHeight=0;
+ host.bubbleStyle=nil;
  [host updateBubble];
 }
 
