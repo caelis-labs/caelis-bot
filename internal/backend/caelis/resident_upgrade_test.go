@@ -266,6 +266,20 @@ func TestNativeWorkerRetryKeepsOriginalFilePrompt(t *testing.T) {
 	if task, err := s.SendWork(ctx, in); err != nil || task.Outcome != "accepted" {
 		t.Fatal("original attachment receipt changed", task.Outcome, err)
 	}
+	in.Prompt = "different"
+	if _, err := s.SendWork(ctx, in); err == nil {
+		t.Fatal("wire-only receipt accepted a changed prompt")
+	}
+	in.Prompt = "check"
+	unknown := s.state.Operations[op]
+	unknown.Outcome = "unknown"
+	s.state.Operations[op] = unknown
+	if task, err := s.SendWork(ctx, in); err == nil || task.Outcome != "unknown" {
+		t.Fatal("wire-only receipt lost its unknown outcome", task.Outcome, err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("retry restaged the original file", err)
+	}
 }
 
 // A pre-link binding contains the original Markdown and no version evidence.

@@ -133,7 +133,9 @@ func TestResidentFileCopiesAndReceipts(t *testing.T) {
 func TestResidentFileStagingRejectsChanges(t *testing.T) {
 	s := fixtureSession(t, func(http.ResponseWriter, *http.Request) { t.Error("invalid input reached native transport") })
 	file := workerInput{Name: "a.zip", Data: []byte("one")}
-	stage := func() (string, error) { return s.stageInputFile(t.Context(), residentInputs, "main", "op", 0, file) }
+	stage := func() (string, error) {
+		return s.inputFilePath(t.Context(), residentInputs, "main", "op", 0, file, true)
+	}
 	first, err := stage()
 	if err != nil {
 		t.Fatal(err)

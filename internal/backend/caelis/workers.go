@@ -529,7 +529,7 @@ func (s *Session) advanceWorker(ctx context.Context, w worker) (api.Task, error)
 		}
 	}
 	var result wire.CommandResult
-	parts, e := s.encodeInputs(ctx, sid, w.PromptID, w.Start.Files, workerInputs)
+	parts, e := s.encodeInputs(ctx, sid, w.PromptID, w.Start.Files, workerInputs, true)
 	if e != nil {
 		return w.Task, e
 	}
@@ -898,15 +898,28 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 		return w.Task, err
 	}
 	sid := w.Binding.SessionId
-	// The original intent binds the prompt, file names and byte digests.
-	// A retry only reads its receipt, even if the old staging path is gone.
+	// Read the original receipt without staging any files again.
 	if retry && w.PromptID == op {
-		receipt := w.sendReceipt(original)
-		if receipt == nil || receipt.RequestID != in.RequestID || receipt.Fingerprint != fingerprint {
-			return projected, errors.New("original Worker input does not match this request")
+		if original.Work == nil {
+			// Older native journals have only the wire digest. Reconstruct the
+			// original paths for the command journal's exact request check.
+			parts, err := s.encodeInputs(ctx, sid, op, inputs, workerInputs, false)
+			if err != nil {
+				return projected, err
+			}
+			result, err := s.submitNativeInput(ctx, sid, op, in.Prompt, parts, busy)
+			projected.Outcome = workOutcome("send", string(result.Outcome))
+			if err != nil {
+				return projected, err
+			}
+		} else {
+			receipt := w.sendReceipt(original)
+			if receipt == nil || receipt.RequestID != in.RequestID || receipt.Fingerprint != fingerprint {
+				return projected, errors.New("original Worker input does not match this request")
+			}
+			projected.Outcome = receipt.Outcome
 		}
-		projected.Outcome = receipt.Outcome
-		if receipt.Outcome == "unknown" {
+		if projected.Outcome == "unknown" {
 			return projected, errors.New("original request receipt remains unknown")
 		}
 		return projected, nil
@@ -925,7 +938,7 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 			return projected, &api.WorkMessageRejection{Code: "workspace_unavailable", Cause: err}
 		}
 	}
-	parts, e := s.encodeInputs(ctx, sid, op, inputs, workerInputs)
+	parts, e := s.encodeInputs(ctx, sid, op, inputs, workerInputs, true)
 	if e != nil {
 		return projected, e
 	}

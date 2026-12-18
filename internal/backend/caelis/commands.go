@@ -468,7 +468,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		receipt.Message = "附件不可用，请检查文件后重试"
 		return receipt, nil
 	}
-	req.ContentParts, fileErr = s.encodeInputs(ctx, sid, in.ID, inputs, residentInputs)
+	req.ContentParts, fileErr = s.encodeInputs(ctx, sid, in.ID, inputs, residentInputs, true)
 	if fileErr != nil {
 		receipt.Message = "附件不可用，请检查文件后重试"
 		return receipt, nil

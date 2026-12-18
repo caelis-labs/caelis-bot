@@ -383,7 +383,7 @@ func testResidentSteerAfterEncoding(t *testing.T, file workerInput) {
 		t.Fatal(prior)
 	}
 	defer slot.Release()
-	parts, err := s.encodeInputs(ctx, "main", "old", []workerInput{file}, residentInputs)
+	parts, err := s.encodeInputs(ctx, "main", "old", []workerInput{file}, residentInputs, true)
 	if err != nil || len(parts) != 1 {
 		t.Fatal("attachment preparation", err)
 	}

@@ -82,13 +82,13 @@ const (
 )
 
 // Residents and Workers stage independent copies for all invocation sources.
-func (s *Session) encodeInputs(ctx context.Context, sid, op string, files []workerInput, dir string) ([]wire.PromptContentPart, error) {
+func (s *Session) encodeInputs(ctx context.Context, sid, op string, files []workerInput, dir string, stage bool) ([]wire.PromptContentPart, error) {
 	var parts []wire.PromptContentPart
 	for index, f := range files {
 		if slices.Contains([]string{"image/png", "image/jpeg", "image/webp", "image/gif"}, f.Media) {
 			parts = append(parts, wire.PromptContentPart{Type: "image", Data: pointer(base64.StdEncoding.EncodeToString(f.Data)), MimeType: &f.Media, FileName: &f.Name})
 		} else {
-			path, err := s.stageInputFile(ctx, dir, sid, op, index, f)
+			path, err := s.inputFilePath(ctx, dir, sid, op, index, f, stage)
 			if err != nil {
 				return nil, err
 			}
@@ -103,7 +103,7 @@ func (s *Session) encodeInputs(ctx context.Context, sid, op string, files []work
 	return parts, nil
 }
 
-func (s *Session) stageInputFile(ctx context.Context, area, sid, op string, index int, input workerInput) (string, error) {
+func (s *Session) inputFilePath(ctx context.Context, area, sid, op string, index int, input workerInput, stage bool) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
@@ -113,6 +113,12 @@ func (s *Session) stageInputFile(ctx context.Context, area, sid, op string, inde
 	base, err := filepath.Abs(filepath.Join(filepath.Dir(s.path), area))
 	if err != nil {
 		return "", err
+	}
+	dir := digest([]byte(sid + "\x00" + op))
+	name := filepath.Join(dir, fmt.Sprintf("%d-%s", index, input.Name))
+	path := filepath.Join(base, name)
+	if !stage {
+		return path, nil
 	}
 	if err := localstate.EnsurePrivateDirectory(base); err != nil {
 		return "", err
@@ -126,7 +132,6 @@ func (s *Session) stageInputFile(ctx context.Context, area, sid, op string, inde
 		return "", err
 	}
 	defer root.Close()
-	dir := digest([]byte(sid + "\x00" + op))
 	directory := filepath.Join(base, dir)
 	if err := root.Mkdir(dir, 0700); err == nil {
 		if err := localstate.ProtectDirectory(directory); err != nil {
@@ -140,8 +145,6 @@ func (s *Session) stageInputFile(ctx context.Context, area, sid, op string, inde
 	if err != nil || !info.IsDir() || !localstate.HasPrivateMode(directory, info, 0700) {
 		return "", errors.New("private attachment directory unavailable")
 	}
-	name := filepath.Join(dir, fmt.Sprintf("%d-%s", index, input.Name))
-	path := filepath.Join(base, name)
 	if err := publishInputFile(ctx, root, name, path, input.Data); err != nil {
 		return "", err
 	}
