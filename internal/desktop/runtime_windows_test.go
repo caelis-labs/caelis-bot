@@ -4,10 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"image/png"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -17,8 +20,26 @@ import (
 )
 
 func TestWindowsMissingAssetsFailBeforeProductStartup(t *testing.T) {
-	if err := Run(nil); err == nil {
+	root := t.TempDir()
+	t.Setenv("CAELIS_BOT_DATA_DIR", root)
+	t.Setenv("CAELIS_BOT_PORTABLE_ROOT", "")
+	var messages []string
+	if err := runWindows(nil, func(message string) { messages = append(messages, message) }); err == nil {
 		t.Fatal("missing assets accepted")
+	}
+	log := filepath.Join(root, "Logs", "startup.jsonl")
+	if len(messages) != 1 || !strings.Contains(messages[0], log) {
+		t.Fatal("expected one failure dialog pointing to the launch log")
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+	var last launchRecord
+	if err := json.Unmarshal(lines[len(lines)-1], &last); err != nil || last.Stage != "exit" || last.Code != 1 ||
+		last.Source != "assets" || last.Launch == "" || !strings.Contains(messages[0], last.Launch) {
+		t.Fatal("early failure must identify the same launch in the dialog and log", last, err)
 	}
 }
 

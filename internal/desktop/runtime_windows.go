@@ -34,7 +34,7 @@ import (
 //go:embed assets/app-icon.png
 var appIcon []byte
 
-func (t *launchTrace) failed(stage string, err error) {
+func (t *launchTrace) failureMessage(stage string, err error) string {
 	t.stop(stage, err)
 	t.note("exit", 1, err)
 	hint := "Please check the application files and WebView2 Runtime."
@@ -48,24 +48,29 @@ func (t *launchTrace) failed(stage string, err error) {
 	case "instance_lock", "instance_notify", "instance_window", "instance_register":
 		hint = "Check whether Caelis Bot is already running in the tray. The existing instance was left untouched."
 	}
-	if t.path != "" {
-		hint += "\nDiagnostics: " + t.path
-	}
 	if (stage == "data_directory" || stage == "portable_data" || stage == "webview_data") && strings.HasPrefix(windowsPreferredLanguages()[0], "zh") {
 		hint = "请确认数据目录允许当前用户写入并支持私有权限。便携版请将完整 ZIP 解压到可写的 NTFS 目录，并保留程序旁的 Data 文件夹。"
 	}
-	message := fmt.Sprintf("Caelis Bot could not continue. %s\n%s · %s · PID %d · %s · %s", hint, stage, launchCause(err), os.Getpid(), t.id, time.Now().UTC().Format(time.RFC3339))
-	_, _ = windows.MessageBox(0, windows.StringToUTF16Ptr(message), windows.StringToUTF16Ptr("Caelis Bot"), windows.MB_ICONERROR)
+	if t.path != "" {
+		hint += "\nDiagnostics: " + t.path
+	}
+	return fmt.Sprintf("Caelis Bot could not continue. %s\n%s · %s · PID %d · %s · %s", hint, stage, launchCause(err), os.Getpid(), t.id, time.Now().UTC().Format(time.RFC3339))
 }
 
 // Run owns only the Windows shell. Product state, backend assembly and the
 // retained contextual views use the same contracts as the shipped Mac host.
-func Run(assets fs.FS) (result error) {
+func Run(assets fs.FS) error {
+	return runWindows(assets, func(message string) {
+		_, _ = windows.MessageBox(0, windows.StringToUTF16Ptr(message), windows.StringToUTF16Ptr("Caelis Bot"), windows.MB_ICONERROR)
+	})
+}
+
+func runWindows(assets fs.FS, showError func(string)) (result error) {
 	trace := newLaunchTrace()
 	stage := "package"
 	defer func() {
 		if result != nil {
-			trace.failed(stage, result)
+			showError(trace.failureMessage(stage, result))
 			result = errors.New("Caelis Bot startup or shutdown failed")
 			return
 		}
@@ -98,10 +103,11 @@ func Run(assets fs.FS) (result error) {
 		fmt.Fprintln(os.Stderr, "Startup log unavailable", launchCause(err))
 	}
 	trace.note("start", 0, nil)
-	stage = "compatibility"
 	if assets == nil {
+		stage = "assets"
 		return errors.New("embedded product assets unavailable")
 	}
+	stage = "compatibility"
 	if err = windowsCompatibility(); err != nil {
 		return err
 	}
@@ -241,13 +247,13 @@ func Run(assets fs.FS) (result error) {
 		OnShutdown: func() { logError(core.Close()); s.shutdown() },
 		ErrorHandler: func(err error) {
 			if _, fatal := errors.AsType[*application.FatalError](err); fatal {
-				trace.failed("wails_fatal", err)
+				showError(trace.failureMessage("wails_fatal", err))
 				return
 			}
 			trace.note("wails_error", 0, err)
 		},
 		PanicHandler: func(*application.PanicDetails) {
-			trace.failed("wails_panic", errors.New("desktop panic"))
+			showError(trace.failureMessage("wails_panic", errors.New("desktop panic")))
 			os.Exit(1)
 		},
 	})
