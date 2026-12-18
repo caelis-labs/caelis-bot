@@ -6,15 +6,12 @@ registration, separate credential or lease. Bot and TUI use the same Host identi
 No sibling Go import, module replacement or go.work is used. Source license:
 Apache-2.0 (`LICENSE`).
 
-The top-level `manifest.json` fields record the published Core contract and
-match `resources/caelis-runtime/release.json`. A development branch may carry
-a `source` with the exact Core commit and hashes of the complete replacement
-schema and generated wire. Use that build for integration. The release pin
-still names the old binary, which cannot serve this client until it advertises
-`session-assembly-v1` and the required tool sets. Stable release validation
-rejects development contracts. Refresh from a published Core with the pin
-script to replace both artifacts, remove `source`, and verify with
-`node script/check-caelis-protocol.mjs --release`.
+`manifest.json` pins the published Control schema and generated Go wire SDK
+to the same release and commit as `resources/caelis-runtime/release.json`.
+Refresh both with `node script/caelis-runtime-pin.mjs candidate` and verify
+with `node script/check-caelis-protocol.mjs --release`. Both local and release
+checks reject source overrides. The running Host must advertise
+`session-assembly-v1` and support the resident's tool sets.
 
 Runtime admission requires the protocol/envelope versions and consumed capability
 names in `internal/backend/caelis/session.go`. Optional model-image and terminal

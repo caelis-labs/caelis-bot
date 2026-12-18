@@ -61,8 +61,51 @@ func (f *residentQuestionFixture) AnswerWorkerQuestion(ctx context.Context, id, 
 	return api.Receipt{ID: request, Outcome: task.Outcome}, err
 }
 
-// The retired write API can only be exercised against the previous release.
-// Reopen the same Store with the new Host and reconcile through the Bot adapter.
+// v0.85.0 can write callbacks but cannot admit today's Bot. Check the
+// original Host's identity and use its public API only to seed the old Store.
+func startCallbackWriter(t *testing.T, ctx context.Context, fixture *nativeHostFixture) (*client, wire.ServerInfo, discovery) {
+	t.Helper()
+	ready, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	process, err := fixture.StartForeground(ready)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var host *client
+	var info wire.ServerInfo
+	var d discovery
+	waitAcceptance(t, ready, func() bool {
+		if process.Exited() {
+			t.Fatal(fixture.StartupExitError(process))
+		}
+		var token string
+		d, token, err = Discover(fixture.settings)
+		if err != nil {
+			return false
+		}
+		host, err = newClient(d.Endpoint, token)
+		if err != nil {
+			t.Fatal(err)
+		}
+		info, err = initialize(ready, host)
+		if !errors.Is(err, errBotIncompatible) {
+			host.http.CloseIdleConnections()
+			if err == nil {
+				t.Fatal("current Bot unexpectedly admitted the callback writer")
+			}
+			return false
+		}
+		if info.ProtocolVersion != 1 || info.ApiVersion != "v1" || info.EnvelopeVersion != "caelis.control.envelope/v1" ||
+			value(info.InstanceId) != d.InstanceID || value(info.StoreId) == "" ||
+			value(info.DistributionVersion) != "v0.85.0" || !slices.Contains(info.Capabilities, "session-tool-result-content-v1") {
+			t.Fatal("expected the v0.85.0 callback writer for this private Store")
+		}
+		return true
+	})
+	return host, info, d
+}
+
+// Reopen the same Store with the published Host and reconcile through the Bot adapter.
 func TestLegacyCallbackUpgrade(t *testing.T) {
 	previous, current := os.Getenv("CAELIS_BOT_TEST_PREVIOUS_BINARY"), os.Getenv("CAELIS_BOT_TEST_BINARY")
 	if previous == "" || current == "" {
@@ -75,15 +118,7 @@ func TestLegacyCallbackUpgrade(t *testing.T) {
 	model := newAcceptanceModel()
 	server := httptest.NewServer(http.HandlerFunc(model.serve))
 	defer closeNativeHTTP(server)
-	fixture.start(t, ctx)
-	d, token, err := Discover(fixture.settings)
-	if err != nil {
-		t.Fatal(err)
-	}
-	host, err := newClient(d.Endpoint, token)
-	if err != nil {
-		t.Fatal(err)
-	}
+	host, info, d := startCallbackWriter(t, ctx, fixture)
 	defer host.http.CloseIdleConnections()
 	var status wire.StatusSnapshot
 	if err := host.json(ctx, "GET", "/status", nil, &status, "", ""); err != nil {
@@ -104,12 +139,28 @@ func TestLegacyCallbackUpgrade(t *testing.T) {
 	if err := old.ConfigureBotTools(legacy); err != nil {
 		t.Fatal(err)
 	}
-	if err := old.Connect(ctx); err != nil {
-		t.Fatal(err)
+	old.client, old.info = host, info
+	old.state.StoreID, old.state.StoreDirectory = value(info.StoreId), fixture.Path
+	old.state.PrincipalID, old.state.Endpoint, old.state.InstanceID = d.PrincipalID, d.Endpoint, d.InstanceID
+	old.state.CreateID = "create-legacy-upgrade"
+	profile := old.profile
+	profile.Model = opts.Execution.Model
+	profile.ToolsVersion = pointer(digest([]byte("[]")))
+	created, err := old.createResident(ctx, old.state.CreateID, profile)
+	if err != nil || !succeeded(created.Outcome) {
+		t.Fatal("create callback writer resident", created.Outcome, err)
 	}
-	waitAcceptance(t, ctx, func() bool { return old.Snapshot().CanSend })
-	// Seed the original catalog through the released Host, independently of
-	// the Bot adapter's callback-free profile assembly.
+	oldID := value(created.SessionId)
+	if oldID == "" && created.Resource != nil {
+		oldID = value(created.Resource.Ref)
+	}
+	if oldID == "" {
+		t.Fatal("missing callback writer resident")
+	}
+	path := "/sessions/" + idPath(oldID)
+	if err := host.json(ctx, "GET", path+"/profile", nil, &old.state.Session, "", ""); err != nil || old.state.Session.SessionId != oldID || old.state.Session.PrincipalId != d.PrincipalID {
+		t.Fatal("read legacy binding", err)
+	}
 	legacyCatalog := []wire.SessionToolDefinition{{
 		Name: "bot_schedule", Description: "Legacy upgrade fixture", ApprovalPolicy: pointer("direct"),
 		ResultFormat: pointer("content-v1"),
@@ -119,16 +170,22 @@ func TestLegacyCallbackUpgrade(t *testing.T) {
 	if err != nil {
 		t.Fatal("read configuration before seeding the legacy catalog", err)
 	}
-	if seeded, err := old.UpdateConfiguration(ctx, "seed-legacy-upgrade", string(originalConfig.Revision), map[string]any{
-		"tools": legacyCatalog, "tools_version": "legacy-upgrade-fixture",
-	}); err != nil || len(seeded.Profile.Tools) != len(legacyCatalog) {
+	const seed = "seed-legacy-upgrade"
+	var seeded wire.SessionConfiguration
+	if err := old.typedMutation(ctx, seed, path+"/configuration", map[string]any{
+		"operation_id": seed, "expected_configuration_revision": originalConfig.Revision,
+		"patch": map[string]any{"tools": legacyCatalog, "tools_version": "legacy-upgrade-fixture"},
+	}, &seeded); err != nil || seeded.Profile == nil || len(seeded.Profile.Tools) != len(legacyCatalog) {
 		t.Fatal("seed legacy catalog on the released Host", err)
 	}
 	const legacyCase = "CASE_STDIO_LEGACY_RESIDENT"
 	model.set(legacyCase, modelStep{Name: "bot_schedule", Args: map[string]any{}})
-	oldID := old.ConversationState().Session
-	if receipt, err := old.Submit(ctx, api.Submission{ID: "original-legacy-prompt", Text: legacyCase}, nil); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal("could not seed pre-upgrade resident turn", receipt, err)
+	const promptID = "original-legacy-prompt"
+	receipt, err := old.command(ctx, promptID, path+"/prompt", wire.PromptRequest{
+		OperationId: pointer(promptID), SessionId: &oldID, Input: pointer(legacyCase),
+	})
+	if err != nil || receipt.OperationId != promptID || productOutcome(receipt.Outcome) != "accepted" {
+		t.Fatal("could not seed pre-upgrade resident turn", receipt.Outcome, err)
 	}
 	var legacyCall wire.SessionToolCall
 	legacyReady, stop := context.WithTimeout(ctx, 8*time.Second)

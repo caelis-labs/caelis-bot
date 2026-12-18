@@ -106,10 +106,8 @@ or external model endpoint.
 
 ### Worker completion delivery
 
-For Caelis use a CLI built from the exact source in
-[the contract manifest](../protocol/caelis/manifest.json) when `source` exists,
-otherwise use the verified pinned release. Set `CAELIS_BOT_TEST_BINARY` to
-its absolute path. For two-process acceptance set `CAELIS_BOT_TEST_APP_BINARY`
+For Caelis use the verified [pinned release](../protocol/caelis/manifest.json).
+Set `CAELIS_BOT_TEST_BINARY` to its absolute path. For two-process acceptance set `CAELIS_BOT_TEST_APP_BINARY`
 to the matching Bot executable and run `make smoke-caelis`. Core will launch
 the real private stdio server with `--bot-tools`. The G12 case also starts
 Bot `serve`, submits a user input through the HTTP composer and checks the
@@ -411,11 +409,7 @@ tests without npm installation. Native Windows explicitly skips only the Web
 case that needs the Unix service. The built license check needs the full build.
 
 In GitHub Actions the native check also stages and verifies the pinned Windows
-Core release with `script/caelis-runtime.py`. When the protocol manifest has a
-development source, the check also builds that exact public Core commit in a
-temporary directory, verifies its schema and uses the resulting CLI for both
-renewal cases. A release contract uses the verified release CLI directly.
-For a manual run use a disposable
+Core release with `script/caelis-runtime.py`. For a manual run use a disposable
 Windows profile. The restricted-token backend can keep sandbox receipts in
 the Windows LocalAppData known folder even when the fixture sets `LOCALAPPDATA`.
 

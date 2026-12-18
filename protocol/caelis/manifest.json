@@ -1,12 +1,7 @@
 {
   "repository": "https://github.com/caelis-labs/caelis",
-  "commit": "497880de1fba320959eed292bc57685eb39f5bf1",
-  "schemaSha256": "feef82c920c1fc920861717cae3183bc8ea783fa2301324d5a72f6fee14ecde1",
-  "wireSha256": "1a4febd584abe48f01afd6a2e27c6ffe8432c98b1393d5f599261e1f626c1ef8",
-  "version": "v0.96.1",
-  "source": {
-    "commit": "cc99587a78bb93d706aa4b29a6d83ab727c0a6c5",
-    "schemaSha256": "6da6fe67e89a197f648788d73a5daacb53f6d9ea97fcc0a5baa90685b7e19897",
-    "wireSha256": "4871ebde641372138c848558d310b83152d35996153bbe4d09008131afe4f0be"
-  }
+  "commit": "b2ce42978f20d759e34b64fe727f213cbf2681d7",
+  "schemaSha256": "6da6fe67e89a197f648788d73a5daacb53f6d9ea97fcc0a5baa90685b7e19897",
+  "wireSha256": "4871ebde641372138c848558d310b83152d35996153bbe4d09008131afe4f0be",
+  "version": "v0.97.0"
 }
