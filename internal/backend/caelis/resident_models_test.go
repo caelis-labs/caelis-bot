@@ -38,9 +38,10 @@ func TestOlderHostRejectsExplicitResidentACPBeforeConfigurationWrites(t *testing
 	if supportsResidentACP(info) {
 		t.Fatal("unverified pre-release profile was accepted")
 	}
-	info.DistributionVersion = pointer("0.92.0")
+	info.DistributionVersion = pointer("dev")
+	info.Capabilities = append(info.Capabilities, sessionAssemblyCapability)
 	if !supportsResidentACP(info) {
-		t.Fatal("first supported release was rejected")
+		t.Fatal("capability-complete source build was rejected")
 	}
 	info.Capabilities = []string{atomicCapabilities}
 	if supportsResidentACP(info) {

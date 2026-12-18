@@ -240,7 +240,7 @@ test('recovery refuses download mismatches or a changed release, tag or asset id
 
 test('release-please output must agree with the main tag and every package version', () => {
   const version = tag.slice(1);
-  let lockVersion = version, onMain = true;
+  let lockVersion = version, onMain = true, development = false;
   const git = ([command, arg, source, target]) => {
     if (command === 'rev-parse') {
       assert.equal(arg, `refs/tags/${tag}^{commit}`);
@@ -253,10 +253,14 @@ test('release-please output must agree with the main tag and every package versi
     }
     assert.equal(command, 'show');
     assert.ok(arg.startsWith(sha + ':'));
+    if (arg.endsWith(':protocol/caelis/manifest.json')) return JSON.stringify(development ? {source: {commit: sha}} : {});
     return JSON.stringify({version, packages: {'': {version: lockVersion}}, '.': version});
   };
   assert.equal(resolveStableSource(tag, sha, git), sha);
   assert.throws(() => resolveStableSource(tag, 'b'.repeat(40), git), /expected commit/);
+  development = true;
+  assert.throws(() => resolveStableSource(tag, sha, git), /published Caelis pin/);
+  development = false;
   lockVersion = '0.0.0';
   assert.throws(() => resolveStableSource(tag, sha, git), /version metadata/);
   onMain = false;

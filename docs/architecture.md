@@ -343,6 +343,16 @@ Native deferred tool discovery, external MCP services and ordinary sessions reta
 policies. Tool annotations, prose and character state are never permission grants.
 Review failure, rejection or timeout cannot turn into a manual Allow bypass.
 
+The Caelis adapter requires `session-assembly-v1` and
+`session-profile-tool-sets-v1` before any Session mutation. The desktop
+resident selects `fs`, `web`, `shell` and, when available, `computer_use`.
+It omits `planning` and `collaboration`. The native Worker uses ordinary
+Session creation, its own workspace and model, and Core's default tool sets.
+Both use the same Core assembly. Only the resident receives the private
+server and its operation grants. New Sessions carry no callback catalog.
+Historical Worker preparations may recover original receipts. They cannot
+create a replacement Session or grant on restart.
+
 The resident advertises one private stdio MCP server, `caelis_bot`. Its enabled
 catalog is a subset of `delegate`, `tasks`, `models`, `interactions`, `schedule`
 and `schedule_update`. Caelis resolves names such as `caelis_bot__tasks`.

@@ -204,3 +204,16 @@ func TestNativeWorkerHTTPRefusalPreservesOriginalCause(t *testing.T) {
 		t.Fatal("HTTP refusal cause lost or exposed", err)
 	}
 }
+
+func TestRetiredProfileWorkerCannotDispatchOnRecovery(t *testing.T) {
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected operation %s %s", r.Method, r.URL.Path)
+	})
+	for _, sid := range []string{"", "original"} {
+		w := worker{Task: api.Task{ID: "old", Outcome: "unknown"}, Binding: wire.SessionBinding{SessionId: sid, PrincipalId: "owner"}, Start: &workerStart{Prompt: "never dispatch"}, PromptID: "old-prompt"}
+		got, err := s.advanceWorker(t.Context(), w)
+		if !errors.Is(err, errWorkerStartReceiptPending) || got.Outcome != "unknown" {
+			t.Fatal(got, err)
+		}
+	}
+}

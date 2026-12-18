@@ -8,7 +8,6 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
-	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
 
 var errResidentACPUnavailable = errors.New("此 Caelis 服务不支持将 ACP 模型用于 Bot 对话。请更新 Caelis 运行时后再选择。")
@@ -18,11 +17,9 @@ func isACPSelector(model string) bool {
 	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(model)), "acp:")
 }
 
-// The existing public profile capabilities predate ACP MCP declaration relay.
-// v0.92.0 was the first release with the ACP Session MCP contract.
+// Source builds and releases advertise the same Session capabilities.
 func supportsResidentACP(info wire.ServerInfo) bool {
-	order, err := updates.CompareVersions(value(info.DistributionVersion), "0.92.0")
-	return err == nil && order >= 0 && slices.Contains(info.Capabilities, atomicCapabilities) &&
+	return slices.Contains(info.Capabilities, sessionAssemblyCapability) && slices.Contains(info.Capabilities, atomicCapabilities) &&
 		slices.Contains(info.Capabilities, residentToolSetsCapability)
 }
 
