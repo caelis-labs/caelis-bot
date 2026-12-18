@@ -666,3 +666,71 @@ func TestRenewalDefersWorkerNoticeUntilOriginalRecheck(t *testing.T) {
 		}
 	})
 }
+
+// The startup tick has sampled an unsynced feed. Sync arrives while the
+// foreground prompt is waiting on that tick, before either can submit.
+type syncingResident struct {
+	*idleConversationFixture
+	sampled, resume chan struct{}
+}
+
+func (e *syncingResident) ConversationState() api.ConversationState {
+	head := e.state
+	if !head.Observed {
+		close(e.sampled)
+		<-e.resume
+	}
+	return head
+}
+
+func TestFirstTelegramPromptJoinsUnsyncedTick(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, engine, _ := dailyFixture(t)
+		engine.state.Observed = false
+		engine.view.ChatOwner = "old"
+		engine.onRenew = func(context.Context) { engine.view.ChatOwner = "fresh" }
+		e := &syncingResident{engine, make(chan struct{}), make(chan struct{})}
+		r.BindEngine(e)
+		routes, err := replyroute.Open(filepath.Dir(r.path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.ConfigureReplyRoutes(routes)
+		done := make(chan error, 1)
+		go func() { done <- r.Tick(t.Context()) }()
+		<-e.sampled
+		e.state.Observed = true
+		endpoint := replyroute.Endpoint{Channel: "telegram", Binding: "paired"}
+		ctx := replyroute.WithSource(t.Context(), endpoint)
+		input := api.Submission{ID: "telegram:1", Text: "/usr/local/bin contains what?"}
+		receipts := make(chan api.Receipt, 2)
+		for range 2 {
+			go func() {
+				got, err := r.SubmitUser(ctx, input, nil)
+				if err != nil {
+					t.Error(err)
+				}
+				receipts <- got
+			}()
+		}
+		synctest.Wait()
+		close(e.resume)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		a, b := <-receipts, <-receipts
+		if a.Outcome != "accepted" || b.Outcome != a.Outcome || a.ChatOwner != "fresh" || b.ChatOwner != a.ChatOwner ||
+			a.Replayed == b.Replayed || e.calls != 1 || len(e.submissions) != 1 {
+			t.Fatalf("owners=%q/%q replay=%t/%t renewals=%d native submissions=%d", a.ChatOwner, b.ChatOwner, a.Replayed, b.Replayed, e.calls, len(e.submissions))
+		}
+		token, ok := routes.Current("fresh", endpoint)
+		if !ok || !routes.IsInput(token, input.ID) {
+			t.Fatal("missing bound destination")
+		}
+		other := replyroute.Endpoint{Channel: "telegram", Binding: "different"}
+		got, err := r.SubmitUser(replyroute.WithSource(ctx, other), input, nil)
+		if err != nil || got.Outcome != "rejected" || !routes.Matches(token) || len(e.submissions) != 1 {
+			t.Fatal("different pairing acquired the original input or changed its destination")
+		}
+	})
+}
