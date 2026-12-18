@@ -493,7 +493,7 @@ async page=>{
  await pane.locator('.worker-compose button').last().click();
  await until(()=>methodCalls('StopWorkerTask').length===1,'stop was not sent');
  check(JSON.stringify(methodCalls('StopWorkerTask')[0].args)===JSON.stringify([b.id,'original-stop-b']),'stop used a different execution');
- await pane.locator('.interaction-trigger').click();
+ if(await pane.locator('.interaction-trigger').isVisible())await pane.locator('.interaction-trigger').click();
  await pane.getByRole('button',{name:zh?'本次允许':'Allow once',exact:true}).click();
  await until(()=>methodCalls('Decide').length===1,'approval was not sent');
  check(methodCalls('Decide')[0].args[0].id===approval.id,'approval used a different request');

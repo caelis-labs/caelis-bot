@@ -27,31 +27,29 @@ async page=>{
  const before=await transcript.evaluate(node=>node.scrollTop);
  await stage('all');
  await waitCount(5);
- check(!(await panel.isVisible()),'arrival opened the panel');
- await trigger.click();
- await panel.waitFor();
- const activeBox=await page.locator('.compose-area').boundingBox(),drawerBox=await panel.boundingBox();
+ await page.locator('[data-interaction-drawer][data-state=expanded]:not([data-guarded])').waitFor();
+ check(await panel.isVisible(),'arrival did not open the panel');
+ const activeBox=await page.locator('.compose-area').boundingBox(),drawerBox=await drawer.boundingBox();
  check(JSON.stringify(initialBox)===JSON.stringify(activeBox),'new request resized or moved the existing composer');
  check(Math.abs(drawerBox.x-activeBox.x)<.5&&Math.abs(drawerBox.width-activeBox.width)<.5&&
-  Math.abs(activeBox.y-drawerBox.y-drawerBox.height-8)<.5,'drawer is not aligned with the composer');
+  Math.abs(activeBox.y-drawerBox.y-drawerBox.height-10)<.5,'drawer is not aligned with the composer');
  check(await editor.evaluate(node=>node===document.activeElement),'arrival focused the drawer instead of preserving the editor');
  check(Math.abs(await transcript.evaluate(node=>node.scrollTop)-before)<=1,'arrival shifted the chat transcript');
  const command='pnpx modern-web-guidance@latest search "toolbar button icons accessibility"';
  check(await current.locator('pre code').textContent()===command,'command content changed');
- check((await current.textContent()).includes('允许在沙箱外运行命令？'),'sandbox bypass not visible');
- await current.locator('.approval-command-footer > details > summary').click();
- await current.locator('details details summary').click();
+ check(await panel.getByText('沙箱外执行',{exact:true}).isVisible(),'sandbox bypass not visible');
+ await current.locator('details > summary').click();
  check((await current.locator('details pre').textContent()).includes('"BypassSandbox": true'),'original data missing');
  await page.setViewportSize({width:390,height:450});
  await page.waitForFunction(()=>{
-  const node=document.querySelector('.approval-dock-panel');
-  const regions=node.querySelectorAll('.interaction-form:not([hidden]) pre');
+  const node=document.querySelector('.interaction-form:not([hidden]) .interaction-body');
+  const regions=node.querySelectorAll('pre');
   return node.scrollHeight>node.clientHeight&&node.scrollWidth<=node.clientWidth+1&&
    regions.length===2&&[...regions].every(region=>region.scrollHeight<=region.clientHeight+1);
  });
  await current.getByRole('button',{name:'拒绝',exact:true}).click({trial:true});
  await page.setViewportSize({width:900,height:760});
- await current.locator('.approval-command-footer > details > summary').click();
+ await current.locator('details > summary').click();
  await page.screenshot({path:out+'/desktop-command.png'});
  await next();
  const password=current.locator('input[type=password]');
@@ -89,7 +87,7 @@ async page=>{
  await page.setViewportSize({width:800,height:700});
  await page.goto(base+'/?surface=worker-task&task=fixture-drawer-worker&lang=zh-CN&fixture=interaction-drawer');
  await waitCount(4); // command, form and both questions for Neon. No resident URL.
- await trigger.click();
+ await panel.waitFor();
  check(await page.locator('.worker-compose textarea').isVisible(),'Worker composer moved or became unavailable');
  await page.screenshot({path:out+'/worker-command.png'});
  await page.goto(base+'/?surface=worker-task&task=fixture-drawer-other&lang=zh-CN&fixture=interaction-drawer');

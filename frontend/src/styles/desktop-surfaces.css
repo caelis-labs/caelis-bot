@@ -268,22 +268,6 @@
   border-radius: 2px;
 }
 
-.bubble-decision {
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 0 20px 15px;
-  border-top: 1px solid var(--caelis-border-subtle);
-}
-
-.event-pagination {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11px;
-  color: var(--muted);
-  padding-top: 8px;
-}
 
 .bubble-incomplete {
   display: block;

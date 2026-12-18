@@ -328,7 +328,9 @@ func (s *Service) snapshot(recent, chatView bool) api.Snapshot {
 		v.Revision += questionRevision()
 	}
 	v.Revision += localRevision
-	if chatView && chatQuestions != nil {
+	// The recent pet view shares only the presented inbox, independent of
+	// the current-turn preview. Never reconstruct questions from history.
+	if (chatView || recent) && chatQuestions != nil {
 		questions := chatQuestions()
 		v.InteractionQuestions = &questions
 	}

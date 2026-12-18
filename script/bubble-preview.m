@@ -18,13 +18,14 @@
 @property BOOL autoCapture;
 @property NSString *url;
 @property NSString *capturePath;
+@property NSDictionary *interactionMetrics;
 @end
 @implementation Preview
 - (void)place {
  NSRect b=NSScreen.mainScreen.visibleFrame;
  NSRect pet=NSMakeRect(NSMidX(b)+60,self.top?NSMaxY(b)-250:NSMinY(b)+90,180,240);
  BotBubbleLayout l=bot_bubble_layout(pet.origin.x,pet.origin.y,pet.size.width,pet.size.height,b.origin.x,b.origin.y,b.size.width,b.size.height,self.height);
- [self.web evaluateJavaScript:[NSString stringWithFormat:@"document.documentElement.style.setProperty('--bubble-max-height','%gpx')",l.maxHeight] completionHandler:nil];
+ [self.web evaluateJavaScript:bot_bubble_style(l) completionHandler:nil];
  [self.panel setFrame:NSMakeRect(l.x,l.y,l.width,l.height) display:YES];
  self.status.stringValue=[NSString stringWithFormat:@"气泡 %.0f pt / 上限 %.0f pt · 非激活窗口",l.height,l.maxHeight];
 }
@@ -52,11 +53,47 @@
  [self.controls makeKeyAndOrderFront:nil];[NSApp activateIgnoringOtherApps:YES];
 }
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
+ self.top=[self.url containsString:@"questionCase=pet-side"];
  bot_sync_material_pages();[self place];[self.panel orderFrontRegardless];
  if (!self.autoCapture) return;
+ if ([self.url containsString:@"fixture=interaction-drawer"]) {
+  [self verifyInteraction];
+  return;
+ }
  [web callAsyncJavaScript:@"const until=performance.now()+5000; while(!document.querySelector('.bubble-copy .markdown-body strong') && performance.now()<until)await new Promise(requestAnimationFrame); const copy=document.querySelector('.bubble-copy'); return !!copy?.querySelector('.markdown-body strong') && !document.querySelector('.bubble-chat-action') && copy.tabIndex===0;"
       arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(id result,NSError *error) {
   if (error || ![result boolValue]) { NSLog(@"Bubble layout fixture did not settle"); [NSApp terminate:nil]; return; }
+  [self capture:nil];
+ }];
+}
+// The renderer reports its natural height over the same asynchronous bridge
+// used by the product. Verify the final NSPanel, not just a web viewport.
+- (void)verifyInteraction {
+ NSString *probe=@"const until=performance.now()+8000;"
+  "while(performance.now()<until){await new Promise(requestAnimationFrame);"
+  "const card=document.querySelector('.interaction-entry[data-state=expanded]:not([data-guarded])');"
+  "if(!card||card.getAnimations().length)continue;"
+  "const shell=card.closest('.bubble-shell').getBoundingClientRect();"
+  "if(Math.ceil(shell.height)!==innerHeight)continue;"
+  "const buttons=[...card.querySelectorAll('.interaction-collapse,.interaction-form:not([hidden]) .approval-choices button')];"
+  "const targets=buttons.map(b=>{const r=b.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;"
+  "return {x,y,hit:b.contains(document.elementFromPoint(x,y))};});"
+  "return {height:shell.height,viewport:innerHeight,targets,placement:document.documentElement.dataset.bubblePlacement};}";
+ [self.web callAsyncJavaScript:probe arguments:@{} inFrame:nil inContentWorld:WKContentWorld.pageWorld completionHandler:^(NSDictionary *result,NSError *error) {
+  BotBubbleSurface *surface=(BotBubbleSurface *)self.panel.contentView;
+  NSRect frame=self.panel.frame;
+  [surface updateHitAt:NSMakePoint(NSMinX(frame)+2,NSMidY(frame))];
+  BOOL passThrough=self.panel.ignoresMouseEvents;
+  BOOL hit=[result[@"targets"] count]>=3;
+  for(NSDictionary *target in result[@"targets"]) {
+   NSPoint point=NSMakePoint([target[@"x"] doubleValue],NSHeight(frame)-[target[@"y"] doubleValue]);
+   [surface updateHitAt:[self.panel convertPointToScreen:point]];
+   NSView *view=[surface hitTest:point];
+   hit=hit && [target[@"hit"] boolValue] && !self.panel.ignoresMouseEvents && [view isDescendantOf:self.web];
+  }
+  BOOL ok=!error && hit && passThrough && !self.panel.keyWindow && NSHeight(frame)==[result[@"viewport"] doubleValue];
+  self.interactionMetrics=@{@"web":result?:@{},@"frame":NSStringFromRect(frame),@"key":@(self.panel.keyWindow),
+    @"nativeHit":@(hit),@"rimPassThrough":@(passThrough),@"ok":@(ok)};
   [self capture:nil];
  }];
 }
@@ -93,6 +130,12 @@
   if(!image){self.status.stringValue=error.localizedDescription;return;}
   NSBitmapImageRep *bitmap=[[NSBitmapImageRep alloc] initWithData:image.TIFFRepresentation];
   [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:self.capturePath atomically:YES];
+  if(self.interactionMetrics) {
+   NSData *data=[NSJSONSerialization dataWithJSONObject:self.interactionMetrics options:NSJSONWritingPrettyPrinted error:nil];
+   [data writeToFile:[self.capturePath stringByAppendingString:@".json"] atomically:YES];
+   [NSApp terminate:nil];
+   return;
+  }
   [self.web evaluateJavaScript:@"JSON.stringify({material:document.documentElement.dataset.nativeMaterial,fill:getComputedStyle(document.querySelector('.message-bubble')).backgroundColor,expanded:document.querySelector('.message-bubble').classList.contains('reading'),height:document.querySelector('.bubble-shell').getBoundingClientRect().height,viewport:innerHeight,scrollHeight:document.querySelector('.bubble-copy').scrollHeight,clientHeight:document.querySelector('.bubble-copy').clientHeight,html:!!document.querySelector('.bubble-copy strong'),code:!!document.querySelector('.bubble-copy code'),table:!!document.querySelector('.bubble-copy table'),complete:document.querySelector('.bubble-copy').textContent.includes('END'),textWidth:document.querySelector('.bubble-copy').getBoundingClientRect().width,actionsWidth:document.querySelector('.bubble-actions').getBoundingClientRect().width,distinctFrames:new Set(window.fixtureFrames).size})" completionHandler:^(id result,NSError *error){
    if(result)[result writeToFile:[self.capturePath stringByAppendingString:@".json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
    if(self.autoCapture)[NSApp terminate:nil];

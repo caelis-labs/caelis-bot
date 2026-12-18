@@ -140,8 +140,8 @@ async page=>{
   const drawer=page.locator('.approval-dock-panel');
   await page.locator('[data-interaction-drawer][data-count="1"]').waitFor();
   check(await bell.count()===1,'Worker approval entry duplicated outside the header');
-  await bell.click();
-  await drawer.getByRole('button',{name:'拒绝 · 一次',exact:true}).waitFor();
+  await drawer.waitFor();
+  await drawer.getByRole('button',{name:'拒绝',exact:true}).waitFor();
   await verifyTimeline(false);
   await page.screenshot({path:out+'/'+surface+'-header-approval.png'});
   await page.keyboard.press('Escape');
