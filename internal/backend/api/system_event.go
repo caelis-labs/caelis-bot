@@ -20,7 +20,10 @@ type ResultEvent struct {
 	Task, Status, Execution, Report, Stop, Runtime, Machine string
 	Failure                                                 *TaskFailure
 }
-type InteractionEvent struct{ Handle, NativeID, Task, Turn, RequestDigest string }
+type InteractionEvent struct {
+	Handle, NativeID, Task, Turn, RequestDigest string
+	UserOnlyReason                              string `json:",omitempty"`
+}
 type CommandEvent struct {
 	Handle, State string
 	Exited        bool
@@ -78,7 +81,10 @@ func (m SystemMessage) Body() string {
 			if m.Source == SystemWorkerQuestion {
 				kind, action = "question", "answer"
 			}
-			return fmt.Sprintf("Pending %s %s. Check interactions. Show only: %s with %s and present=true.", kind, i.Handle, action, kind)
+			if i.UserOnlyReason != "" {
+				return fmt.Sprintf("Pending user-only approval %s (task %s, %s). Never decide. Check interactions for a safe next step. Show original with decide, approval and present=true.", i.Handle, i.Task, i.UserOnlyReason)
+			}
+			return fmt.Sprintf("Pending %s %s (task %s). Read interactions. Act within authority. Never answer user-only. Show original: %s with %s and present=true.", kind, i.Handle, i.Task, action, kind)
 		}
 	case SystemCommandResult:
 		if c := m.Command; c != nil {

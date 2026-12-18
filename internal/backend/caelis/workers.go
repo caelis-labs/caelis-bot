@@ -126,13 +126,17 @@ func (s *Session) WorkStates() []api.WorkState {
 		if !s.connected {
 			activity = ""
 		}
-		out = append(out, api.WorkState{
+		state := api.WorkState{
 			UnboundStart: w.Binding.SessionId == "" && w.Start != nil,
 			Task:         v, LastActivityAt: activityAt, TurnKey: key, Activity: activity, ExecutionKey: key,
 			SteerToken:       s.workerSteerTokenLocked(w, v),
 			StopExecutionKey: stopKey, StopRequested: w.Stopped, StopAcknowledged: s.workerStopAcknowledged(w, stopKey),
 			StartFingerprint: w.Fingerprint, InputReceipt: w.sendReceipt(s.state.Operations[w.PromptID]),
-		})
+		}
+		if s.connected && !w.Stopped && v.Status == "waiting_approval" {
+			state.PendingUserApprovals = 1
+		}
+		out = append(out, state)
 	}
 	return out
 }

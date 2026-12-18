@@ -45,6 +45,9 @@ func TestWorkerAsyncQuestionReachesGuardianAndAnswersOriginalWork(t *testing.T) 
 	if !strings.Contains(feedback, "已提交") || owner.sends != 1 || !strings.Contains(owner.lastPrompt, `"answer":"乙"`) || !strings.Contains(owner.lastPrompt, `"questionItemId":"[\"request_user_input_async\",\"native-worker-call\",0]"`) {
 		t.Fatalf("original Worker did not receive exact answer: %q sends=%d prompt=%q", feedback, owner.sends, owner.lastPrompt)
 	}
+	if r, _ := a.AnswerWorkerQuestion(t.Context(), questions[0].ID+"@"+questions[0].Binding, "甲", "bot-contender"); r.Outcome != "rejected" || owner.sends != 1 {
+		t.Fatal("Bot claimed the Telegram reply", r)
+	}
 	duplicate := a.textControl.Handle(t.Context(), textchannel.Inbound{Channel: "weixin", Conversation: "paired", ID: "wx-stale-answer", Text: "/answer Q1 2"}, api.Snapshot{Connection: "offline"})
 	if !strings.Contains(duplicate, "已提交") || owner.sends != 1 {
 		t.Fatal("duplicate Worker answer dispatched", duplicate, owner.sends)

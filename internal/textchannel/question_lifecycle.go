@@ -13,6 +13,20 @@ import (
 
 const asyncQuestionMaxAge = 24 * time.Hour
 
+// WorkerQuestionClosure binds terminal state to the observed generation.
+// A completed turn alone does not close its unanswered fields.
+func WorkerQuestionClosure(w api.WorkState) string {
+	switch {
+	case w.StopRequested || w.Task.Status == "cancelled" || w.Task.Status == "canceled":
+		return "task_cancelled"
+	case w.Task.Status == "failed":
+		return "task_ended"
+	case w.TaskEnded:
+		return "task_completed"
+	}
+	return ""
+}
+
 func asyncKey(q asyncQuestion) string { return fmt.Sprintf("%s:%d", q.Fingerprint, q.Index) }
 func asyncDeadline(q asyncQuestion) int64 {
 	if q.ExpiresAt != 0 {
@@ -172,15 +186,7 @@ func (s *Store) ReconcileAsync(snapshot api.Snapshot, work []api.WorkState) erro
 	// Hash each observed item once, not once per pending question.
 	workerClosures := map[string]string{}
 	for _, w := range work {
-		reason := ""
-		switch {
-		case w.StopRequested || w.Task.Status == "cancelled" || w.Task.Status == "canceled":
-			reason = "task_cancelled"
-		case w.Task.Status == "failed":
-			reason = "task_ended"
-		case w.TaskEnded:
-			reason = "task_completed"
-		}
+		reason := WorkerQuestionClosure(w)
 		if reason != "" {
 			for _, item := range w.AsyncQuestions {
 				workerClosures[asyncFingerprint(item, w.Runtime, w.Task.ID)] = reason
@@ -356,10 +362,14 @@ func (s *Store) DismissQuestion(_ context.Context, requestID, id, binding string
 }
 
 func (s *Store) PresentWorkerQuestion(id string, presentation *api.QuestionPresentation, chatOwner string) (api.Item, error) {
+	return s.PresentBoundWorkerQuestion(id, "", presentation, chatOwner)
+}
+
+func (s *Store) PresentBoundWorkerQuestion(id, binding string, presentation *api.QuestionPresentation, chatOwner string) (api.Item, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	q, ok := s.state.AsyncQuestions[id]
-	if !ok || q.WorkID == "" || q.State != "" || asyncExpired(q) || s.state.AsyncActive[q.ItemID] != q.Fingerprint {
+	if !ok || binding != "" && q.Fingerprint != binding || q.WorkID == "" || q.State != "" || asyncExpired(q) || s.state.AsyncActive[q.ItemID] != q.Fingerprint {
 		return api.Item{}, fmt.Errorf("original Worker question is no longer pending")
 	}
 	if presentation != nil {

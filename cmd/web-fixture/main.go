@@ -201,7 +201,7 @@ func seedDrawerFixture(e *engine) {
 	e.state.Approvals = []api.Approval{{
 		ID: drawerFixtureApprovalID, TurnKey: "worker-turn", SeenAt: stamp - 1, Owner: "task", TaskID: "fixture-running",
 		TaskTitle: "等待测试确认", Title: command, Action: "permission", Status: "pending",
-		Command: &api.ApprovalCommand{Tool: "run_command", Line: command, Directory: "/fixture/web-worker", BypassSandbox: true, WaitMsBeforeAsync: &wait},
+		Command: &api.ApprovalCommand{Tool: "run_command", Line: command, Directory: "/fixture/web-worker", BypassSandbox: new(true), WaitMsBeforeAsync: &wait},
 		Choices: []api.Choice{{ID: "allow", Label: "允许这一次", Scope: "allow_once"}, {ID: "deny", Label: "拒绝", Scope: "reject_once"}},
 	}}
 }

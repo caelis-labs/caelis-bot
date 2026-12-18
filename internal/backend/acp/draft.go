@@ -9,6 +9,7 @@ import (
 	wire "github.com/caelis-labs/acp-go-sdk"
 	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/protocoljson"
 )
 
 type draftClient struct{ connection *connection }
@@ -489,10 +490,10 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 		card.Description = *in.Description
 	}
 	raw, _ := wire.InboundParamsFromContext(ctx)
-	fields := permissionObject(raw, "sessionId", "title", "options", "description", "subject")
+	fields := protocoljson.Object(raw, "sessionId", "title", "options", "description", "subject")
 	var options []json.RawMessage
 	known := json.Unmarshal(fields["options"], &options) == nil && len(options) == len(in.Options)
-	once := card.Description == ""
+	once := true
 	ids := make(map[v2.PermissionOptionId]bool, len(in.Options))
 	for i, option := range in.Options {
 		if option.OptionId == "" || ids[option.OptionId] {
@@ -500,7 +501,7 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 		}
 		ids[option.OptionId] = true
 		choice := permissionChoice(string(option.OptionId), option.Name, string(option.Kind))
-		known = known && permissionObject(options[i], "optionId", "kind", "name") != nil
+		known = known && protocoljson.Object(options[i], "optionId", "kind", "name") != nil
 		once = once && (choice.Scope == "allow_once" || choice.Scope == "reject_once")
 		card.Choices = append(card.Choices, choice)
 	}
@@ -511,7 +512,12 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 	if known && strings.TrimSpace(card.Title) != "" {
 		card.ChannelDisclosure = draftPermissionDisclosure(in.Subject, fields["subject"])
 	}
-	if known && in.Subject == nil && once {
+	if known && once && card.ChannelDisclosure != nil {
+		if in.Subject != nil {
+			disclosure := card.ChannelDisclosure
+			card.Command = &api.ApprovalCommand{Tool: "command", Line: disclosure.CommandLine, Directory: disclosure.Directory}
+			card.ChannelDisclosure = &api.ApprovalDisclosure{Tool: "command"}
+		}
 		card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: original}}
 	} else {
 		card.Details = original
@@ -544,7 +550,7 @@ func draftPermissionDisclosure(subject *v2.RequestPermissionSubject, raw json.Ra
 		return &api.ApprovalDisclosure{}
 	}
 	cmd := subject.Command
-	if cmd == nil || strings.TrimSpace(cmd.Command) == "" || cmd.Cwd == "" || permissionObject(raw, "type", "command", "cwd", "toolCallId") == nil {
+	if cmd == nil || strings.TrimSpace(cmd.Command) == "" || cmd.Cwd == "" || protocoljson.Object(raw, "type", "command", "cwd", "toolCallId") == nil {
 		return nil
 	}
 	return &api.ApprovalDisclosure{CommandLine: cmd.Command, Directory: string(cmd.Cwd)}

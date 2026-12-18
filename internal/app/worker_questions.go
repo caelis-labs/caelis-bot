@@ -33,19 +33,29 @@ func (a *Application) observeWorkerQuestions(ctx context.Context) {
 	}
 	for _, state := range states {
 		for _, item := range state.AsyncQuestions {
+			// One notice per native item generation. Include all sibling
+			// handles, even if one is answered before the next tick.
+			binding := textchannel.WorkerQuestionBinding(item, state.Runtime, state.Task.ID)
+			var handles []string
+			pending := false
 			for _, q := range a.textControl.AsyncButtonQuestions(item.ID) {
-				if q.State == "" {
-					a.deliverWorkerInteraction(ctx, "question", api.InteractionEvent{Handle: q.ShortID, NativeID: item.ID + ":" + q.Fingerprint, Task: state.Task.ID, Turn: item.TurnKey}, func() bool {
-						for _, current := range a.textControl.AsyncButtonQuestions(item.ID) {
-							if current.ShortID == q.ShortID && current.Fingerprint == q.Fingerprint && current.State == "" && (current.ExpiresAt == 0 || current.ExpiresAt > time.Now().Unix()) {
-								return true
-							}
-						}
-						return false
-					})
-					break
+				if q.Fingerprint == binding {
+					handles = append(handles, q.ShortID)
+					pending = pending || q.State == ""
 				}
 			}
+			if !pending {
+				continue
+			}
+			event := api.InteractionEvent{Handle: strings.Join(handles, ", "), NativeID: item.ID + ":" + binding, Task: state.Task.ID, Turn: item.TurnKey}
+			a.deliverWorkerInteraction(ctx, "question", event, func() bool {
+				for _, current := range a.WorkerQuestions() {
+					if current.TaskID == event.Task && current.Binding == binding && current.State == "" {
+						return true
+					}
+				}
+				return false
+			})
 		}
 	}
 }
@@ -73,19 +83,25 @@ func (a *Application) WorkerQuestionCounts(state api.WorkState) (pending, unconf
 
 func (a *Application) WorkerQuestions() []api.WorkerQuestion {
 	titles := map[string]string{}
-	activeItems := map[string]bool{}
+	activeItems := map[string]string{}
 	for _, state := range a.workerStates() {
 		titles[state.Task.ID] = state.Task.Title
 		for _, item := range state.AsyncQuestions {
-			activeItems[item.ID] = true
+			activeItems[textchannel.WorkerQuestionBinding(item, state.Runtime, state.Task.ID)] = textchannel.WorkerQuestionClosure(state)
 		}
 	}
 	out := []api.WorkerQuestion{}
 	for _, q := range a.textControl.WorkerAsyncQuestions() {
 		// Uncertain answers reconcile their original input receipt even after
 		// native temporary question payloads leave the observation window.
-		if !activeItems[q.ItemID] && q.State != "unknown" && q.State != "dispatching" {
+		if _, active := activeItems[q.Binding]; !active && q.State != "unknown" && q.State != "dispatching" {
 			continue
+		}
+		if q.State == "" && activeItems[q.Binding] != "" {
+			q.State, q.Reason = "expired", activeItems[q.Binding]
+		}
+		if q.State == "" && q.ExpiresAt > 0 && q.ExpiresAt <= time.Now().Unix() {
+			q.State, q.Reason = "expired", "deadline"
 		}
 		out = append(out, api.WorkerQuestion{ID: q.ShortID, Binding: q.Binding, OperationID: q.OperationID, TaskID: q.WorkID, TaskTitle: titles[q.WorkID], Title: q.Title, Options: q.Options, State: q.State, Reason: q.Reason, ExpiresAt: q.ExpiresAt})
 	}
@@ -93,12 +109,16 @@ func (a *Application) WorkerQuestions() []api.WorkerQuestion {
 }
 
 func (a *Application) AnswerWorkerQuestion(ctx context.Context, shortID, value, requestID string) (api.Receipt, error) {
+	return a.answerBoundQuestion(ctx, shortID, value, requestID, nil)
+}
+
+func (a *Application) answerBoundQuestion(ctx context.Context, shortID, value, requestID string, owns func(string) bool) (api.Receipt, error) {
 	if len(requestID) < 8 || len(requestID) > 128 || shortID == "" || value == "" {
 		return api.Receipt{ID: requestID, Outcome: "rejected", Message: "question, answer, and stable request ID required"}, nil
 	}
 	id, binding, _ := strings.Cut(shortID, "@")
 	for _, q := range a.WorkerQuestions() {
-		if q.ID == id && binding != "" && binding == q.Binding {
+		if q.ID == id && binding != "" && binding == q.Binding && (owns == nil || owns(q.TaskID)) {
 			return a.textControl.HandleBotWorkAnswer(ctx, requestID, shortID, value), nil
 		}
 	}
@@ -111,11 +131,11 @@ func (a *Application) answerWorkerQuestion(ctx context.Context, in textchannel.I
 		a.recordInteraction()
 	}
 	for _, state := range a.workerStates() {
-		if state.Task.ID != workID || state.Runtime != owner {
+		if state.Task.ID != workID || state.Runtime != owner || textchannel.WorkerQuestionClosure(state) != "" {
 			continue
 		}
 		for _, question := range state.AsyncQuestions {
-			if question.ID != itemID {
+			if question.ID != itemID || !in.MatchesWorkerQuestion(question, owner, workID) {
 				continue
 			}
 			a.mu.Lock()
@@ -172,12 +192,28 @@ func (a *Application) answerWorkerQuestion(ctx context.Context, in textchannel.I
 }
 
 func (a *Application) PresentWorkerQuestion(ctx context.Context, id string, presentation *api.QuestionPresentation) (api.Receipt, error) {
-	a.reconcileWorkerQuestions(a.workerStates())
+	return a.presentWorkerQuestion(ctx, id, presentation, nil)
+}
+
+func (a *Application) presentWorkerQuestion(ctx context.Context, id string, presentation *api.QuestionPresentation, owns func(string) bool) (api.Receipt, error) {
+	if !a.reconcileWorkerQuestions(a.workerStates()) {
+		return api.Receipt{ID: id, Outcome: "rejected"}, nil
+	}
+	var binding string
+	for _, q := range a.WorkerQuestions() {
+		if q.ID == id && q.State == "" && (owns == nil || owns(q.TaskID)) {
+			binding = q.Binding
+			break
+		}
+	}
+	if binding == "" {
+		return api.Receipt{ID: id, Outcome: "rejected"}, nil
+	}
 	var chatOwner string
 	if invocation, ok := api.ToolInvocationFromContext(ctx); ok {
 		chatOwner = invocation.ChatOwner
 	}
-	item, err := a.textControl.PresentWorkerQuestion(id, presentation, chatOwner)
+	item, err := a.textControl.PresentBoundWorkerQuestion(id, binding, presentation, chatOwner)
 	if err != nil {
 		return api.Receipt{ID: id, Outcome: "rejected", Message: err.Error()}, nil
 	}

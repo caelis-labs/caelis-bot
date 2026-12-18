@@ -9,6 +9,7 @@ import (
 
 	wire "github.com/caelis-labs/acp-go-sdk"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/protocoljson"
 )
 
 // Check the original JSON before the SDK's typed projection can drop extensions.
@@ -19,7 +20,7 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 	if in.ToolCall.Title != nil {
 		card.Title = *in.ToolCall.Title
 	}
-	envelope := permissionObject(raw, "sessionId", "toolCall", "options")
+	envelope := protocoljson.Object(raw, "sessionId", "toolCall", "options")
 	var options []json.RawMessage
 	knownOptions := json.Unmarshal(envelope["options"], &options) == nil && len(options) == len(in.Options) && len(options) > 0
 	once := knownOptions
@@ -30,7 +31,7 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 		}
 		ids[opt.OptionId] = true
 		card.Choices = append(card.Choices, permissionChoice(string(opt.OptionId), opt.Name, string(opt.Kind)))
-		if knownOptions && permissionObject(options[i], "optionId", "kind", "name") == nil {
+		if knownOptions && protocoljson.Object(options[i], "optionId", "kind", "name") == nil {
 			knownOptions = false
 		}
 		once = once && (opt.Kind == wire.PermissionOptionKindAllowOnce || opt.Kind == wire.PermissionOptionKindRejectOnce)
@@ -42,10 +43,10 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 	tool := in.ToolCall
 	common := []string{"kind", "name", "title", "status", "toolCallId"}
 	commandKeys := append(slices.Clone(common), "rawInput")
-	fields := permissionObject(envelope["toolCall"], commandKeys...)
+	fields := protocoljson.Object(envelope["toolCall"], commandKeys...)
 	if fields == nil && agentID == Antigravity {
 		// agy can embed a tool_call update with a second copy of its input.
-		fields = permissionObject(envelope["toolCall"], append(commandKeys, "sessionUpdate", "args")...)
+		fields = protocoljson.Object(envelope["toolCall"], append(commandKeys, "sessionUpdate", "args")...)
 		var update string
 		if json.Unmarshal(fields["sessionUpdate"], &update) != nil || update != "tool_call" || fields["args"] == nil {
 			fields = nil
@@ -66,11 +67,11 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 	}
 	// A named read tool or an extended location can have additional effects
 	// the old file-only projection cannot describe.
-	read := permissionObject(envelope["toolCall"], append(common, "locations")...)
+	read := protocoljson.Object(envelope["toolCall"], append(common, "locations")...)
 	var locations []json.RawMessage
 	if !knownOptions || !once || tool.Name != nil ||
 		json.Unmarshal(read["locations"], &locations) != nil || len(locations) != 1 ||
-		permissionObject(locations[0], "path", "line") == nil {
+		protocoljson.Object(locations[0], "path", "line") == nil {
 		return card, nil, nil
 	}
 	return card, &in.ToolCall, nil
@@ -82,23 +83,29 @@ func shellPermission(tool wire.ToolCallUpdate, fields map[string]json.RawMessage
 		return nil
 	}
 	keys := []string{"CommandLine", "BypassSandbox", "WaitMsBeforeAsync", "toolSummary"}
-	input := permissionObject(fields["rawInput"], keys...)
+	input := protocoljson.Object(fields["rawInput"], keys...)
 	if input == nil {
 		return nil
 	}
 	if raw := fields["args"]; raw != nil {
-		args := permissionObject(raw, keys...)
+		args := protocoljson.Object(raw, keys...)
 		if args == nil || !maps.EqualFunc(input, args, func(a, b json.RawMessage) bool { return bytes.Equal(a, b) }) {
 			return nil
 		}
 	}
 	command := api.ApprovalCommand{Tool: *tool.Name, Directory: directory}
-	var bypass *bool
-	if json.Unmarshal(input["CommandLine"], &command.Line) != nil || strings.TrimSpace(command.Line) == "" ||
-		json.Unmarshal(input["BypassSandbox"], &bypass) != nil || bypass == nil {
+	if json.Unmarshal(input["CommandLine"], &command.Line) != nil || strings.TrimSpace(command.Line) == "" {
 		return nil
 	}
-	command.BypassSandbox = *bypass
+	if raw, present := input["BypassSandbox"]; present {
+		if json.Unmarshal(raw, &command.BypassSandbox) != nil || command.BypassSandbox == nil {
+			return nil
+		}
+	} else if fields["args"] == nil {
+		// Only the validated Antigravity tool_call with matching inputs
+		// supports an omitted marker (observed in 1.6.0). Never infer false.
+		return nil
+	}
 	if raw, present := input["WaitMsBeforeAsync"]; present {
 		if json.Unmarshal(raw, &command.WaitMsBeforeAsync) != nil || command.WaitMsBeforeAsync == nil || *command.WaitMsBeforeAsync < 0 {
 			return nil
@@ -120,29 +127,6 @@ func originalPermissionDetails(raw json.RawMessage) string {
 		return ""
 	}
 	return original.String()
-}
-
-// Keep exact JSON member names and reject duplicate members, even when the
-// last value alone would have been supported by a normal JSON unmarshal.
-func permissionObject(raw json.RawMessage, allowed ...string) map[string]json.RawMessage {
-	decoder := json.NewDecoder(bytes.NewReader(raw))
-	if token, err := decoder.Token(); err != nil || token != json.Delim('{') {
-		return nil
-	}
-	fields := make(map[string]json.RawMessage, len(allowed))
-	for decoder.More() {
-		key, err := decoder.Token()
-		name, ok := key.(string)
-		if err != nil || !ok || !slices.Contains(allowed, name) || fields[name] != nil {
-			return nil
-		}
-		var value json.RawMessage
-		if decoder.Decode(&value) != nil {
-			return nil
-		}
-		fields[name] = value
-	}
-	return fields
 }
 
 // Retain only recent terminal projections in memory. The native request and
@@ -176,6 +160,7 @@ func (s *session) retainPermissionResult(card api.Approval, selected string, wri
 	card.Description, card.Action, card.Details, card.URL, card.Target = "", "", "", "", ""
 	card.Command, card.Sections, card.Questions, card.ChannelDisclosure = nil, nil, nil, nil
 	if !eligible {
+		card.Title = ""
 		card.Choices = nil
 	}
 	const maxCards = 32

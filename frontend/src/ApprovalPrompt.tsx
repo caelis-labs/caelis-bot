@@ -35,7 +35,8 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
     if(submitted.current || !enabled)return;
     submitted.current=true;setAwaiting(true);setBusy(true); setError('');
     try {
-      await backend('Decide', { id: value.id, choice, answers } satisfies Decision);
+      const submittedAnswers=value.questions?.length&&(choice==='decline'||choice==='cancel')?{}:answers;
+      await backend('Decide', { id: value.id, choice, answers:submittedAnswers } satisfies Decision);
       setAnswers({}); // Original submission has left this form.
     }
     catch (cause) {
@@ -61,7 +62,7 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
   const facts=command&&<dl className="interaction-facts">
     <dt>{t('chat.approvalCommandDirectory')}</dt><dd><code>{command.directory}</code></dd>
     <dt>{t('chat.approvalExecutionScope')}</dt>
-    <dd className={command.bypassSandbox?'interaction-scope-emphasis':undefined}>{t(command.bypassSandbox?'chat.approvalBypassSandbox':'chat.approvalNoBypassRequested')}</dd>
+    <dd className={command.bypassSandbox?'interaction-scope-emphasis':undefined}>{t(command.bypassSandbox==null?'chat.approvalSandboxUnspecified':command.bypassSandbox?'chat.approvalBypassSandbox':'chat.approvalNoBypassRequested')}</dd>
   </dl>;
   const titleWithChevron=(label:string)=><>{label}{inDrawer&&<CaretRightIcon size={13} aria-hidden="true"/>}</>;
   const sections=value.sections?.map((section,index)=>operation&&section.titleKey==='chat.approvalDetails'

@@ -15,7 +15,7 @@ func TestInteractionHistoryKeepsOriginalPositionAndOmitsApprovalData(t *testing.
 	later := api.Item{ID: "later", Kind: "assistant", Status: "completed", SeenAt: 3}
 	approval := api.Approval{
 		ID: "original-approval", Status: "pending", SeenAt: 2, Details: "original raw object",
-		Command: &api.ApprovalCommand{Line: "isolated command", BypassSandbox: true},
+		Command: &api.ApprovalCommand{Line: "isolated command", BypassSandbox: new(true)},
 		Choices: []api.Choice{{ID: "original-option", Label: "Decline"}},
 	}
 	engine := &imReceiptEngine{value: api.Snapshot{Approvals: []api.Approval{approval}}}

@@ -122,6 +122,7 @@
   "approvalCommandDirectory": "Session directory",
   "approvalExecutionScope": "Sandbox scope",
   "approvalBypassSandbox": "Sandbox bypass requested",
+  "approvalSandboxUnspecified": "Sandbox setting not provided",
   "approvalNoBypassRequested": "Sandbox bypass is off for this request",
   "approvalHistory": "Approval requested",
   "questionHistory": "Input requested",

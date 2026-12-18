@@ -29,6 +29,8 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 			Params json.RawMessage
 			Result struct {
 				Outcome struct{ OptionID, Outcome string }
+				Action  string
+				Content map[string]any
 			}
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &request); err != nil {
@@ -49,6 +51,20 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 				break
 			}
 			pending = request.ID
+			if strings.Contains(string(request.Params), "test-form") {
+				field := map[string]any{"type": "string", "enum": []string{"one", "two"}}
+				if strings.Contains(string(request.Params), "unsupported") {
+					field["extension"] = "private-sentinel"
+				}
+				if strings.Contains(string(request.Params), "secret") {
+					field = map[string]any{"type": "string", "writeOnly": true, "title": "private-sentinel"}
+				}
+				schema := map[string]any{"type": "object", "properties": map[string]any{"item": field, "flag": map[string]any{"type": "boolean"}}, "required": []string{"item", "flag"}}
+				if err := writer.Encode(map[string]any{"jsonrpc": "2.0", "id": "fixture-native-reverse-id", "method": "elicitation/create", "params": map[string]any{"sessionId": "fixture", "mode": "form", "message": "Choose", "requestedSchema": schema}}); err != nil {
+					return err
+				}
+				continue
+			}
 			choices := []map[string]string{
 				{"optionId": "native-allow-once", "kind": "allow_once", "name": "Allow once"},
 				{"optionId": "native-reject-once", "kind": "reject_once", "name": "Reject"},
@@ -62,6 +78,9 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 				"rawInput": command, "args": command, "sessionUpdate": "tool_call",
 			}
 			switch {
+			case strings.Contains(string(request.Params), "agy160"):
+				delete(command, "BypassSandbox")
+				command["CommandLine"] = "printf bot_probe"
 			case strings.Contains(string(request.Params), "long-command"):
 				command["CommandLine"] = "printf " + strings.Repeat("fixture", 100)
 			case strings.Contains(string(request.Params), "opaque-edit"):
@@ -87,6 +106,10 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 			}
 			request.ID, pending = pending, nil
 			switch {
+			case request.Result.Action == "decline" && len(request.Result.Content) == 0:
+				result = map[string]any{"stopReason": "end_turn"}
+			case request.Result.Action == "accept" && request.Result.Content["item"] == "two" && request.Result.Content["flag"] == false && len(request.Result.Content) == 2:
+				result = map[string]any{"stopReason": "end_turn"}
 			case request.Result.Outcome.Outcome == "cancelled":
 				result = map[string]any{"stopReason": "cancelled"}
 			case request.Result.Outcome.OptionID == "native-reject-once":
@@ -116,28 +139,8 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	a.companion.ConfigureWorkerInteractions(a)
 
 	owner := permissionOwner(t, a, root)
-	start := func(id, prompt string) api.Approval {
-		t.Helper()
-		workspace := filepath.Join(root, id)
-		if err := os.Mkdir(workspace, 0700); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := owner.StartWork(ctx, api.WorkStart{ID: id, Workspace: workspace,
-			TaskStart: api.TaskStart{RequestID: "start-" + id, Prompt: prompt, Title: id}}); err != nil {
-			t.Fatal(err)
-		}
-		for revision := uint64(0); ; {
-			view, err := owner.WaitSnapshot(ctx, revision)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if i := slices.IndexFunc(view.Approvals, func(card api.Approval) bool { return card.TaskID == id }); i >= 0 {
-				return view.Approvals[i]
-			}
-			revision = view.Revision
-		}
-	}
-	bridgeable := start("bridgeable", "single choice")
+	start := func(id, prompt string) api.Approval { return startApprovalFixture(t, ctx, owner, root, id, prompt) }
+	bridgeable := start("bridgeable", "agy160")
 	userOnly := start("user-only", "persistent-option")
 	firstByUser := start("user-first", "single choice")
 	directory, err := filepath.EvalSymlinks(filepath.Join(root, "bridgeable"))
@@ -145,8 +148,8 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 		t.Fatal(err)
 	}
 	if !bridgeable.GuardianEligible() || userOnly.GuardianEligible() || userOnly.Details == "" ||
-		bridgeable.Command == nil || bridgeable.Command.Line != "git push --dry-run fixture HEAD" ||
-		bridgeable.Command.Summary != "Check the fixture push" || !bridgeable.Command.BypassSandbox ||
+		bridgeable.Command == nil || bridgeable.Command.Line != "printf bot_probe" ||
+		bridgeable.Command.Summary != "Check the fixture push" || bridgeable.Command.BypassSandbox != nil ||
 		bridgeable.Command.WaitMsBeforeAsync == nil || *bridgeable.Command.WaitMsBeforeAsync != 10000 ||
 		bridgeable.Command.Directory != directory || len(userOnly.Choices) != 3 {
 		t.Fatalf("permission projection lost an original field or crossed the scope boundary: %+v %+v", bridgeable, userOnly)
@@ -178,8 +181,10 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	a.observeWorkerApprovalNotice(ctx, stale)
 	a.observeWorkerApprovalNotice(ctx, a.allApprovalSnapshot())
 	id := api.WorkerInteractionMessageID("approval", bridgeable.ID)
-	if len(resident.reports) != 1 || resident.reports[0].ID != id || resident.reports[0].SystemSource != api.SystemWorkerApproval ||
-		!strings.Contains(resident.reports[0].Text, bridgeable.ID) || a.companion.SystemReceipt(id).Outcome != "accepted" {
+	if len(resident.reports) != 2 || a.companion.SystemReceipt(api.WorkerInteractionMessageID("approval", userOnly.ID)).Outcome != "accepted" ||
+		!slices.ContainsFunc(resident.reports, func(r api.Submission) bool {
+			return r.ID == id && r.SystemSource == api.SystemWorkerApproval && strings.Contains(r.Text, bridgeable.ID)
+		}) || a.companion.SystemReceipt(id).Outcome != "accepted" {
 		t.Fatalf("wrong, missing or repeated notice after idle: %+v", resident.reports)
 	}
 	visible := a.Backend.ChatSnapshot(0, "", "").Snapshot.Approvals
@@ -187,7 +192,7 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 		t.Fatal("receipt for the notice hid the pending user card")
 	}
 	read := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+bridgeable.ID+`"}}`))
-	if card, ok := read.StructuredContent["data"].(api.Approval); !ok || card.ID != bridgeable.ID || card.TaskID != bridgeable.TaskID {
+	if card, ok := read.StructuredContent["data"].(api.Approval); !ok || card.ID != bridgeable.ID || card.TaskID != bridgeable.TaskID || card.Command == nil || card.Command.BypassSandbox != nil || strings.Contains(read.Content[0]["text"], "fixture-shell") {
 		t.Fatalf("resident could not read original approval: %+v", read)
 	}
 	present := func(id string) api.ToolResult {
@@ -198,12 +203,12 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 			t.Fatal(out)
 		}
 	}
-	if !slices.ContainsFunc(a.approvalsForNotifications(a.allApprovalSnapshot()).Approvals, func(card api.Approval) bool { return card.ID == bridgeable.ID && card.Status == "pending" }) || !present(userOnly.ID).IsError {
+	if !slices.ContainsFunc(a.approvalsForNotifications(a.allApprovalSnapshot()).Approvals, func(card api.Approval) bool { return card.ID == bridgeable.ID && card.Status == "pending" }) || present(userOnly.ID).IsError {
 		t.Fatal("presentation lost the pending card or changed its authority")
 	}
 	restricted := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+userOnly.ID+`"}}`))
-	if !restricted.IsError {
-		t.Fatal("resident could read the user-only approval")
+	if restricted.IsError || !strings.Contains(restricted.Content[0]["text"], "extended_scope") || strings.Contains(restricted.Content[0]["text"], "native-allow") || strings.Contains(restricted.Content[0]["text"], "git push") {
+		t.Fatal("resident did not receive a safe status for user-only approval")
 	}
 	if _, err := a.DecideWorkerApproval(ctx, decision(userOnly)); err == nil {
 		t.Fatal("persistent-choice payload reached the resident decision path")
@@ -238,10 +243,10 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 	}
 	checkReceipt(bridgeable)
 	a.observeWorkerApprovalNotice(ctx, stale)
-	if len(resident.reports) != 1 || len(resident.decisions) != 0 {
+	if len(resident.reports) != 2 || len(resident.decisions) != 0 {
 		t.Fatal("a terminal operation was redirected or reported again")
 	}
-	t.Log("ACP v1: original command fields and option scopes preserved; one accepted notice after idle; original owner acknowledged all three decisions")
+	t.Log("ACP v1: original command fields and option scopes preserved; one accepted notice per pending request after idle; original owner acknowledged all three decisions")
 }
 
 func permissionOwner(t *testing.T, a *Application, root string) *acp.Engine {
@@ -319,7 +324,7 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 			t.Fatal(result.StructuredContent)
 		}
 		text := result.Content[0]["text"]
-		if strings.Contains(text, "opaque-fixture") || strings.Contains(text, edit.card.ID) {
+		if strings.Contains(text, "opaque-fixture") || tool == "tasks" && strings.Contains(text, edit.card.ID) {
 			t.Fatal("user-only request leaked")
 		}
 		return text
@@ -357,9 +362,9 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 	a.observeWorkerApprovalNotice(ctx, stale)
 	a.observeWorkerApprovalNotice(ctx, a.allApprovalSnapshot())
 	notice := api.WorkerInteractionMessageID("approval", command.card.ID)
-	if len(resident.reports) != 1 || resident.reports[0].ID != notice ||
-		a.companion.SystemReceipt(notice).Outcome != "accepted" || strings.Contains(resident.reports[0].Text, "opaque-fixture") {
-		t.Fatal("expected one original eligible notice")
+	if len(resident.reports) != 2 || a.companion.SystemReceipt(api.WorkerInteractionMessageID("approval", edit.card.ID)).Outcome != "accepted" ||
+		a.companion.SystemReceipt(notice).Outcome != "accepted" || slices.ContainsFunc(resident.reports, func(r api.Submission) bool { return strings.Contains(r.Text, "opaque-fixture") }) {
+		t.Fatal("expected one notice per original pending request")
 	}
 	if !strings.Contains(call("interactions", `{"type":"list"}`), command.card.ID) ||
 		!strings.Contains(call("interactions", `{"type":"read","kind":"approval","id":"`+command.card.ID+`"}`), command.card.TaskID) {
@@ -394,7 +399,7 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 	}
 	stop(command)
 	a.observeWorkerApprovalNotice(ctx, stale)
-	if len(resident.reports) != 1 {
+	if len(resident.reports) != 2 {
 		t.Fatal("stale approval replayed")
 	}
 	verify := func(p pending) {
@@ -426,4 +431,94 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 	open()
 	verify(edit)
 	verify(command)
+}
+
+func startApprovalFixture(t *testing.T, ctx context.Context, owner *acp.Engine, root, id, prompt string) api.Approval {
+	t.Helper()
+	workspace := filepath.Join(root, id)
+	if err := os.Mkdir(workspace, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := owner.StartWork(ctx, api.WorkStart{ID: id, Workspace: workspace,
+		TaskStart: api.TaskStart{RequestID: "start-" + id, Prompt: prompt, Title: id}}); err != nil {
+		t.Fatal(err)
+	}
+	for revision := uint64(0); ; {
+		view, err := owner.WaitSnapshot(ctx, revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i := slices.IndexFunc(view.Approvals, func(card api.Approval) bool { return card.TaskID == id }); i >= 0 {
+			return view.Approvals[i]
+		}
+		revision = view.Revision
+	}
+}
+
+func TestACPWorkerFormBridgeAndUserOnlyFallback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	resident := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true}}
+	a, root := fixtureApp(t, resident, Host{})
+	startNoticeResident(t, a)
+	a.companion.ConfigureWorkerInteractions(residentInteractions{a, a.companion})
+	owner := permissionOwner(t, a, root)
+	call := func(request string) api.ToolResult {
+		return a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":`+request+`}`))
+	}
+	for index, tc := range []struct{ id, reason string }{{"supported", ""}, {"unsupported", "unsupported_form"}, {"secret", "sensitive"}} {
+		card := startApprovalFixture(t, ctx, owner, root, tc.id, "test-form "+tc.id)
+		for range 2 {
+			a.observeWorkerApprovalNotice(ctx, a.allApprovalSnapshot())
+		}
+		read := call(`{"type":"read","kind":"approval","id":"` + card.ID + `"}`)
+		if len(resident.reports) != index+1 || read.IsError || read.StructuredContent["taskId"] != tc.id || card.WorkerRestriction() != tc.reason {
+			t.Fatalf("wrong bound request or notice %s: %q, notices=%d", tc.id, card.WorkerRestriction(), len(resident.reports))
+		}
+		if tc.reason != "" {
+			for _, text := range []string{read.Content[0]["text"], call(`{"type":"list"}`).Content[0]["text"], resident.reports[index].Text} {
+				if strings.Contains(text, "private-sentinel") || strings.Contains(text, "Choose") {
+					t.Fatal("private form leaked")
+				}
+			}
+			if !strings.Contains(read.Content[0]["text"], tc.reason) || !call(`{"type":"decide","approval":"`+card.ID+`","choice":"decline"}`).IsError || call(`{"type":"decide","approval":"`+card.ID+`","present":true}`).IsError {
+				t.Fatal("lost native form authority")
+			}
+			if err := a.Backend.Decide(ctx, api.Decision{ID: card.ID, Choice: "decline"}); err != nil {
+				t.Fatal(err)
+			}
+		} else {
+			if len(card.Questions) != 2 || !strings.Contains(read.Content[0]["text"], "two") {
+				t.Fatal("missing form fields")
+			}
+			for _, answers := range []string{`{"item":["two"]}`, `{"item":["extra"],"flag":["false"]}`, `{"item":["two"],"flag":["maybe"]}`, `{"item":["two"],"flag":["false"],"foreign":["one"]}`} {
+				if !call(`{"type":"decide","approval":"` + card.ID + `","choice":"accept","answers":` + answers + `}`).IsError {
+					t.Fatal("invalid form reached peer")
+				}
+			}
+			for range 2 {
+				ret := call(`{"type":"decide","approval":"` + card.ID + `","choice":"accept","answers":{"item":["two"],"flag":["false"]}}`)
+				if ret.IsError || ret.StructuredContent["outcome"] != "resolved" {
+					t.Fatal(ret)
+				}
+			}
+		}
+		for revision := uint64(0); ; {
+			v, err := owner.WaitSnapshot(ctx, revision)
+			if err != nil {
+				t.Fatal(err)
+			}
+			work, err := owner.ReadWork(ctx, card.TaskID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if work.Status == "completed" {
+				break
+			}
+			revision = v.Revision
+		}
+		if !call(`{"type":"decide","approval":"` + card.ID + `","present":true}`).IsError {
+			t.Fatal("resolved card could be presented")
+		}
+	}
 }

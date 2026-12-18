@@ -153,8 +153,9 @@ Undated old records stay undated. Refresh offset pages if tasks arrived meanwhil
 
 Use `read` with `view:"status"` for activity, `pendingApprovals`, `pendingQuestions`,
 `unconfirmedApprovals` and `unconfirmedAnswers`. Missing counts do not prove
-settlement. When `pendingUserApprovals` is positive, direct the user to the
-original card even if the interactions list is empty. Use `view:"output"` for
+settlement. If `pendingUserApprovals` is positive, use [Interactions](interactions.md)
+to check the original request and coordinate a safe next step. An empty list
+does not authorize a decision or prove the user needs to act. Use `view:"output"` for
 current activity and `view:"history"` for completed messages. Read one history
 message by `messageId` or use `offset` and `limit`. Follow `data.nextCursor`
 within a page before using `nextOffset` without a cursor. `view:"preview"`

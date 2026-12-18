@@ -37,7 +37,7 @@ func TestACPWorkerCommandKeepsOriginalPermissionScopeAndResponse(t *testing.T) {
 	}
 	command := card.Command
 	if command.Tool != "run_command" || command.Line != fixtureApprovalCommand || command.Directory != directory ||
-		!command.BypassSandbox || command.WaitMsBeforeAsync == nil || *command.WaitMsBeforeAsync != 10000 || command.Summary == "" {
+		command.BypassSandbox == nil || !*command.BypassSandbox || command.WaitMsBeforeAsync == nil || *command.WaitMsBeforeAsync != 10000 || command.Summary == "" {
 		t.Fatalf("lost original execution fields: %+v", command)
 	}
 	if len(card.Choices) != 2 || card.Choices[0].ID != "fixture-allow" || card.Choices[0].Label != "Allow once" ||
@@ -120,7 +120,7 @@ func TestACPWorkerCommandExplicitSandboxFalse(t *testing.T) {
 		t.Fatal(err)
 	}
 	card, _, err := stablePermissionCard(in, raw, "/fixture/worker", Antigravity)
-	if err != nil || card.Command == nil || card.Command.BypassSandbox {
+	if err != nil || card.Command == nil || card.Command.BypassSandbox == nil || *card.Command.BypassSandbox {
 		t.Fatalf("explicit false lost: %+v %v", card.Command, err)
 	}
 }
@@ -253,6 +253,53 @@ func TestWorkerRowsUseOnlyMatchingInputReceipt(t *testing.T) {
 		got := projectWorkerSessionItems(s, []api.Item{row}, false)
 		if got[0].Status != tc.want {
 			t.Errorf("%+v: %q", tc, got[0].Status)
+		}
+	}
+}
+
+// Sanitized AGY 1.6.0 Neon High v1 request from an isolated printf probe.
+// Both copies omitted BypassSandbox. Absence carries no confinement evidence.
+func TestAGY160CommandWithoutSandboxMarker(t *testing.T) {
+	const input = `{"CommandLine":"printf bot_probe","WaitMsBeforeAsync":5000,"toolSummary":"Print a marker"}`
+	raw := json.RawMessage(`{"sessionId":"probe","toolCall":{"sessionUpdate":"tool_call","toolCallId":"probe-tool","name":"run_command","args":` + input + `,"status":"pending","kind":"execute","title":"Print","rawInput":` + input + `},"options":[{"optionId":"a","name":"Allow once","kind":"allow_once"},{"optionId":"r","name":"Reject","kind":"reject_once"}]}`)
+	var in wire.RequestPermissionRequest
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	card, _, err := stablePermissionCard(in, raw, "/fixture", Antigravity)
+	card.Owner = "task"
+	if err != nil || !card.GuardianEligible() || card.Command == nil || card.Command.Line != "printf bot_probe" {
+		t.Fatal("fully represented command classified user-only", err)
+	}
+	encoded, _ := json.Marshal(card.Command)
+	if !strings.Contains(string(encoded), `"bypassSandbox":null`) {
+		t.Fatalf("inferred sandbox setting: %s", encoded)
+	}
+}
+
+func TestUnsupportedWorkerElicitationsRequireOriginalSession(t *testing.T) {
+	for _, tc := range []struct{ body, reason string }{
+		{`{"mode":"url","sessionId":"original","message":"private","url":"https://example.invalid/private","elicitationId":"id"}`, "external_authorization"},
+		{`{"mode":"_future","message":"private","sessionId":"original","unknown":"private"}`, "unsupported_request"},
+		{`{"mode":"form","sessionId":"original","message":"private","requestedSchema":{"type":"object","properties":{"value":{"type":"string","extra":true}}}}`, "unsupported_form"},
+		{`{"mode":"_future","message":"private","requestId":"unknown","unknown":"private"}`, ""},
+	} {
+		var input wire.CreateElicitationRequest
+		if err := json.Unmarshal([]byte(tc.body), &input); err != nil {
+			t.Fatal(err)
+		}
+		sid, i := elicitationRequest(input, []byte(tc.body), true)
+		if tc.reason == "" {
+			if sid != nil || i != nil {
+				t.Fatal("unbound request acquired a Worker")
+			}
+			continue
+		}
+		if sid == nil || *sid != "original" || i == nil || i.card.WorkerRestriction() != tc.reason || len(i.card.Choices) != 1 || i.card.Choices[0].ID != "decline" {
+			t.Fatal("lost restricted route", tc.reason)
+		}
+		if data, _ := json.Marshal(i.card); strings.Contains(string(data), "private") {
+			t.Fatal("raw payload leaked")
 		}
 	}
 }

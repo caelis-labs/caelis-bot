@@ -133,8 +133,12 @@ func (s *Store) HandleBotWorkAnswer(ctx context.Context, requestID, shortID, val
 		return api.Receipt{ID: requestID, Outcome: "rejected", Message: feedback}
 	}
 	s.mu.Lock()
-	state := s.state.AsyncQuestions[shortID].State
+	current := s.state.AsyncQuestions[shortID]
 	s.mu.Unlock()
+	if current.Fingerprint != q.Fingerprint || current.ReplyID != requestID || current.OperationID != WorkerAnswerRequestID(in, q.WorkID, q.ItemID) {
+		return api.Receipt{ID: requestID, Outcome: "rejected", Message: "Original answer was not claimed by this request."}
+	}
+	state := current.State
 	outcome := "rejected"
 	if state == "answered" {
 		outcome = "accepted"
@@ -257,6 +261,21 @@ func (s *Store) SetQuestionReplyObserver(observer func(api.Item)) {
 	s.mu.Lock()
 	s.onQuestionReply = observer
 	s.mu.Unlock()
+}
+
+// WorkerQuestionBinding includes the execution owner, task, turn, call
+// and every original field. Item ID alone cannot identify a generation.
+func WorkerQuestionBinding(item api.Item, owner, workID string) string {
+	return asyncFingerprint(item, owner, workID)
+}
+
+func (in Inbound) WithWorkerQuestionBinding(binding string) Inbound {
+	in.expectedQuestionBinding = binding
+	return in
+}
+
+func (in Inbound) MatchesWorkerQuestion(item api.Item, owner, workID string) bool {
+	return in.expectedQuestionBinding == asyncFingerprint(item, owner, workID)
 }
 
 func asyncFingerprint(item api.Item, owner, workID string) string {
@@ -613,7 +632,7 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 		return s.reply(key, "请在问题编号后填写选项序号或完整回答。")
 	}
 	chosen := tail
-	if allDigits(tail) && len(q.Options) > 0 {
+	if allDigits(tail) && len(q.Options) > 0 && !(in.Channel == "bot" && slices.Contains(q.Options, tail)) {
 		index, err := strconv.Atoi(tail)
 		if err != nil || index < 1 || index > len(q.Options) {
 			return s.reply(key, "选项序号无效，请使用卡片列出的序号。")
@@ -692,7 +711,7 @@ func (s *Store) handleAsync(ctx context.Context, in Inbound, snapshot api.Snapsh
 	var err error
 	s.observeQuestionReply(in, q, chosen, "sending")
 	if q.WorkID != "" {
-		receipt, err = answerWork(ctx, in, q.WorkID, q.Owner, q.ItemID, modelInput)
+		receipt, err = answerWork(ctx, in.WithWorkerQuestionBinding(q.Fingerprint), q.WorkID, q.Owner, q.ItemID, modelInput)
 	} else {
 		in.RuntimeOwner = q.Owner
 		receipt, err = answer(ctx, in, modelInput)

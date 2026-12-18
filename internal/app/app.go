@@ -590,7 +590,7 @@ func (a *Application) startRuntime() error {
 		a.configureInteractionLifecycle(manager)
 		err = resident.ConfigureTasks(manager, residentReports{a, a.currentEngine(), manager})
 	}
-	resident.ConfigureWorkerInteractions(a)
+	resident.ConfigureWorkerInteractions(residentInteractions{a, resident})
 	if err != nil && manager != nil {
 		return err
 	}

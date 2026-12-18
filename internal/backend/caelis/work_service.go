@@ -132,6 +132,9 @@ func (s *Session) ObserveWork(ctx context.Context, id string) (api.WorkObservati
 	for _, a := range s.snapshotLocked().Approvals {
 		if a.TaskID == id {
 			out.Approvals = append(out.Approvals, a)
+			if s.connected && !w.Stopped && a.Status == "pending" && !a.HistoryOnly && !a.GuardianEligible() {
+				out.State.PendingUserApprovals++
+			}
 		}
 	}
 	return out, nil

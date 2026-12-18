@@ -32,6 +32,7 @@ type replyEngineFixture struct {
 	*testEngine
 	guard   sync.Mutex
 	view    api.Snapshot
+	work    []api.WorkState
 	changed chan struct{}
 	steered bool
 	files   []string
@@ -39,6 +40,12 @@ type replyEngineFixture struct {
 
 func newReplyEngine(view api.Snapshot) *replyEngineFixture {
 	return &replyEngineFixture{testEngine: newTestEngine(), view: view, changed: make(chan struct{})}
+}
+
+func (e *replyEngineFixture) WorkStates() []api.WorkState {
+	e.guard.Lock()
+	defer e.guard.Unlock()
+	return slices.Clone(e.work)
 }
 
 func (e *replyEngineFixture) Snapshot() api.Snapshot {
@@ -361,7 +368,10 @@ func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
 			{Title: "Unpresented sibling", Options: []string{"Private fixture option"}},
 		},
 	}
-	if _, err := a.textControl.AsyncWorkCard(question, "codex", "fixture-worker"); err != nil {
+	engine.guard.Lock()
+	engine.work = []api.WorkState{{Task: api.Task{ID: "fixture-worker", Status: "working"}, AsyncQuestions: []api.Item{question}}}
+	engine.guard.Unlock()
+	if _, err := a.textControl.AsyncWorkCard(question, engine.ProviderInfo().ID, "fixture-worker"); err != nil {
 		t.Fatal(err)
 	}
 	receipt, err := a.PresentWorkerQuestion(originalCall, "Q1", nil)

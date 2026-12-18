@@ -36,6 +36,7 @@ func TestTelegramWorkerApprovalAcrossResidentNoticeAndPresentation(t *testing.T)
 	card := api.Approval{ID: "worker-review", Owner: "task", TaskID: "fixture-task", TurnKey: "worker-turn", Title: "cua_repl",
 		Status: "pending", SeenAt: time.Now().UnixMicro(), Choices: []api.Choice{{ID: "accept-session", Label: "Allow", Scope: "session"}}}
 	engine.view.Approvals = []api.Approval{card}
+	engine.work = []api.WorkState{{Task: api.Task{ID: card.TaskID, Status: "working"}, ExecutionKey: card.TurnKey}}
 	engine.update()
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
@@ -90,6 +91,7 @@ func TestTelegramWorkerApprovalAcrossResidentNoticeAndPresentation(t *testing.T)
 	card.Resolution = &api.ApprovalResolution{Outcome: "allowed", Scope: "session", ChoiceID: "accept-session"}
 	engine.guard.Lock()
 	engine.view.Approvals = []api.Approval{card}
+	engine.work = []api.WorkState{{Task: api.Task{ID: card.TaskID, Status: "working"}, ExecutionKey: card.TurnKey}}
 	engine.update()
 	engine.guard.Unlock()
 	waitReplyFixture(t, "original resolution was not reflected", func() bool {

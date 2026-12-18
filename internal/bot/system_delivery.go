@@ -168,6 +168,21 @@ func (r *Runtime) ImportSystemReceipts(receipts []api.Receipt) error {
 	return nil
 }
 
+// AcceptedSystemMessage keeps a receipt for another provider or request
+// from suppressing a new user notification. Legacy imported receipts only
+// carry the original host-generated ID.
+func (r *Runtime) AcceptedSystemMessage(message api.SystemMessage) bool {
+	if r.SystemReceipt(message.ID).Outcome != "accepted" {
+		return false
+	}
+	r.deliveries.mu.Lock()
+	record := r.deliveries.state.Records[message.ID]
+	r.deliveries.mu.Unlock()
+	return (record.Provider == "" || record.Provider == r.provider) &&
+		(record.Source == "" || record.Source == message.Source) &&
+		(record.Fingerprint == "" || api.SameSystemIntent(record.Fingerprint, message.Fingerprint()))
+}
+
 func (r *Runtime) SystemReceipt(id string) api.Receipt {
 	unknown := api.Receipt{ID: id, Outcome: "unknown"}
 	if r.deliveries == nil {
