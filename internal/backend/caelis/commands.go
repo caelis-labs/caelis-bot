@@ -29,10 +29,10 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 	legacy := req
 	switch input := req.(type) {
 	case wire.PromptRequest:
-		input.ContentParts = promptWithResourceText(value(input.Input), input.ContentParts)
+		input.ContentParts = promptWithFileText(value(input.Input), input.ContentParts)
 		req = input
 	case wire.SteerRequest:
-		input.ContentParts = promptWithResourceText(value(input.Input), input.ContentParts)
+		input.ContentParts = promptWithFileText(value(input.Input), input.ContentParts)
 		req = input
 	}
 	b, e := json.Marshal(req)
@@ -69,7 +69,7 @@ func (s *Session) command(ctx context.Context, op, path string, req any, schedul
 		return wire.CommandResult{}, &commandNotDispatchedError{errors.New("Caelis 尚未连接")}
 	}
 	// Recheck under the same lock as the durable intent. The feed can replace
-	// the live head during file encoding, including a resource upload.
+	// the live head while staging attachments.
 	reserved, _ := ctx.Value(steerKey{}).(*steerReservation)
 	unsent, queued := s.state.UnsentSteers[op]
 	steer, isSteer := req.(wire.SteerRequest)
@@ -468,7 +468,7 @@ func (s *Session) submitGrantLocked(ctx context.Context, in api.Submission, file
 		receipt.Message = "附件不可用，请检查文件后重试"
 		return receipt, nil
 	}
-	req.ContentParts, fileErr = s.encodeInputs(ctx, sid, in.ID, inputs, residentInputs)
+	req.ContentParts, fileErr = s.encodeInputs(ctx, sid, in.ID, inputs, residentInputs, true)
 	if fileErr != nil {
 		receipt.Message = "附件不可用，请检查文件后重试"
 		return receipt, nil

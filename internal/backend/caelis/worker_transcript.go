@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -102,24 +101,13 @@ func (p *workerTranscript) apply(e wire.Envelope) error {
 		}
 	}
 	if update.Kind == "tool_call_update" && update.Name == "PublishArtifact" && update.Status == "completed" {
-		var raw struct {
-			Result string `json:"result"`
-		}
-		var output struct {
-			Resource wire.SessionResource `json:"resource"`
-		}
-		if json.Unmarshal(update.RawOutput, &raw) == nil && json.Unmarshal([]byte(raw.Result), &output) == nil && output.Resource.SessionId == p.Session && output.Resource.Id != "" {
-			id := "resource:" + p.Session + ":" + output.Resource.Id
-			if _, exists := p.index[id]; !exists {
-				name := filepath.Base(strings.ReplaceAll(output.Resource.Name, "\\", "/"))
-				if name == "." || name == ".." || name == "" {
-					name = "artifact"
-				}
-				p.index[id] = len(p.Items)
-				p.Items = append(p.Items, api.TaskConversationMessage{ID: id, Role: "assistant", Artifacts: []api.Artifact{{ID: id, Name: name}}})
-				p.rememberOrder("worker-live:" + id)
-				p.Complete[id] = true
-				p.Turns[id] = turn
+		if file, ok := historicalArtifact(p.Session, update.RawOutput); ok {
+			if _, exists := p.index[file.ID]; !exists {
+				p.index[file.ID] = len(p.Items)
+				p.Items = append(p.Items, api.TaskConversationMessage{ID: file.ID, Role: "assistant", Artifacts: []api.Artifact{file}})
+				p.rememberOrder("worker-live:" + file.ID)
+				p.Complete[file.ID] = true
+				p.Turns[file.ID] = turn
 			}
 		}
 		return nil
@@ -394,7 +382,7 @@ func (p *workerTranscript) current() []api.Item {
 		if p.Final[message.ID] {
 			phase = "final_answer"
 		}
-		out = append(out, api.Item{WorkerPhase: phase, ID: "worker-live:" + message.ID, HistoryID: message.ID, TurnKey: p.Turns[message.ID], Kind: message.Role, Text: message.Text, Status: status, Artifacts: clone(message.Artifacts)})
+		out = append(out, api.Item{WorkerPhase: phase, ID: "worker-live:" + message.ID, HistoryID: message.ID, TurnKey: p.Turns[message.ID], Kind: message.Role, Text: message.Text, Status: status, Artifacts: clone(message.Artifacts), Links: clone(message.Links)})
 	}
 	p.sortItems(out)
 	return out

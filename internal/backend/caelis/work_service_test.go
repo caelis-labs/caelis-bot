@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -259,24 +260,23 @@ func TestWorkServiceFileProofAndTransferUseExactWorker(t *testing.T) {
 	}
 }
 func TestWorkServiceInputsUseWorkerNativeEncoderAndBindBytes(t *testing.T) {
-	var uploads, prompts atomic.Int32
+	var prompts atomic.Int32
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
-		case "/api/control/v1/sessions/work/resources":
-			uploads.Add(1)
-			var body wire.SessionResourceRequest
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			data, _ := base64.StdEncoding.DecodeString(body.Data)
-			if value(body.SessionId) != "work" {
-				t.Error("used resident resource upload")
-			}
-			writeFixture(w, wire.CommandResult{OperationId: value(body.OperationId), Outcome: "committed", SessionResource: &wire.SessionResource{Id: "input", SessionId: "work", Name: body.Name, MediaType: body.MediaType, Size: len(data), Sha256: digest(data)}})
 		case "/api/control/v1/sessions/work/prompt":
 			prompts.Add(1)
 			var body wire.PromptRequest
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if len(body.ContentParts) != 2 || value(body.ContentParts[0].Text) != value(body.Input) || !strings.Contains(value(body.ContentParts[1].Text), "input") {
-				t.Error("attachment native resource reference absent")
+			if len(body.ContentParts) != 2 || value(body.ContentParts[0].Text) != value(body.Input) || !strings.Contains(value(body.ContentParts[1].Text), workerInputs) {
+				t.Error("native Worker attachment absent")
+			} else {
+				_, note, _ := strings.Cut(value(body.ContentParts[1].Text), "path=")
+				quoted, _, _ := strings.Cut(note, " to read")
+				path, err := strconv.Unquote(quoted)
+				data, readErr := os.ReadFile(path)
+				if err != nil || readErr != nil || string(data) != "first" {
+					t.Error("Worker staged bytes missing", err, readErr)
+				}
 			}
 			writeFixture(w, wire.CommandResult{OperationId: value(body.OperationId), Outcome: "accepted"})
 		default:
@@ -303,12 +303,25 @@ func TestWorkServiceInputsUseWorkerNativeEncoderAndBindBytes(t *testing.T) {
 	}
 	in.FileDigests = digests
 	ctx := (&WorkOwner{s}).ownedContext(t.Context())
-	if _, err = s.SendWork(ctx, in); err != nil || uploads.Load() != 1 || prompts.Load() != 1 {
-		t.Fatal("worker input failed", err, uploads.Load(), prompts.Load())
+	if _, err = s.SendWork(ctx, in); err != nil || prompts.Load() != 1 {
+		t.Fatal("worker input failed", err, prompts.Load())
 	}
 	query := api.WorkOperationQuery{TaskID: in.ID, RequestID: in.RequestID, Kind: "send", Fingerprint: api.WorkFingerprint(in)}
 	if receipt, err := s.ReadWorkOperation(t.Context(), query); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal("file intent receipt", receipt, err)
+	}
+	staged, err := filepath.Glob(filepath.Join(filepath.Dir(s.path), workerInputs, "*", "0-data.txt"))
+	if err != nil || len(staged) != 1 {
+		t.Fatal("missing staged input", err)
+	}
+	if err := os.Remove(staged[0]); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := s.SendWork(ctx, in); err != nil || task.Outcome != "accepted" || prompts.Load() != 1 {
+		t.Fatal("lost original file receipt", task, err)
+	}
+	if _, err := os.Stat(staged[0]); !os.IsNotExist(err) {
+		t.Fatal("retry restaged a delivered file", err)
 	}
 	if err = os.WriteFile(path, []byte("changed"), 0600); err != nil {
 		t.Fatal(err)
@@ -345,7 +358,7 @@ func TestWorkOwnerSourceFenceAndNativeBuild(t *testing.T) {
 }
 
 func TestWorkServicePreparedStartRetainsFilesAndUnknownReceipt(t *testing.T) {
-	var creates, prompts, uploads atomic.Int32
+	var creates, prompts atomic.Int32
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/api/control/v1/sessions":
@@ -360,12 +373,6 @@ func TestWorkServicePreparedStartRetainsFilesAndUnknownReceipt(t *testing.T) {
 				t.Errorf("unexpected task configuration mutation %s", r.Method)
 			}
 			http.NotFound(w, r)
-		case "/api/control/v1/sessions/work/resources":
-			uploads.Add(1)
-			var body wire.SessionResourceRequest
-			_ = json.NewDecoder(r.Body).Decode(&body)
-			data, _ := base64.StdEncoding.DecodeString(body.Data)
-			writeFixture(w, wire.CommandResult{OperationId: value(body.OperationId), Outcome: "committed", SessionResource: &wire.SessionResource{Id: "input", SessionId: "work", Name: body.Name, MediaType: body.MediaType, Size: len(data), Sha256: digest(data)}})
 		case "/api/control/v1/sessions/work/prompt":
 			prompts.Add(1)
 			drop(w)
@@ -398,12 +405,12 @@ func TestWorkServicePreparedStartRetainsFilesAndUnknownReceipt(t *testing.T) {
 	_ = os.Remove(file)
 	query := api.WorkOperationQuery{TaskID: in.ID, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(in)}
 	receipt, err := s.ReadWorkOperation(t.Context(), query)
-	if err != nil || receipt.Outcome != "unknown" || creates.Load() != 1 || prompts.Load() != 1 || uploads.Load() != 1 {
-		t.Fatal("original unknown start replaced or replayed", receipt, err, creates.Load(), prompts.Load(), uploads.Load())
+	if err != nil || receipt.Outcome != "unknown" || creates.Load() != 1 || prompts.Load() != 1 {
+		t.Fatal("original unknown start replaced or replayed", receipt, err, creates.Load(), prompts.Load())
 	}
 	// Recovery can reconcile the existing original command, but cannot POST it.
-	if task, err := s.advanceWorker(t.Context(), pending); task.Outcome != "unknown" || creates.Load() != 1 || prompts.Load() != 1 || uploads.Load() != 1 {
-		t.Fatal("prepared native start replayed", task, err, creates.Load(), prompts.Load(), uploads.Load())
+	if task, err := s.advanceWorker(t.Context(), pending); task.Outcome != "unknown" || creates.Load() != 1 || prompts.Load() != 1 {
+		t.Fatal("prepared native start replayed", task, err, creates.Load(), prompts.Load())
 	}
 }
 func TestWorkServiceHistoryPreservesCanonicalArtifacts(t *testing.T) {

@@ -273,7 +273,7 @@ func (s *Session) ensureSession(ctx context.Context, host *client, selection ...
 		!slices.Equal(desired.Profile.SkillDirs, profile.SkillDirs)) {
 		patch := map[string]any{"mcp_servers": servers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
 		clearLegacyCatalog(patch, desired.Profile, profile.ToolsVersion)
-		s.applyResidentToolSets(patch, desired.Profile)
+		s.applyResidentToolSets(patch)
 		// Operation IDs share the Host principal namespace. Include the Session
 		// and the exact structured intent; never rewrite retained receipt IDs.
 		intent, err := json.Marshal(struct {

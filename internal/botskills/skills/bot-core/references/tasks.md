@@ -196,6 +196,9 @@ An unavailable remote task does not prevent independent local work.
 
 ## Exchange artifacts
 
+For file deliverables, ask the Worker to link the finished files in its final
+reply using Markdown paths inside its assigned workspace.
+
 `delegate.attachments` accepts `{taskId,id}` for an owned Worker artifact or
 `{id}` for a conversation artifact or user-selected upload. Use original stable
 references, not guessed names or paths. These references also work for continuation;

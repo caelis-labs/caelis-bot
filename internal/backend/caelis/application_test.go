@@ -92,7 +92,7 @@ func TestResourceDigestMismatchNeverReturnsBytes(t *testing.T) {
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		writeFixture(w, wire.SessionResourceContent{Data: "eA==", Resource: wire.SessionResource{Id: "r", SessionId: "main", Size: 1, Sha256: "wrong"}})
 	})
-	b, _, e := s.ReadResource(t.Context(), "main", "r")
+	b, _, e := s.readResource(t.Context(), "main", "r", "")
 	if e == nil || b != nil {
 		t.Fatal("unverified bytes exposed")
 	}

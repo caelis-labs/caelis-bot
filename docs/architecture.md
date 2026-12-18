@@ -405,9 +405,9 @@ keep their native configuration and tools.
 
 With `session-profile-tool-sets-v1`, Bot selects `fs`, `web` and `shell` on
 the workspace-write Caelis resident with private MCP. Local files and Markdown
-links cover delivery for new Sessions. When reconnecting or updating an existing
-Session that selected `artifacts` or used legacy defaults, preserve that group
-so earlier resource-only inputs still have a reader. A Host advertising
+links cover delivery on creation and reattachment. Bot replaces an old
+selection with the same negotiated sets it uses on a fresh Session.
+A Host advertising
 `session-profile-computer-use-v1` also receives `computer_use`, selecting Core's
 paired Desktop World Skill and tools for the resident Session. Creation,
 reattachment, configuration updates and rotation use the same negotiated
@@ -436,7 +436,9 @@ Worker directories. The native reader gets an absolute path scoped by Session,
 request and attachment position. Chat keeps the user's caption. A repeated
 submission checks the original receipt before touching files. Explicit cleanup
 can retire resident copies older than 30 days while the resident is idle.
-Legacy Application Workers retain Core resource uploads. Historical resource
+Worker results use Markdown links to files inside the assigned workspace.
+The adapter verifies the completed assistant message and the file's current
+location before serving bounded bytes by opaque handle. Historical resource
 links still verify ownership, size and digest before private atomic download.
 
 Worker notices and interaction tools belong to the resident that delegated

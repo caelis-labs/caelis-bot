@@ -30,7 +30,7 @@ for(const field of ['mcp_servers','skill_dirs','skill_roots']){
 }
 assert.equal(profile.properties.tool_sets['x-go-omitzero'],true,'Caelis creation cannot distinguish omitted tool sets from []');
 assert.equal(patch.properties.tool_sets['x-go-omitzero'],true,'Caelis patch cannot distinguish omitted tool sets from []');
-for(const toolSet of ['fs','web','shell','artifacts']){
+for(const toolSet of ['fs','web','shell','computer_use']){
   assert.ok(schemas.SessionProfileToolSet.enum.includes(toolSet),`Caelis tool set ${toolSet} is missing`);
 }
 assert.equal(schemas.CreateSessionRequest.allOf[1].properties.profile.$ref,'#/components/schemas/SessionProfile');

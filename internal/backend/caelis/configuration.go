@@ -102,7 +102,6 @@ func (s *Session) typedMutation(ctx context.Context, op, path string, body any, 
 		old.Result = result
 		old.Outcome = "committed"
 	}
-	// Confirmed uploads must not keep base64 file bytes in the binding forever.
 	// The digest still rejects changed retries; unknown operations retain intent.
 	old.Digest = digest(raw)
 	old.Body = nil
@@ -166,9 +165,7 @@ func (s *Session) UpdateConfiguration(ctx context.Context, op, revision string, 
 	return s.updateConfiguration(ctx, sid, op, revision, patch)
 }
 func (s *Session) updateConfiguration(ctx context.Context, sid, op, revision string, patch map[string]any) (wire.SessionConfiguration, error) {
-	s.mu.Lock()
-	sets := s.residentToolSetsFor(s.state.Configurations[sid].Profile)
-	s.mu.Unlock()
+	sets := s.residentToolSets()
 	if sets != nil {
 		patch = maps.Clone(patch)
 		patch["tool_sets"] = sets
@@ -294,7 +291,7 @@ func (s *Session) maintainConfigurations(ctx context.Context) error {
 }
 
 // typedPayload decodes only the original committed common command receipt.
-// Current configuration or resource lists cannot prove a past mutation.
+// Current configuration or grant lists cannot prove a past mutation.
 func typedPayload(operation, path string, receipt wire.CommandResult) (json.RawMessage, error) {
 	if receipt.OperationId != operation || receipt.Outcome != wire.OutcomeCommitted {
 		return nil, errors.New("Caelis 原操作尚未确认提交")
@@ -310,11 +307,6 @@ func typedPayload(operation, path string, receipt wire.CommandResult) (json.RawM
 			return nil, errors.New("Caelis 配置操作回执不匹配")
 		}
 		payload = receipt.Configuration
-	case strings.HasSuffix(path, "/resources"):
-		if receipt.SessionResource == nil {
-			return nil, errors.New("Caelis 资源回执缺失")
-		}
-		payload = receipt.SessionResource
 	case strings.Contains(path, "/background-grants"):
 		if receipt.BackgroundGrant == nil {
 			return nil, errors.New("Caelis 后台授权回执缺失")

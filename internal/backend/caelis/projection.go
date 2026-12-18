@@ -580,8 +580,10 @@ func applyScopedEnvelope(v *view, e wire.Envelope, scope inputScope, scheduled .
 	if json.Unmarshal(value(e.Update), &update) != nil {
 		return
 	}
-	if update.Kind == "tool_call_update" && update.Name == "PublishArtifact" && update.Status == "completed" {
-		projectPublishedArtifact(v, value(e.TurnId), update.RawOutput)
+	if v.WorkerOutput == nil && update.Kind == "tool_call_update" && update.Name == "PublishArtifact" && update.Status == "completed" {
+		if file, ok := historicalArtifact(v.State.SessionId, update.RawOutput); ok && !slices.ContainsFunc(v.Items, func(item api.Item) bool { return item.ID == file.ID }) {
+			v.Items = append(v.Items, api.Item{ID: file.ID, TurnKey: value(e.TurnId), Kind: "tool", Text: "文件已生成", Status: "completed", Artifacts: []api.Artifact{file}})
+		}
 	}
 	if update.Kind == "tool_call" || update.Kind == "tool_call_update" {
 		// A new foreground tool is a text-segment boundary. Sparse updates
