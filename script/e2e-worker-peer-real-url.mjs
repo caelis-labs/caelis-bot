@@ -98,6 +98,10 @@ try{
  const ac=await browser.newContext({viewport:{width:1280,height:1000}}),bc=await browser.newContext({viewport:{width:1280,height:1000}});a=await ac.newPage();b=await bc.newPage();
  const pageErrors=[];for(const p of [a,b])p.on('pageerror',v=>pageErrors.push(v.message));
  await a.goto(A.url);await b.goto(B.url);
+ for(const page of [a,b]){
+  assert.equal((await host(page,'/api/v1/machines/worker-sharing')).body.value.listening,false);
+  assert.equal((await host(page,'/api/v1/machines/reception',[true])).body.value.listening,true);
+ }
  for(const page of [a,b])await until('actual Codex resident ready',async()=>{const r=await host(page,'/api/v1/conversation/snapshot');return r.body.value.connection==='ready'});
  await a.goto(A.url+'/#settings/machines');await b.goto(B.url+'/#settings/machines');
 

@@ -286,7 +286,9 @@ html[data-native-material="solid"] .context-window .settings-window aside {
   min-height: 0;
   overflow: auto;
   scrollbar-gutter: stable;
-  padding: 24px 32px 44px;
+  /* Use the toolbar's containing block for centering. A reserved Windows
+     scrollbar otherwise shifts the page left by half the gutter width. */
+  padding: 24px max(32px, calc((100% - 760px) / 2)) 44px;
   background: var(--caelis-content);
 }
 

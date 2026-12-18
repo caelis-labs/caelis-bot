@@ -37,6 +37,7 @@ func recoveryFixture(t *testing.T, failure error) (*Service, *recoveryFake) {
 	if err := s.configureCapture(filepath.Join(root, "Captures")); err != nil {
 		t.Fatal(err)
 	}
+	s.capture.preferences.Enabled = true
 	d := &recoveryFake{}
 	d.displays = []Rect{{0, 0, 1440, 900}}
 	d.failures[0] = failure
@@ -200,6 +201,7 @@ func TestShortcutRecoveryRunsWithoutReadingOrSavingSettings(t *testing.T) {
 	if err := s.configureCapture(filepath.Join(t.TempDir(), "Captures")); err != nil {
 		t.Fatal(err)
 	}
+	s.capture.preferences.Enabled = true
 	d := &scheduledRecoveryFake{}
 	d.displays = []Rect{{0, 0, 1440, 900}}
 	d.failures[0] = &shortcutRegistrationError{Code: -9878}
@@ -235,6 +237,7 @@ func TestLegacyShortcutsDoNotReserveCaptureKeys(t *testing.T) {
 	if err := s.configureCapture(filepath.Join(root, "Captures")); err != nil {
 		t.Fatal(err)
 	}
+	s.capture.preferences.Enabled = true
 	d := &recoveryFake{}
 	d.displays = []Rect{{0, 0, 1440, 900}}
 	s.start(d)

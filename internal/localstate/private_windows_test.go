@@ -138,3 +138,26 @@ func TestWindowsPrivateOwnerClaimRejectsOtherIdentities(t *testing.T) {
 		})
 	}
 }
+
+func TestWindowsPrivateProtectionRechecksWithoutRewriting(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "private")
+	if err := EnsurePrivateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "record")
+	if err := WriteConfirmed(file, 1); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		path      string
+		directory bool
+	}{{dir, true}, {file, false}} {
+		err := ensureProtection(tc.path, tc.directory, func(string, bool) error { t.Fatal("unnecessary WRITE_DAC"); return nil })
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ensureProtection(tc.path, !tc.directory, applyProtection) == nil {
+			t.Fatal("wrong object type accepted")
+		}
+	}
+}

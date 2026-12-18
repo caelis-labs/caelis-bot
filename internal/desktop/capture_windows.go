@@ -77,6 +77,7 @@ type windowsCapture struct {
 	saveImage   func(*application.WebviewWindow, []byte) error
 	warmWindows []windowsCaptureWarmWindow
 	prewarming  bool
+	generation  uint64
 }
 
 func (d *windowsDriver) registerCaptureShortcut(s Shortcut, k int) error {
@@ -84,12 +85,15 @@ func (d *windowsDriver) registerCaptureShortcut(s Shortcut, k int) error {
 }
 func (d *windowsDriver) captureEnabled(v bool) {
 	d.capture.mu.Lock()
+	if d.capture.enabled != v {
+		d.capture.generation++
+	}
 	d.capture.enabled = v
 	d.capture.mu.Unlock()
 	if !v {
 		d.capture.closeWindows()
 	} else {
-		go d.capture.prewarm()
+		d.capture.schedulePrewarm()
 	}
 }
 func (d *windowsDriver) captureIncludeBot(v bool) {
@@ -213,8 +217,19 @@ func (c *windowsCapture) retainedPresentation(d *windowsCaptureDraft) *applicati
 	return d.window
 }
 
+func (c *windowsCapture) closeIfDisabled() {
+	c.mu.Lock()
+	if c.enabled {
+		c.mu.Unlock()
+		return
+	}
+	c.detachWindowsLocked()
+}
 func (c *windowsCapture) closeWindows() {
 	c.mu.Lock()
+	c.detachWindowsLocked()
+}
+func (c *windowsCapture) detachWindowsLocked() {
 	if c.acquisition != nil {
 		c.acquisition.cancelled = true
 	}
@@ -495,7 +510,7 @@ func (c *windowsCapture) present(d *windowsCaptureDraft, bounds image.Rectangle)
 			if w == nil {
 				d.slot = "capture-slot-" + rand.Text()
 			}
-			slot := d.slot
+			slot, epoch := d.slot, c.generation
 			c.mu.Unlock()
 			// WebView creation can pump native messages. No capture/service lock
 			// may span it, or a renderer read/close can deadlock the entire shell.
@@ -530,6 +545,9 @@ func (c *windowsCapture) present(d *windowsCaptureDraft, bounds image.Rectangle)
 			// A failed renderer must not leave an invisible document consuming a
 			// capture slot forever. The generation check excludes a replacement pin.
 			time.AfterFunc(15*time.Second, func() {
+				if c.driver.stopped.Load() {
+					return
+				}
 				application.InvokeSync(func() {
 					c.mu.Lock()
 					expired := c.drafts[d.document.ID] == d && d.window == w && d.document.Presentation == presentation && !d.ready
@@ -551,7 +569,7 @@ func (c *windowsCapture) present(d *windowsCaptureDraft, bounds image.Rectangle)
 					go c.driver.service.discardCapture(d.document.ID)
 				}
 				if !current || !retained {
-					go c.prewarm()
+					go c.prewarm(epoch)
 				}
 			})
 		} else {
@@ -592,10 +610,17 @@ func (s *Service) WindowsCaptureReady(id string, presentation uint64) {
 			c.reportFocus(w, "shown")
 			// Clipboard F3 consumes the same fresh slot as F1. Replenishment is
 			// admitted only when no full-screen editor owns the keyboard.
-			go c.prewarm()
+			c.schedulePrewarm()
 			time.AfterFunc(1500*time.Millisecond, func() {
+				if c.driver.stopped.Load() || buildChannel != "development" {
+					return
+				}
 				application.InvokeSync(func() {
-					if w.IsVisible() {
+					c.mu.Lock()
+					d := c.drafts[id]
+					current := c.enabled && d != nil && d.window == w && !d.dismissed && d.document.Presentation == presentation
+					c.mu.Unlock()
+					if current && w.IsVisible() {
 						c.reportFocus(w, "settled")
 					}
 				})
@@ -768,7 +793,7 @@ func (s *Service) ExportWindowsCapture(v WindowsCaptureExport) error {
 			go s.discardCapture(d.document.ID)
 		}
 		if disabled {
-			go c.closeWindows()
+			c.closeIfDisabled()
 		}
 	}()
 	if pinned {

@@ -9,6 +9,9 @@ import (
 )
 
 func windowsSocketRoots() []string {
+	if root := os.Getenv("CAELIS_BOT_PORTABLE_ROOT"); root != "" {
+		return []string{filepath.Join(root, "Temp")}
+	}
 	roots := []string{os.TempDir()}
 	// Do not use an 8.3 alias to bypass the budget: Codex canonicalizes it before
 	// binding. ProgramData supplies a short OS-owned fallback parent; the random

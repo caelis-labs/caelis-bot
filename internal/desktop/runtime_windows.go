@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/app"
 	"github.com/caelis-labs/caelis-bot/internal/appicon"
@@ -27,23 +28,105 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
+	"golang.org/x/sys/windows"
 )
 
 //go:embed assets/app-icon.png
 var appIcon []byte
 
+func (t *launchTrace) failureMessage(stage string, err error) string {
+	t.stop(stage, err)
+	// Keep the original quit source and the later failure stage separately.
+	t.note(stage, 1, err)
+	t.note("exit", 1, err)
+	hint := "Please check the application files and WebView2 Runtime."
+	switch stage {
+	case "compatibility":
+		hint = "Use Windows 10 22H2 / Server 2022 or later, x64, with a desktop session and WebView2 Runtime."
+	case "package":
+		hint = "Check the package metadata. Extract the entire ZIP or repair Setup."
+	case "data_directory", "portable_data", "webview_data":
+		hint = "Check that the data folder is writable and supports private Windows permissions. For ZIP, use a writable NTFS folder for the complete package and its Data folder."
+	case "instance_lock", "instance_notify", "instance_window", "instance_register":
+		hint = "Check whether Caelis Bot is already running in the tray. The existing instance was left untouched."
+	}
+	if (stage == "data_directory" || stage == "portable_data" || stage == "webview_data") && strings.HasPrefix(windowsPreferredLanguages()[0], "zh") {
+		hint = "请确认数据目录允许当前用户写入并支持私有权限。便携版请将完整 ZIP 解压到可写的 NTFS 目录，并保留程序旁的 Data 文件夹。"
+	}
+	if t.path != "" {
+		hint += "\nDiagnostics: " + t.path
+	}
+	return fmt.Sprintf("Caelis Bot could not continue. %s\n%s · %s · PID %d · %s · %s", hint, stage, launchCause(err), os.Getpid(), t.id, time.Now().UTC().Format(time.RFC3339))
+}
+
 // Run owns only the Windows shell. Product state, backend assembly and the
 // retained contextual views use the same contracts as the shipped Mac host.
 func Run(assets fs.FS) error {
-	if err := prepareDevelopmentProfileEnvironment(); err != nil {
+	return runWindows(assets, func(message string) {
+		_, _ = windows.MessageBox(0, windows.StringToUTF16Ptr(message), windows.StringToUTF16Ptr("Caelis Bot"), windows.MB_ICONERROR)
+	})
+}
+
+func runWindows(assets fs.FS, showError func(string)) (result error) {
+	trace := newLaunchTrace()
+	stage := "package"
+	defer func() {
+		if result != nil {
+			showError(trace.failureMessage(stage, result))
+			result = errors.New("Caelis Bot startup or shutdown failed")
+			return
+		}
+		trace.note("exit", 0, nil)
+	}()
+	exe, err := os.Executable()
+	if err != nil {
 		return err
 	}
+	_, identity := applicationIdentity()
+	root, portable, err := windowsProfile(filepath.Dir(exe), identity, windowsReleaseUpdates == "true")
+	if err != nil {
+		return err
+	}
+	stage = "data_directory"
+	if err = localstate.EnsurePrivateDirectory(root); err != nil {
+		return err
+	}
+	if err = os.Unsetenv("CAELIS_BOT_PORTABLE_ROOT"); err != nil {
+		return err
+	}
+	if portable {
+		stage = "portable_data"
+		if err = preparePortableEnvironment(root); err != nil {
+			return err
+		}
+	}
+	// A blocked diagnostic file must not disable an otherwise healthy shell.
+	if err = trace.open(root); err != nil {
+		fmt.Fprintln(os.Stderr, "Startup log unavailable", launchCause(err))
+	}
+	trace.note("start", 0, nil)
 	if assets == nil {
+		stage = "assets"
 		return errors.New("embedded product assets unavailable")
 	}
-	if err := windowsCompatibility(); err != nil {
+	stage = "compatibility"
+	if err = windowsCompatibility(); err != nil {
 		return err
 	}
+	requests := make(chan string, 8)
+	release, instance, err := acquireInstance(applicationInstanceID(root), root, os.Args[1:], requests)
+	stage = instance
+	if err != nil {
+		return err
+	}
+	if release == nil {
+		trace.stop(stage, nil)
+		return nil
+	}
+	defer release()
+	trace.note(stage, 0, nil)
+
+	stage = "environment"
 	env, _, err := runtimeenv.ResolveWithReport(context.Background(), os.Environ(), environmentNotebookHomes()...)
 	if err != nil {
 		return err
@@ -51,13 +134,8 @@ func Run(assets fs.FS) error {
 	if err = runtimeenv.Install(env); err != nil {
 		return err
 	}
-	root, err := applicationDataDirectory()
-	if err != nil {
-		return err
-	}
-	if err = localstate.EnsurePrivateDirectory(root); err != nil {
-		return err
-	}
+
+	stage = "assets"
 	productAssets, err := fs.Sub(assets, "frontend/dist")
 	if err != nil {
 		return err
@@ -66,6 +144,8 @@ func Run(assets fs.FS) error {
 	if err != nil {
 		return err
 	}
+	stage = "assembly"
+	trace.note(stage, 0, nil)
 	assembly, err := newProductAssembly(root, windowsPreferredLanguages(), func(*Service, *diagnosticlog.Logger) app.Host {
 		return app.Host{SkillAuthoring: authoring, ProductAssets: productAssets, OpenURL: windowsOpenURL, RevealFile: windowsRevealFile, TrashFile: windowsTrashFile}
 	})
@@ -110,11 +190,14 @@ func Run(assets fs.FS) error {
 	stopUpdates := func() { updaterMu.Lock(); defer updaterMu.Unlock(); stopUpdater() }
 	defer stopUpdates()
 	var quitting, finished atomic.Bool
-	quit := func() {
+	quit := func(source string, failure error) {
 		if quitting.CompareAndSwap(false, true) {
+			trace.stop(source, failure)
 			go func() {
 				stopUpdates()
-				logError(core.Close())
+				if err := core.Close(); err != nil {
+					trace.note("core_close", 1, err)
+				}
 				terminalWindows.CancelAll()
 				terminalWindows.Close()
 				s.shutdown()
@@ -128,27 +211,53 @@ func Run(assets fs.FS) error {
 		handler = s.content.Handler(handler)
 	}
 	handler = s.windowsCapturePreviewHandler(handler)
+	stage = "webview_data"
+	opts := application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WebviewUserDataPath: filepath.Join(root, "WebView2")}
+	if err = localstate.EnsurePrivateDirectory(opts.WebviewUserDataPath); err != nil {
+		return err
+	}
+	stage = "windows_host"
+	// A direct go build without the pinned host patch must never launch
+	// a renderer with the upstream blanket permission policy.
+	host, ok := any(&opts).(interface {
+		ObserveWindowsHost(func(string, int, error), func(string) bool)
+	})
+	if !ok {
+		return errors.New("Windows host patch required")
+	}
+	host.ObserveWindowsHost(func(event string, code int, err error) {
+		switch event {
+		case "wm_close", "wm_destroy", "wm_endsession", "get_message", "wm_quit":
+			trace.stop(event, err)
+		}
+		trace.note(event, code, err)
+	}, func(name string) bool { return strings.HasPrefix(name, "capture-slot-") })
+	trace.note(stage, 0, nil)
 	native = application.New(application.Options{
 		Name: appName, Description: "A quiet desktop companion", Icon: appIcon,
 		Assets:                      application.AssetOptions{Handler: handler},
 		Services:                    []application.Service{application.NewService(s), application.NewService(core.Backend)},
-		Windows:                     application.WindowsOptions{DisableQuitOnLastWindowClosed: true, WebviewUserDataPath: filepath.Join(root, "WebView2")},
+		Windows:                     opts,
 		DisableDefaultSignalHandler: true,
 		ShouldQuit: func() bool {
 			if finished.Load() {
 				return true
 			}
-			quit()
+			quit("wails_quit", nil)
 			return false
 		},
 		OnShutdown: func() { logError(core.Close()); s.shutdown() },
-		SingleInstance: &application.SingleInstanceOptions{UniqueID: applicationInstanceID(root), OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
-			go func() {
-				if !s.windowsLaunchAction(data.Args) {
-					logError(s.SetVisible(true))
-				}
-			}()
-		}},
+		ErrorHandler: func(err error) {
+			if _, fatal := errors.AsType[*application.FatalError](err); fatal {
+				showError(trace.failureMessage("wails_fatal", err))
+				return
+			}
+			trace.note("wails_error", 0, err)
+		},
+		PanicHandler: func(*application.PanicDetails) {
+			showError(trace.failureMessage("wails_panic", errors.New("desktop panic")))
+			os.Exit(1)
+		},
 	})
 	s.copyText = native.Clipboard.SetText
 	signals := make(chan os.Signal, 1)
@@ -159,7 +268,7 @@ func Run(assets fs.FS) error {
 	go func() {
 		select {
 		case <-signals:
-			quit()
+			quit("interrupt", nil)
 		case <-done:
 		}
 	}()
@@ -191,7 +300,7 @@ func Run(assets fs.FS) error {
 		menu.Add(label("settings")).OnClick(func(*application.Context) { go s.OpenSettings() })
 		menu.Add(label("updates")).OnClick(func(*application.Context) { go s.OpenUpdates() })
 		menu.AddSeparator()
-		menu.Add(label("quit")).OnClick(func(*application.Context) { quit() })
+		menu.Add(label("quit")).OnClick(func(*application.Context) { quit("tray", nil) })
 		tray.SetMenu(menu)
 	}
 	s.captureMenuChanged = func() { populate(s.LanguagePreferences()) }
@@ -202,6 +311,7 @@ func Run(assets fs.FS) error {
 	// Native HWNDs must exist before installing pointer handling; delayed
 	// creation also avoids reentrant pending WebView startup on Windows.
 	native.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(*application.ApplicationEvent) {
+		trace.note("create_windows", 0, nil)
 		pet := native.Window.NewWithOptions(application.WebviewWindowOptions{Name: "pet", Title: s.text("native.petTitle", nil), Width: 180, Height: 240, Frameless: true, DisableResize: true, Hidden: true,
 			URL: "/?surface=pet", BackgroundType: application.BackgroundTypeTransparent, AlwaysOnTop: true,
 			Windows: application.WindowsWindow{HiddenOnTaskbar: true, DisableFramelessWindowDecorations: true, WebView2CompositionHosting: true, ExStyle: windowsPetStyle, WindowDidMoveDebounceMS: 120}})
@@ -235,8 +345,7 @@ func Run(assets fs.FS) error {
 		pet.RegisterHook(events.Common.WindowClosing, func(e *application.WindowEvent) { e.Cancel(); go func() { logError(s.SetVisible(false)) }() })
 		d, err := newWindowsDriver(native, pet, bubble, history, s)
 		if err != nil {
-			logError(err)
-			quit()
+			quit("native_driver", err)
 			return
 		}
 		d.taskWindow = dock
@@ -244,9 +353,9 @@ func Run(assets fs.FS) error {
 			assembly.Diagnostics.Write(diagnosticlog.Record{Level: "info", Component: "desktop", Code: code, Reason: reason})
 		}
 		s.start(d)
-		d.startNotifications(root, appName)
+		d.startNotifications(root, appName, trace)
 		updaterMu.Lock()
-		stopUpdater = s.startWindowsUpdater(root, core, terminalGate.pause, terminalWindows.CloseClientsForUpdate, quit, func() {
+		stopUpdater = s.startWindowsUpdater(root, core, terminalGate.pause, terminalWindows.CloseClientsForUpdate, func() { quit("updater", nil) }, func() {
 			s.Notify("windows-update-ready", appName, s.text("native.windowsUpdateReady", nil), true)
 		})
 		if quitting.Load() {
@@ -262,9 +371,37 @@ func Run(assets fs.FS) error {
 			go s.windowsLaunchAction(os.Args[1:])
 		}
 		d.diagnostic("native_ready", "Windows contextual shell initialized")
-		go d.capture.prewarm()
+		if quitting.Load() {
+			return
+		}
+		trace.note("native_ready", 0, nil)
+		go func() {
+			for {
+				select {
+				case action := <-requests:
+					if !s.windowsLaunchAction([]string{action}) {
+						logError(s.SetVisible(true))
+					}
+				case <-done:
+					return
+				}
+			}
+		}()
+		d.capture.schedulePrewarm()
 	})
-	return native.Run()
+	stage = "message_loop"
+	trace.note(stage, 0, nil)
+	err = native.Run()
+	trace.note("loop_return", 0, err)
+	source, failure := trace.outcome()
+	if failure != nil {
+		stage = source
+		return failure
+	}
+	if source == "" {
+		trace.stop("run_return", err)
+	}
+	return err
 }
 
 func (s *Service) configureWindowsContext(native *application.App, name string, history, settings, preview *application.WebviewWindow) {

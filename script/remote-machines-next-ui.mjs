@@ -1,25 +1,264 @@
-import assert from 'node:assert/strict';import{createServer}from'vite';import{mkdir,writeFile}from'node:fs/promises';import{resolve}from'node:path';import{pathToFileURL}from'node:url';import{fixtureRuntime}from'./desktop-settings-fixture.mjs';
+// Actual React controls with an isolated, synthetic settings transport.
+import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-const{chromium}=await import(pathToFileURL(process.env.WORKER_PEER_PLAYWRIGHT_MODULE).href),out=resolve(`output/playwright/remote-next-${Date.now()}`);await mkdir(out,{recursive:true});const server=await createServer({cacheDir:'.cache/remote-next-ui',server:{port:0,hmr:false},plugins:[{name:'fixture',configureServer(s){s.middlewares.use((q,r,n)=>{if(q.url?.split('?')[0]!=='/wails/runtime.js')return n();r.setHeader('Content-Type','application/javascript');r.end(fixtureRuntime)})}}]});let browser;const evidence={source:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),dirty:!!execFileSync('git',['status','--porcelain','--untracked-files=no'],{encoding:'utf8'}).trim(),level:'actual React/Chromium, synthetic settings transport',images:[],assertions:[],result:'pending'};
-try{await server.listen();browser=await chromium.launch({executablePath:'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});for(const theme of['light','dark'])for(const[size,width,height]of[['large',1280,900],['compact',900,680],['narrow',620,720]]){const p=await browser.newPage({viewport:{width,height}}),errors=[];p.on('pageerror',e=>errors.push(e.message));const visit=async(extra={})=>{await p.goto(server.resolvedUrls.local[0]+'desktop-settings-preview.html?'+new URLSearchParams({surface:'settings',section:'machines',theme,machines:'empty',...extra}));await p.locator('.remote-add').waitFor()};const shot=async(name)=>{const m=await p.evaluate(()=>{let el=document.querySelector('[role=dialog]')||document.querySelector('.settings-toolbar'),r=el.getBoundingClientRect();const list=document.querySelector('.remote-machine-list,.remote-empty'),header=document.querySelector('.settings-toolbar'),lr=list?.getBoundingClientRect(),hr=header?.getBoundingClientRect(),pad=header?parseFloat(getComputedStyle(header).paddingLeft):0;return{listAxis:lr?.x,headerAxis:hr?hr.x+pad:undefined,duplicateTitle:document.querySelectorAll('.machine-section h1,.machine-section h2').length,x:r.x,y:r.y,w:r.width,h:r.height,overflow:document.documentElement.scrollWidth>innerWidth}});assert.ok(!m.overflow&&m.x>=0&&m.y>=0&&m.x+m.w<=width+1&&m.y+m.h<=height+1,JSON.stringify(m));assert.equal(m.duplicateTitle,0);if(m.listAxis!==undefined&&m.headerAxis!==undefined)assert.ok(Math.abs(m.listAxis-m.headerAxis)<1,JSON.stringify(m));const f=`${theme}-${size}-${name}.png`;await p.screenshot({path:resolve(out,f)});evidence.images.push({path:f,metrics:m})};
-await visit();assert.equal(await p.locator('.remote-inbox-action').count(),0);await p.getByText('还没有远程机器',{exact:true}).waitFor();await shot('empty');await p.locator('.remote-add').click();assert.equal(await p.getByLabel('Bot 端口',{exact:true}).isVisible(),false);await shot('address');await p.getByRole('button',{name:'SSH',exact:true}).click();await p.getByRole('button',{name:'SSH 连接',exact:true}).click();await p.getByRole('textbox',{name:'搜索或输入 Host 别名'}).fill('fed');await p.getByRole('textbox',{name:'搜索或输入 Host 别名'}).press('Enter');assert.ok((await p.getByRole('button',{name:'SSH 连接',exact:true}).innerText()).includes('fedora'));await shot('ssh');await p.getByRole('button',{name:'连接',exact:true}).click();await p.getByRole('button',{name:'信任此主机',exact:true}).waitFor();await shot('authentication');assert.equal(await p.getByRole('button',{name:'取消',exact:true}).count(),1);await p.getByRole('button',{name:'信任此主机',exact:true}).click();await p.getByText('请求已送达，请在对方 Bot 中批准。',{exact:true}).waitFor();await shot('pending');const n=await p.evaluate(()=>fixtureCalls.filter(x=>x==='InspectMachine').length);await p.waitForTimeout(200);assert.equal(await p.evaluate(()=>fixtureCalls.filter(x=>x==='InspectMachine').length),n);await p.locator('.runtime-close').click();await p.getByRole('button',{name:'SSH 配置',exact:true}).click();await shot('config-list');await p.locator('.remote-config-list li').first().getByRole('button',{name:'配置文件操作'}).click();await shot('config-menu');await p.keyboard.press('Escape');await p.locator('.remote-config-list li').first().getByRole('button',{name:'预览',exact:true}).click();await shot('preview');await p.getByRole('button',{name:'返回',exact:true}).click();await p.locator('.remote-config-list li').first().getByRole('button',{name:'编辑',exact:true}).click();assert.equal(await p.evaluate(()=>fixtureSSHEdit),'bot');await p.evaluate(()=>window.dispatchEvent(new Event('focus')));await p.locator('.runtime-close').click();await visit({machines:'list',inbox:'pending'});await shot('list');await p.locator('.machine-more').first().click();await shot('machine-menu');await p.keyboard.press('Escape');await p.locator('.remote-inbox-action').click();await p.getByRole('button',{name:'允许连接',exact:true}).click();assert.equal(await p.locator('.remote-request-list li').count(),0);await p.locator('.runtime-close').click();assert.equal(await p.locator('.remote-inbox-action').count(),0);assert.deepEqual(errors,[]);await p.close()}
-const probe=await browser.newPage();
-const begin=async(kind)=>{await probe.goto(server.resolvedUrls.local[0]+'desktop-settings-preview.html?'+new URLSearchParams({surface:'settings',section:'machines',machines:'empty',ssh:kind}));await probe.locator('.remote-add').click();await probe.getByRole('button',{name:'SSH',exact:true}).click();await probe.getByRole('button',{name:'SSH 连接',exact:true}).click();await probe.getByRole('menuitemradio',{name:'fedora',exact:true}).click();await probe.getByRole('button',{name:'连接',exact:true}).click()};
-await begin('late-start');await probe.locator('[role=alert]').waitFor();await probe.getByRole('button',{name:'连接',exact:true}).click();await probe.getByLabel('密码或密钥口令').waitFor();await probe.evaluate(()=>fixtureSSHStartRelease());await probe.waitForTimeout(800);assert.equal(await probe.getByLabel('密码或密钥口令').count(),1);await probe.getByLabel('密码或密钥口令').fill('fixture');await probe.getByLabel('密码或密钥口令').press('Enter');await probe.getByText('请求已送达，请在对方 Bot 中批准。',{exact:true}).waitFor();assert.equal(await probe.evaluate(()=>fixtureCalls.filter(v=>v==='StartSSHConnection').length),2);assert.equal(await probe.evaluate(()=>fixtureCalls.filter(v=>v==='ConnectBot').length),1);
-await begin('same-start');await probe.getByLabel('密码或密钥口令').waitFor();await probe.evaluate(()=>fixtureSSHStartRelease());await probe.waitForTimeout(100);assert.equal(await probe.getByLabel('密码或密钥口令').count(),1);
-for(const kind of ['late-answer','late-answer-error']){await begin(kind);await probe.getByLabel('密码或密钥口令').waitFor();await probe.getByLabel('密码或密钥口令').fill('fixture');await probe.getByLabel('密码或密钥口令').press('Enter');await probe.getByText('Second key passphrase:',{exact:true}).waitFor();await probe.evaluate(()=>fixtureSSHAnswerRelease());await probe.waitForTimeout(100);assert.equal(await probe.getByText('Second key passphrase:',{exact:true}).count(),1);assert.equal(await probe.locator('[role=alert]').count(),0)}
-await probe.goto(server.resolvedUrls.local[0]+'desktop-settings-preview.html?'+new URLSearchParams({surface:'settings',section:'machines',machines:'empty',connectedIssue:'bot_worker_contract_incompatible'}));await probe.locator('.remote-add').click();await probe.getByLabel('机器地址',{exact:true}).fill('192.168.1.25');await probe.getByRole('button',{name:'连接',exact:true}).click();await probe.getByText('已授权，暂不可用',{exact:true}).waitFor();assert.equal(await probe.getByText('已连接',{exact:true}).count(),0);assert.equal(await probe.getByRole('button',{name:'重新检查',exact:true}).count(),1);assert.equal(await probe.evaluate(()=>fixtureCalls.filter(v=>v==='ConnectBot').length),1);// Keep the previous UI suite's uncertainty/error/freshness coverage as the
-// controls move into the shared toolbar and per-row menus.
-const visitState=async(state,extra={})=>{await probe.goto(server.resolvedUrls.local[0]+'desktop-settings-preview.html?'+new URLSearchParams({surface:'settings',section:'machines',machines:state,...extra}));await probe.locator('.remote-add').waitFor()};
-await visitState('unknown');await probe.locator('.machine-row').first().click();assert.equal(await probe.getByText('请求已送达，请在对方 Bot 中批准。',{exact:true}).count(),0);assert.equal(await probe.getByRole('button',{name:'连接',exact:true}).count(),0);await probe.evaluate(()=>fixtureUndispatched=true);await probe.getByRole('button',{name:'重新检查',exact:true}).click();await probe.getByRole('button',{name:'连接',exact:true}).waitFor();assert.equal(await probe.evaluate(()=>fixtureCalls.filter(v=>v==='ConnectBot').length),0);
-await visitState('unsent');await probe.locator('.machine-row').first().click();await probe.getByText('此请求尚未发出。可更正地址后发送。',{exact:true}).waitFor();
-await visitState('empty',{inbox:'pending',pairingError:'worker_login_required'});await probe.locator('.remote-inbox-action').click();await probe.getByRole('button',{name:'允许连接',exact:true}).click();await probe.getByRole('button',{name:'打开连接与模型设置',exact:true}).waitFor();
-await visitState('list');await probe.evaluate(()=>fixtureInspectFailure=true);await probe.locator('.machine-more').first().click();await probe.getByRole('menuitem',{name:'重新检查',exact:true}).click();await probe.getByText('未能检查',{exact:true}).first().waitFor();await probe.evaluate(()=>fixtureInspectFailure=false);await probe.locator('.machine-more').first().click();await probe.getByRole('menuitem',{name:'重新检查',exact:true}).click();await probe.locator('.machine-status.ready').waitFor();
-await visitState('list');await probe.evaluate(()=>fixtureInspectHold=true);await probe.locator('.machine-more').first().click();await probe.getByRole('menuitem',{name:'重新检查',exact:true}).click();await probe.waitForFunction(()=>typeof fixtureInspectRelease==='function');await probe.locator('.machine-more').first().click();await probe.getByRole('menuitem',{name:'重新检查',exact:true}).click();await probe.locator('.machine-status.ready').waitFor();await probe.evaluate(()=>fixtureInspectRelease());await probe.waitForTimeout(100);assert.equal(await probe.getByText('未能检查',{exact:true}).count(),0,'late old failure must not replace newer original-request observation');
-await visitState('error');await probe.getByText('未能读取机器列表。',{exact:true}).waitFor();assert.equal(await probe.getByText('还没有远程机器',{exact:true}).count(),0);await probe.evaluate(()=>fixtureRemoteFailure=false);await probe.getByRole('button',{name:'重试',exact:true}).click();await probe.getByText('还没有远程机器',{exact:true}).waitFor();
-await visitState('empty',{receiveIssue:'worker_peer_state_unsupported'});await probe.getByText('此版本无法读取已有的配对记录。',{exact:true}).waitFor();
-await visitState('empty');await probe.locator('.remote-add').click();await probe.getByRole('button',{name:'SSH',exact:true}).click();await probe.getByRole('button',{name:'SSH 连接',exact:true}).click();await probe.getByRole('textbox',{name:'搜索或输入 Host 别名'}).fill('new-manual-host');await probe.getByRole('textbox',{name:'搜索或输入 Host 别名'}).press('Enter');assert.ok((await probe.getByRole('button',{name:'SSH 连接',exact:true}).innerText()).includes('new-manual-host'));assert.equal(await probe.evaluate(()=>fixtureCalls.filter(v=>v==='StartSSHConnection'||v==='ConnectBot').length),0);await probe.close();
-const clock=await browser.newPage({viewport:{width:900,height:680}});await clock.clock.install();await clock.goto(server.resolvedUrls.local[0]+'desktop-settings-preview.html?surface=settings&section=machines&machines=list');await clock.locator('.machine-status.ready').waitFor();const checks=await clock.evaluate(()=>fixtureCalls.filter(v=>v==='InspectMachine').length);await clock.clock.runFor(60100);assert.equal(await clock.locator('.machine-status.ready').count(),0);assert.equal(await clock.evaluate(()=>fixtureCalls.filter(v=>v==='InspectMachine').length),checks);await clock.close();
-evidence.assertions.push('unknown original check never writes; host-proven undispatched becomes editable','manual Host Enter selects without starting connection','late old row-check failure cannot replace a newer successful original read','read errors remain distinct from empty and recover explicitly; native-readiness has settings action','readiness deadline repaints without network polling');
-evidence.assertions.push('approved grant with incompatible/nonready Worker stays unavailable, never false Connected','matching Host prefix Enter selects actual Host; custom alias remains supported','four delayed Start/Answer regressions preserved; original pairing write once');
-evidence.result='passed';evidence.assertions.push('header actions; no duplicate heading; aligned surfaces at three sizes/two themes','shared searchable SSH selector and inline native authentication','pending stays original dialog and no human approval polling','scoped configuration list/read-only preview/editor and focus refresh','pending-only request bell disappears after decision');}finally{await browser?.close();await server.close();await writeFile(resolve(out,'evidence.json'),JSON.stringify(evidence,null,2));console.log(out)}
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
+import {createServer} from 'vite';
+import {fixtureRuntime} from './desktop-settings-fixture.mjs';
+
+const {chromium}=await import(pathToFileURL(process.env.WORKER_PEER_PLAYWRIGHT_MODULE).href);
+const labels=JSON.parse(await readFile('internal/i18n/locales/zh-CN/settings.json','utf8'));
+const out=resolve('output/playwright/remote-next-'+Date.now());
+await mkdir(out,{recursive:true});
+const server=await createServer({cacheDir:'.cache/remote-next-ui',server:{port:0,hmr:false},plugins:[{name:'fixture',configureServer(s){
+  s.middlewares.use((q,r,n)=>{
+    if(q.url?.split('?')[0]!=='/wails/runtime.js')return n();
+    r.setHeader('Content-Type','application/javascript');
+    r.end(fixtureRuntime);
+  });
+}}]});
+const evidence={
+  source:execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim(),
+  dirty:!!execFileSync('git',['status','--porcelain','--untracked-files=no'],{encoding:'utf8'}).trim(),
+  level:'actual React/Chromium, synthetic settings transport',images:[],assertions:[],result:'pending'
+};
+const errors=[];
+async function page(browser,options){
+  const p=await browser.newPage(options);
+  p.on('pageerror',e=>errors.push(e.message));
+  return p;
+}
+const button=(p,name)=>p.getByRole('button',{name,exact:true});
+const dialog=p=>p.getByRole('dialog');
+const incoming=p=>p.getByRole('button',{name:/请求使用本机.*待你确认/});
+const calls=(p,name)=>p.evaluate(key=>fixtureCalls.filter(v=>v===key).length,name);
+const message=(p,key)=>p.getByText(labels[key],{exact:true});
+async function visit(p,machines='empty',extra={}){
+  const params=new URLSearchParams({surface:'settings',section:'machines',machines,...extra});
+  await p.goto(server.resolvedUrls.local[0]+'desktop-settings-preview.html?'+params);
+  await p.locator('.remote-add').waitFor();
+}
+async function openSSH(p){
+  await p.locator('.remote-add').click();
+  await button(p,'SSH').click();
+}
+async function selectAlias(p,query,expected){
+  await button(p,'SSH 连接').click();
+  const search=p.getByRole('textbox',{name:'搜索或输入 Host 别名'});
+  await search.fill(query);
+  await search.press('Enter');
+  assert.ok((await button(p,'SSH 连接').innerText()).includes(expected));
+}
+async function machineAction(p,name){
+  await p.locator('.machine-more').first().click();
+  await p.getByRole('menuitem',{name,exact:true}).click();
+}
+
+async function layout(browser,theme,size,width,height){
+  const p=await page(browser,{viewport:{width,height}});
+  const shot=async name=>{
+    const metrics=await p.evaluate(()=>{
+      const header=document.querySelector('.settings-toolbar');
+      const r=(document.querySelector('[role=dialog]')||header).getBoundingClientRect();
+      const list=document.querySelector('.remote-machine-list,.remote-empty');
+      return {
+        listAxis:list?.getBoundingClientRect().x,
+        headerAxis:header.getBoundingClientRect().x+parseFloat(getComputedStyle(header).paddingLeft),
+        duplicateTitle:document.querySelectorAll('.machine-section h1,.machine-section h2').length,
+        x:r.x,y:r.y,w:r.width,h:r.height,overflow:document.documentElement.scrollWidth>innerWidth
+      };
+    });
+    const {x,y,w,h,overflow,listAxis,headerAxis}=metrics;
+    assert.ok(!overflow&&x>=0&&y>=0&&x+w<=width+1&&y+h<=height+1,JSON.stringify(metrics));
+    assert.equal(metrics.duplicateTitle,0);
+    if(listAxis!==undefined)assert.ok(Math.abs(listAxis-headerAxis)<1,JSON.stringify(metrics));
+    const path=[theme,size,name].join('-')+'.png';
+    await p.screenshot({path:resolve(out,path)});
+    evidence.images.push({path,metrics});
+  };
+  await visit(p,'empty',{theme});
+  await message(p,'remoteEmptyTitle').waitFor();
+  assert.equal(await incoming(p).count(),0);
+  await shot('empty');
+  await p.locator('.remote-add').click();
+  assert.equal(await p.getByLabel('Bot 端口',{exact:true}).getAttribute('placeholder'),'9317');
+  await shot('address');
+  await button(p,'SSH').click();
+  await button(p,'手动连接').click();
+  assert.equal(await p.getByLabel('SSH 端口',{exact:true}).inputValue(),'22');
+  assert.equal(await button(p,'密码登录').getAttribute('aria-pressed'),'true');
+  await shot('manual');
+  await button(p,'密钥登录').click();
+  await p.locator('.remote-key-picker').waitFor();
+  await shot('manual-key');
+  await button(p,'已有主机').click();
+  await selectAlias(p,'fed','fedora');
+  assert.equal(await calls(p,'StartSSHConnection'),0);
+  await shot('ssh');
+  await button(p,'连接').click();
+  await button(p,'信任此主机').waitFor();
+  await shot('authentication');
+  assert.equal(await button(p,'取消').count(),1);
+  await button(p,'信任此主机').click();
+  await message(p,'remoteAwaitingApproval').waitFor();
+  await shot('pending');
+  const n=await calls(p,'InspectMachine');
+  await p.waitForTimeout(200);
+  assert.equal(await calls(p,'InspectMachine'),n);
+  await p.locator('.runtime-close').click();
+  await visit(p,'list',{theme,inbox:'pending'});
+  await incoming(p).waitFor();
+  await shot('list');
+  await p.locator('.machine-more').first().click();
+  await shot('machine-menu');
+  await p.keyboard.press('Escape');
+  await incoming(p).click();
+  await shot('request');
+  await button(p,labels.remoteAllowRequest).click();
+  await message(dialog(p),'remoteAllowed').waitFor();
+  await button(p,labels.remoteDone).click();
+  await incoming(p).waitFor({state:'detached'});
+  assert.equal(await calls(p,'DecideWorkerPairing'),1);
+  await p.close();
+}
+
+async function delayedAuthentication(p){
+  const secret=p.getByLabel(labels.sshSecret);
+  const begin=async ssh=>{
+    await visit(p,'empty',{ssh});
+    await openSSH(p);
+    await button(p,'SSH 连接').click();
+    await p.getByRole('menuitemradio',{name:'fedora',exact:true}).click();
+    await button(p,'连接').click();
+  };
+  await begin('late-start');
+  await p.getByRole('alert').waitFor();
+  await button(p,'连接').click();
+  await secret.waitFor();
+  await p.evaluate(()=>fixtureSSHStartRelease());
+  await p.waitForTimeout(800);
+  assert.equal(await secret.count(),1);
+  await secret.fill('fixture');
+  await secret.press('Enter');
+  await message(p,'remoteAwaitingApproval').waitFor();
+  assert.equal(await calls(p,'StartSSHConnection'),2);
+  assert.equal(await calls(p,'ConnectBot'),1);
+
+  await begin('same-start');
+  await secret.waitFor();
+  await p.evaluate(()=>fixtureSSHStartRelease());
+  await p.waitForTimeout(100);
+  assert.equal(await secret.count(),1);
+  for(const kind of ['late-answer','late-answer-error']){
+    await begin(kind);
+    await secret.fill('fixture');
+    await secret.press('Enter');
+    const second=p.getByText('Second key passphrase:',{exact:true});
+    await second.waitFor();
+    await p.evaluate(()=>fixtureSSHAnswerRelease());
+    await p.waitForTimeout(100);
+    assert.equal(await second.count(),1);
+    assert.equal(await p.getByRole('alert').count(),0);
+  }
+}
+
+async function connectionState(p){
+  await visit(p,'empty',{connectedIssue:'bot_worker_contract_incompatible'});
+  await p.locator('.remote-add').click();
+  await p.getByLabel('机器地址',{exact:true}).fill('192.168.1.25');
+  await button(p,'连接').click();
+  await message(p,'remoteAuthorizedUnavailable').waitFor();
+  assert.equal(await message(p,'remoteConnectedTitle').count(),0);
+  assert.equal(await button(dialog(p),labels.machineRecheck).count(),1);
+  assert.equal(await calls(p,'ConnectBot'),1);
+
+  await visit(p,'unknown');
+  await machineAction(p,'连接');
+  await message(p,'remoteRequestUnknown').waitFor();
+  assert.equal(await message(p,'remoteAwaitingApproval').count(),0);
+  assert.equal(await button(p,'连接').count(),0);
+  await p.evaluate(()=>fixtureUndispatched=true);
+  await button(p,labels.remoteCheckApproval).click();
+  await button(p,'连接').waitFor();
+  assert.equal(await calls(p,'ConnectBot'),0);
+  await visit(p,'unsent');
+  await machineAction(p,'连接');
+  await message(p,'remoteNotSent').waitFor();
+
+  await visit(p,'empty',{inbox:'pending',pairingError:'worker_login_required'});
+  await incoming(p).click();
+  await button(p,labels.remoteAllowRequest).click();
+  await button(p,labels.remoteOpenWorkerSettings).waitFor();
+
+  await visit(p,'list');
+  await p.evaluate(()=>fixtureInspectFailure=true);
+  await machineAction(p,labels.machineRecheck);
+  await message(p,'remoteCheckUnreadable').first().waitFor();
+  await p.evaluate(()=>fixtureInspectFailure=false);
+  await machineAction(p,labels.machineRecheck);
+  await p.locator('.machine-status.ready').waitFor();
+
+  await visit(p,'list');
+  await p.evaluate(()=>fixtureInspectHold=true);
+  await machineAction(p,labels.machineRecheck);
+  await p.waitForFunction(()=>typeof fixtureInspectRelease==='function');
+  await machineAction(p,labels.machineRecheck);
+  await p.locator('.machine-status.ready').waitFor();
+  await p.evaluate(()=>fixtureInspectRelease());
+  await p.waitForTimeout(100);
+  assert.equal(await message(p,'remoteCheckUnreadable').count(),0,'old failure must not replace newer read');
+
+  await visit(p,'error');
+  await message(p,'remoteListUnavailable').waitFor();
+  assert.equal(await message(p,'remoteEmptyTitle').count(),0);
+  await p.evaluate(()=>fixtureRemoteFailure=false);
+  await button(p,labels.remoteRetry).click();
+  await message(p,'remoteEmptyTitle').waitFor();
+  await visit(p,'empty',{receiveIssue:'worker_peer_state_unsupported'});
+  await message(p,'remoteStateVersion').waitFor();
+  await visit(p);
+  await openSSH(p);
+  await selectAlias(p,'new-manual-host','new-manual-host');
+  assert.equal(await calls(p,'StartSSHConnection'),0);
+  assert.equal(await calls(p,'ConnectBot'),0);
+}
+
+let browser;
+try{
+  await server.listen();
+  browser=await chromium.launch({executablePath:process.env.WORKER_PEER_CHROME||'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome',headless:true});
+  for(const theme of ['light','dark']){
+    for(const viewport of [['large',1280,900],['compact',900,680],['narrow',620,720]]){
+      await layout(browser,theme,...viewport);
+    }
+  }
+  const probe=await page(browser);
+  await delayedAuthentication(probe);
+  await connectionState(probe);
+  await probe.close();
+  const clock=await page(browser,{viewport:{width:900,height:680}});
+  await clock.clock.install();
+  await visit(clock,'list');
+  await clock.locator('.machine-status.ready').waitFor();
+  const checks=await calls(clock,'InspectMachine');
+  await clock.clock.runFor(60100);
+  assert.equal(await clock.locator('.machine-status.ready').count(),0);
+  assert.equal(await calls(clock,'InspectMachine'),checks);
+  await clock.close();
+  assert.deepEqual(errors,[]);
+  evidence.assertions.push(
+    'Aligned header, list and dialogs at three sizes and two themes',
+    'SSH password and key fields, alias selection and manual entry without dispatch',
+    'Pending request stays in dialog without polling, incoming approval reconciles once',
+    'Four delayed SSH start/answer cases preserve the current prompt and single pairing write',
+    'Incompatible approved Worker stays unavailable, unknown original request cannot be resent',
+    'Late failures cannot replace newer checks, read errors recover explicitly, readiness expires without polling'
+  );
+  evidence.result='passed';
+}finally{
+  await browser?.close();
+  await server.close();
+  await writeFile(resolve(out,'evidence.json'),JSON.stringify(evidence,null,2));
+  console.log(out);
+}

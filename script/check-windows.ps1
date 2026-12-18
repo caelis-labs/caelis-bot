@@ -65,15 +65,23 @@ try {
       # Native state writes in these packages hit the runner's FlushFileBuffers
       # path during concurrent tests. Run them a package at a time with the same
       # test cases, durability checks and timeout.
+      # A cached pass skips TestMain and cannot produce this run's traces.
+      # Run only the trace producers uncached, once in the original suite.
+      $taskTracePackages = @(
+        'github.com/caelis-labs/caelis-bot/internal/app'
+        'github.com/caelis-labs/caelis-bot/internal/botmemory'
+        'github.com/caelis-labs/caelis-bot/internal/workerpeer'
+      )
       $taskStatePackages = @(
         'github.com/caelis-labs/caelis-bot/internal/textchannel'
         'github.com/caelis-labs/caelis-bot/internal/weixin'
         'github.com/caelis-labs/caelis-bot/internal/windowsupdate'
-        'github.com/caelis-labs/caelis-bot/internal/workerpeer'
       )
-      $taskOtherPackages = @($taskPackages | Where-Object { $_ -notin $taskPartitions.Package -and $_ -notin $taskStatePackages })
+      $taskOtherPackages = @($taskPackages | Where-Object { $_ -notin $taskPartitions.Package -and $_ -notin $taskStatePackages -and $_ -notin $taskTracePackages })
       try { Invoke-BotCommand go test -json -p 2 -timeout 180s @taskOtherPackages }
       catch { $taskFullSuiteError = $_ }
+      try { Invoke-BotCommand go test -json -p 1 -timeout 180s -count=1 @taskTracePackages }
+      catch { if (-not $taskFullSuiteError) { $taskFullSuiteError = $_ } }
       try { Invoke-BotCommand go test -json -p 1 -timeout 180s @taskStatePackages }
       catch { if (-not $taskFullSuiteError) { $taskFullSuiteError = $_ } }
       foreach ($taskPartition in $taskPartitions) {

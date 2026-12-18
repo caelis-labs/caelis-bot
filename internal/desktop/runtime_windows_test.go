@@ -4,10 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
+	"errors"
 	"image/png"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -16,9 +20,55 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestWindowsFailureAfterTrayQuitRecordsBothStages(t *testing.T) {
+	trace := newLaunchTrace()
+	if err := trace.open(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	trace.stop("tray", nil)
+	trace.failureMessage("wails_fatal", errors.New("private text"))
+	raw, err := os.ReadFile(trace.path)
+	if err != nil || bytes.Contains(raw, []byte("private text")) {
+		t.Fatal("missing or unsafe launch records", err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+	if len(lines) != 3 {
+		t.Fatal("unexpected number of records", len(lines))
+	}
+	want := []launchRecord{
+		{Stage: "quit_requested", Source: "tray"},
+		{Stage: "wails_fatal", Source: "tray", Code: 1},
+		{Stage: "exit", Source: "tray", Code: 1},
+	}
+	for i, expected := range want {
+		var record launchRecord
+		if err := json.Unmarshal(lines[i], &record); err != nil || record.Stage != expected.Stage || record.Source != expected.Source || record.Code != expected.Code {
+			t.Fatal(record, err)
+		}
+	}
+}
+
 func TestWindowsMissingAssetsFailBeforeProductStartup(t *testing.T) {
-	if err := Run(nil); err == nil {
+	root := t.TempDir()
+	t.Setenv("CAELIS_BOT_DATA_DIR", root)
+	t.Setenv("CAELIS_BOT_PORTABLE_ROOT", "")
+	var messages []string
+	if err := runWindows(nil, func(message string) { messages = append(messages, message) }); err == nil {
 		t.Fatal("missing assets accepted")
+	}
+	log := filepath.Join(root, "Logs", "startup.jsonl")
+	if len(messages) != 1 || !strings.Contains(messages[0], log) {
+		t.Fatal("expected one failure dialog pointing to the launch log")
+	}
+	raw, err := os.ReadFile(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+	var last launchRecord
+	if err := json.Unmarshal(lines[len(lines)-1], &last); err != nil || last.Stage != "exit" || last.Code != 1 ||
+		last.Source != "assets" || last.Launch == "" || !strings.Contains(messages[0], last.Launch) {
+		t.Fatal("early failure must identify the same launch in the dialog and log", last, err)
 	}
 }
 

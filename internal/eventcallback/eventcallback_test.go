@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -685,6 +686,15 @@ func TestLoopbackHTTPProtocolCapabilityIsolationAndRestartPortReuse(t *testing.T
 }
 
 func TestStandardExternalClientsPythonNodeCurlDeliver(t *testing.T) {
+	// Windows CI and local setup install Python 3 as python.exe. A
+	// python3.exe on PATH may only be the Microsoft Store alias (9009).
+	python := "python3"
+	if runtime.GOOS == "windows" {
+		probe := exec.Command("python", "-c", "import urllib.request")
+		if probe.Run() == nil {
+			python = probe.Path
+		}
+	}
 	root := t.TempDir()
 	tickets := callbackfixture.Seed(t, root, "codex", time.Now(), callbackfixture.Request{ID: "client-curl"}, callbackfixture.Request{ID: "client-python3"}, callbackfixture.Request{ID: "client-node"})
 	svc, err := Start(root, Options{})
@@ -712,7 +722,7 @@ func TestStandardExternalClientsPythonNodeCurlDeliver(t *testing.T) {
 		},
 		{
 			name: "python3",
-			bin:  "python3",
+			bin:  python,
 			run: func(url, token string) *exec.Cmd {
 				script := `import os, urllib.request
 req = urllib.request.Request(
@@ -723,7 +733,7 @@ req = urllib.request.Request(
 )
 with urllib.request.urlopen(req, timeout=5) as resp:
     print(resp.read().decode())`
-				cmd := exec.Command("python3", "-c", script)
+				cmd := exec.Command(python, "-c", script)
 				cmd.Env = append(os.Environ(), "CB_URL="+url, "CB_TOKEN="+token)
 				return cmd
 			},

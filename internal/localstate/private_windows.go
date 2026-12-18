@@ -86,6 +86,9 @@ func claimablePrivateOwner(owner, defaultOwner *windows.SID) bool {
 }
 
 func protectPath(path string, directory bool) error {
+	return ensureProtection(path, directory, applyProtection)
+}
+func ensureProtection(path string, directory bool, apply func(string, bool) error) error {
 	info, err := os.Lstat(path)
 	if err != nil {
 		return err
@@ -93,6 +96,15 @@ func protectPath(path string, directory bool) error {
 	if directory != info.IsDir() || (!directory && !info.Mode().IsRegular()) {
 		return errors.New("invalid private object type")
 	}
+	// Re-attest through a fresh read-only handle on every call. Do not cache
+	// path names or request WRITE_DAC on an already protected object.
+	if checkPrivate(path, directory) == nil {
+		return nil
+	}
+	return apply(path, directory)
+}
+
+func applyProtection(path string, directory bool) error {
 	h, user, err := privateHandle(path, true)
 	if err != nil {
 		return err
@@ -110,7 +122,11 @@ func protectPath(path string, directory bool) error {
 	if err != nil {
 		return err
 	}
-	return windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil)
+	if err := windows.SetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.DACL_SECURITY_INFORMATION|windows.PROTECTED_DACL_SECURITY_INFORMATION, nil, nil, acl, nil); err != nil {
+		return err
+	}
+	// Filesystems without persistent ACLs cannot host private Bot state.
+	return checkPrivate(path, directory)
 }
 
 func ProtectDirectory(path string) error  { return protectPath(path, true) }

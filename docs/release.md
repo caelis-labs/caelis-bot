@@ -174,10 +174,40 @@ Windows x64 targets Windows 10 22H2+ with WebView2; review is on Windows 11. No 
 4. Packages are **unsigned**. If blocked, verify the source/contact your administrator; do not disable
    protections. Open the tray/character and configure Caelis or local Codex.
 
-Stable, Preview and Dev have separate identities/data/update subscriptions; Stable does not migrate Preview
-data. ZIP and Setup in the same channel share persistent data under `%LOCALAPPDATA%`; deleting ZIP or
-uninstalling Setup retains it. Setup owns its registered notifications/protocol/shortcuts/startup entries; ZIP
-does not register these. Foreign/legacy entries are not removed implicitly.
+Stable, Preview and Dev have separate identities and update subscriptions. Use a separate
+directory for each channel. Setup uses the account profile (Stable uses
+`%LOCALAPPDATA%\Caelis Bot`) and owns its notifications, protocol, shortcuts and startup
+integration. Uninstalling Setup retains the profile. ZIP creates no shell registrations.
+
+**Portable ZIP**. Extract the complete package into a writable, private NTFS folder.
+Keep `portable.json` next to `caelis-bot.exe`. The default profile is the sibling
+`Data` directory, including `Logs`, `WebView2`, `Updates`, the Notebook, private temporary
+files, runtime home and bundled Caelis service staging. Bot refuses an invalid marker
+or unwritable/private-storage failure. It never searches account profiles for a replacement.
+Select an external Codex executable explicitly if needed. Windows credentials and
+sandbox protection still belong to the OS account. External tools and Windows may
+maintain their own state outside Data. Never share Data or assume credentials transfer
+between machines. Deleting the extracted folder **also deletes Data**.
+
+**Moving from an earlier ZIP**. Quit Bot and let active tasks finish first. Back up the
+old profile privately. Start fresh by extracting to a new directory, then reconnect
+accounts. Alternatively, keep using the old profile by setting the process-only
+`CAELIS_BOT_DATA_DIR` to its absolute path before launching. For example, in a fresh
+PowerShell window for Stable, run `$env:CAELIS_BOT_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Caelis Bot'`
+then `.\caelis-bot.exe`. Close that shell when finished. To migrate files, with all
+owners stopped, copy the complete backed-up profile into an empty private `Data`
+on the same account, preserving permissions. Leave the original intact. Check the
+Notebook, external runtime paths, task ownership and sign-in before resuming work.
+Do not merge existing profiles or copy credential stores separately. No automatic
+migration or deletion occurs. An older updater can pass its original profile for
+one relaunch. A fresh launch without an override follows the new ZIP default.
+
+**Startup diagnostics**. Check `Logs\startup.jsonl` in the selected profile.
+Group by `Launch` and `PID`, then compare UTC time, stage, exit source, numeric code
+and sanitized cause. A previous file is retained at rotation. A missing exit record
+does not establish the cause of a forced stop. If storage could not be opened, the
+startup dialog contains the stage and launch ID. Share only the affected records
+after reviewing them.
 
 Use Settings → Updates only for releases with valid signed update metadata, or install newer official Setup
 into the existing directory. Quit before manual ZIP replacement and retain user data. Setup remembers its
@@ -217,7 +247,7 @@ that baseline. Readback failure retains the old baseline. Historical assets rema
 Update handoff preserves original receipts, waits for the owner to close and commits before replacement. ZIP
 replaces only owned files on the same volume with private staging/backup and rollback; NSIS failure may
 require manual reinstall. Waiting/installing/missing receipts stay unknown rather than replaying effects. CLI
-management uses a private stable host-workspace outside the program directory. An already shared Host may
+management uses a private host-workspace in the selected local cache (under Data for ZIP). An already shared Host may
 retain its old directory until it exits; Bot exit and uninstall do not authorize killing that Host or its
 active work.
 

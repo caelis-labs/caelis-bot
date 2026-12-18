@@ -17,8 +17,16 @@ Caelis Bot 是一个带有可拖动 3D 角色的个人桌面助手。与本机 C
 | 平台 | 下载 | 指南 |
 | --- | --- | --- |
 | macOS · Apple Silicon | [DMG](https://github.com/caelis-labs/caelis-bot/releases/latest) · 已签名、公证 | [安装说明](docs/release.md#macos) |
-| Windows · x64 | [Setup / ZIP](https://github.com/caelis-labs/caelis-bot/releases) · 未签名 | [安装说明](docs/release.md#windows) |
+| Windows · x64 | [Setup / ZIP](https://github.com/caelis-labs/caelis-bot/releases) · 未签名 | [安装说明](docs/release.md#windows) · ZIP 用户请看下方迁移提示 |
 | Linux / WSL · amd64、arm64 | [完整 tar.gz](https://github.com/caelis-labs/caelis-bot/releases/latest) · 签名校验、用户服务 | [安装说明](docs/release.md#linux-headless) |
+
+**Windows ZIP 迁移提示**　完整解压到本人可写、支持私有权限的 NTFS 文件夹，保留
+`portable.json`。新版默认将数据保存在程序旁的 `Data`。删除整个解压目录也会删除数据。
+旧版资料不会自动导入或删除。请先结束工作、退出 Bot 并私密备份。可以在新目录重新登录，
+也可以在当前 PowerShell 窗口设置 `$env:CAELIS_BOT_DATA_DIR = Join-Path $env:LOCALAPPDATA 'Caelis Bot'`
+后执行 `.\caelis-bot.exe`，显式沿用原稳定版目录。如要迁移，请在同一账户下将完整备份保留权限复制到空的
+`Data`，再核对笔记、运行时路径和登录状态。不要混合两个资料目录或单独复制凭据。
+启动异常请按同一启动标识和 PID 检查资料目录里的 `Logs\startup.jsonl`。
 
 使用安装包附带的 `.sha256` 文件核验下载。各平台独立发布，请按指南选择对应安装包和渠道。
 

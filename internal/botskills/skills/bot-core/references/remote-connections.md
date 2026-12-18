@@ -1,6 +1,10 @@
 # Connect a remote Worker environment
 
-The destination must already run Bot. Use Settings → Remote machines → Add machine:
+The destination must already run Bot. Ask its user to enable **Accept remote Worker requests**
+in Settings → Remote machines. Reception starts off, including after upgrading from
+versions that listened automatically. Leave reception off on an outbound-only machine.
+Disabling reception preserves grants. Revoke a grant separately to remove access.
+Use Settings → Remote machines → Add machine on the initiating computer:
 
 - Address: hostname/IP and Bot service port (default 9317), or explicit HTTP(S) URL.
 - SSH: an existing local OpenSSH Host or manual hostname/IP, SSH port (default 22),

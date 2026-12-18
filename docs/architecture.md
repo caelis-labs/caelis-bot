@@ -690,6 +690,13 @@ grant and revocation checks.
 
 ## Workers, peers and files
 
+Only explicit reception opt-in in `WorkerPeers/listener.json` allows inbound
+Worker requests. Historical dedicated addresses carry no consent. Desktop
+opens a dedicated authenticated service on port 9317 by default when enabled.
+The web host gates the same protocol on its configured HTTP listener and
+opens no additional port. Disabling reception preserves grants, outbound
+connections and original Worker ownership. Revocation is separate.
+
 The Bot decides when to delegate within the user's instructions. A resident
 caption, input kind or reminder category does not confer Worker authority.
 The bridge still authenticates the invocation. Runtime connectivity, execution

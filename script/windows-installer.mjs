@@ -15,6 +15,7 @@ export function installerInventory(directory) {
     for (const entry of readdirSync(dir, {withFileTypes:true}).sort((a,b)=>a.name.localeCompare(b.name,'en'))) {
       const path = join(dir,entry.name), name = relative(root,path).replaceAll('\\','/');
       literal(name);
+      if (/^data(?:\/|$)/i.test(name)) throw new Error('Data is private and cannot be part of a Windows package');
       if (entry.isSymbolicLink()) throw new Error('Installer payload must not contain links');
       if (entry.isDirectory()) {folders.push(name); walk(path);}
       else if (entry.isFile()) files.push(name);

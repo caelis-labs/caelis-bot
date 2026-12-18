@@ -28,6 +28,13 @@ func (s *Service) WorkerSharing() api.WorkerSharing {
 	return s.workerSharing.WorkerSharing()
 }
 
+func (s *Service) SetWorkerReception(enabled bool) (api.WorkerSharing, error) {
+	if s.workerSharing == nil {
+		return api.WorkerSharing{}, errors.New("worker_sharing_unavailable")
+	}
+	err := s.workerSharing.SetWorkerReception(enabled)
+	return s.WorkerSharing(), err
+}
 func (s *Service) RefreshWorkerSharing() api.WorkerSharing {
 	p, ok := s.workerSharing.(interface {
 		RefreshWorkerSharing(context.Context) api.WorkerSharing

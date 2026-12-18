@@ -4,6 +4,7 @@ import {useEffect,useRef,useState} from 'react';
 import {backend,desktop} from '../../desktop';
 import {useI18n} from '../../i18n';
 import type {Machine,WorkerSharing,WorkerPeerSource} from '../../backend/contract';
+import {SettingGroup,SettingRow} from '../../SettingsUI';
 import {SetupLoading,SetupButton} from '../../SetupLoading';
 import {ArrowClockwiseIcon} from '@phosphor-icons/react/dist/csr/ArrowClockwise';
 import {SettingsActionMenu} from '../SettingsActionMenu';
@@ -25,6 +26,7 @@ export function MachineSettings({standalone=false,call=backend,active=true}:{sta
  const [source,setSource]=useState<WorkerPeerSource>(),[removing,setRemoving]=useState<Machine>();
  const [sourceError,setSourceError]=useState<''|'read'|'revoke'>('');
  const generation=useRef(0),sourceGeneration=useRef(0),sourceMutation=useRef(false),refreshing=useRef(false),refreshCycle=useRef(0);
+ const [changingReception,setChangingReception]=useState(false),[receptionError,setReceptionError]=useState(false);
  const inspections=useRef<Record<string,number>>({});
  const reload=async(check=false)=>{
   const epoch=++generation.current;
@@ -37,7 +39,23 @@ export function MachineSettings({standalone=false,call=backend,active=true}:{sta
    if(check){let next=0;await Promise.all(Array.from({length:Math.min(3,values.length)},async()=>{while(next<values.length&&generation.current===epoch){const v=values[next++];if(v.archived)continue;try{const fresh=await call<Machine>('InspectMachine',v.id,'');if(generation.current===epoch){setMachines(old=>old.map(item=>item.id===fresh.id?fresh:item));setUnread(old=>({...old,[v.id]:false}))}}catch{if(generation.current===epoch)setUnread(old=>({...old,[v.id]:true}))}}}))}
   }catch{if(generation.current===epoch){setLoaded(true);setListError(true)}}
  };
- const readSharing=async()=>{if(sourceMutation.current)return;const epoch=++sourceGeneration.current;try{const value=await call<WorkerSharing>('RefreshWorkerSharing');if(sourceGeneration.current===epoch){setSharing(value);setSourceError('')}}catch{if(sourceGeneration.current===epoch)setSourceError('read')}};
+ const readSharing=async()=>{if(sourceMutation.current)return;const epoch=++sourceGeneration.current;try{const value=await call<WorkerSharing>('RefreshWorkerSharing');if(sourceGeneration.current===epoch){setSharing(value);setReceptionError(false);setSourceError('')}}catch{if(sourceGeneration.current===epoch)setSourceError('read')}};
+ const changeReception=async(enabled:boolean)=>{
+  if(sourceMutation.current)return;
+  sourceMutation.current=true;
+  sourceGeneration.current++;
+  setChangingReception(true);
+  setReceptionError(false);
+  try{
+   const value=await call<WorkerSharing>('SetWorkerReception',enabled);
+   setSharing(value);
+   setReceptionError(value.enabled!==enabled||value.listening!==enabled);
+  }catch{
+   // A lost reply cannot authorize a second write. Read the committed state.
+   setReceptionError(true);
+   try{setSharing(await call<WorkerSharing>('WorkerSharing'))}catch{setSourceError('read')}
+  }finally{sourceMutation.current=false;setChangingReception(false)}
+ };
  const refresh=async()=>{if(refreshing.current)return;const cycle=++refreshCycle.current;refreshing.current=true;setChecking(true);try{await Promise.all([reload(true),readSharing()])}finally{if(refreshCycle.current===cycle){refreshing.current=false;setChecking(false)}}};
  const inspectOne=async(id:string)=>{const epoch=generation.current,ticket=(inspections.current[id]||0)+1;inspections.current[id]=ticket;const current=()=>generation.current===epoch&&inspections.current[id]===ticket;try{const fresh=await call<Machine>('InspectMachine',id,'');if(current()){setMachines(old=>old.map(v=>v.id===id?fresh:v));setUnread(old=>({...old,[id]:false}))}}catch{if(current())setUnread(old=>({...old,[id]:true}))}};
  useEffect(()=>{if(active)void refresh();return()=>{generation.current++;sourceGeneration.current++;refreshCycle.current++;refreshing.current=false}},[active,call]);
@@ -52,6 +70,10 @@ export function MachineSettings({standalone=false,call=backend,active=true}:{sta
     <SetupButton className="remote-refresh" busy={checking} disabled={!loaded} onClick={()=>void refresh()} aria-label={t('settings.machineRecheck')} title={t('settings.machineRecheck')}><ArrowClockwiseIcon size={18}/></SetupButton>
    </div>
   </div>
+  {sharing&&<SettingGroup><SettingRow label={t('settings.remoteReception')} htmlFor="worker-reception" description={t('settings.remoteReceptionHelp')}>
+   <input id="worker-reception" type="checkbox" className="settings-switch" role="switch" disabled={changingReception||sourceError==='read'||!!sharing.issue&&!sharing.enabled} checked={sharing.enabled} onChange={event=>void changeReception(event.target.checked)}/>
+  </SettingRow></SettingGroup>}
+  {receptionError&&<div role="alert" className="remote-inline-state">{t('settings.remoteReceptionFailed')}</div>}
   {!loaded||!sharing&&!sourceError&&visible.length===0?<SetupLoading/>:visible.length+sources.length+pending.length===0?(listError||sourceError||sharing?.issue?null:<div className="remote-empty"><DesktopTowerIcon size={32}/><h3>{t('settings.remoteEmptyTitle')}</h3><button className="primary" onClick={()=>setEditor(true)}><PlusIcon size={16}/>{t('settings.remoteAdd')}</button></div>):<MachineConnectionList machines={visible} sources={sources} requests={pending} unread={unread} sourcesUnread={sourceError==='read'} onMachine={setEditing} onMachineMenu={(machine,anchor)=>setMenu({machine,anchor})} onSource={setSource} onSourceMenu={(source,anchor)=>setMenu({source,anchor})} onRequest={request=>setRequests(request.id)}/>}
   {listError&&<div role="status" className="remote-inline-state"><span>{t(visible.length?'settings.remoteListStale':'settings.remoteListUnavailable')}</span><button className="text-action" disabled={checking} onClick={()=>void refresh()}>{t('settings.remoteRetry')}</button></div>}
   {!listError&&(sourceError||sharing?.issue)&&<div role="status" className="remote-inline-state remote-receive-issue"><span>{t(sourceError==='revoke'?'settings.remoteRevokeUnconfirmed':sourceError==='read'?'settings.remoteInboxUnreadable':incomingProblem(sharing?.issue||''))}</span><button className="text-action" disabled={checking} onClick={()=>void refresh()}>{t('settings.remoteRetry')}</button>{sharing?.issue?.startsWith('worker_peer_state_')&&<button className="text-action" onClick={()=>void desktop('ExportDiagnostics')}>{t('settings.remoteSaveDiagnostics')}</button>}</div>}

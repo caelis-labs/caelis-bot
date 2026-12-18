@@ -19,22 +19,50 @@ const windowsCaptureWarmSlots = 2
 // A used HWND is destroyed: hidden WebViews can retain a compositor frame even after React
 // unmounts, flashing an old selection when shown again. Prewarm its replacement
 // only after the editor closes or a clipboard pin is ready, without activation.
-func (c *windowsCapture) prewarm() {
-	if c.driver.stopped.Load() {
+func (c *windowsCapture) schedulePrewarm() {
+	c.mu.Lock()
+	epoch, ok := c.generation, c.canPrewarmLocked()
+	c.mu.Unlock()
+	if ok {
+		go c.prewarm(epoch)
+	}
+}
+
+func (c *windowsCapture) admitWarmLocked(epoch uint64) bool {
+	return epoch == c.generation && c.canPrewarmLocked()
+}
+
+func (c *windowsCapture) prewarm(epoch uint64) {
+	c.mu.Lock()
+	ok := c.admitWarmLocked(epoch)
+	c.mu.Unlock()
+	if !ok {
 		return
 	}
 	application.InvokeSync(func() {
 		c.mu.Lock()
-		if c.prewarming || !c.canPrewarmLocked() {
+		if c.prewarming || !c.admitWarmLocked(epoch) {
 			c.mu.Unlock()
 			return
 		}
 		c.prewarming = true
 		c.mu.Unlock()
-		defer func() { c.mu.Lock(); c.prewarming = false; c.mu.Unlock() }()
+		defer func() {
+			failed := recover() != nil
+			c.mu.Lock()
+			c.prewarming = false
+			newer := c.generation != epoch
+			c.mu.Unlock()
+			if failed && c.driver.diagnostic != nil {
+				c.driver.diagnostic("capture_warm_failed", "renderer unavailable")
+			}
+			if newer {
+				c.schedulePrewarm()
+			}
+		}()
 		for {
 			c.mu.Lock()
-			admitted := c.canPrewarmLocked()
+			admitted := c.admitWarmLocked(epoch)
 			c.mu.Unlock()
 			if !admitted {
 				return
@@ -46,9 +74,15 @@ func (c *windowsCapture) prewarm() {
 				// without SWP_NOACTIVATE even for Hidden windows. Keep this empty
 				// renderer non-activating until it is assigned to a user capture.
 				Windows: application.WindowsWindow{HiddenOnTaskbar: true, DisableFramelessWindowDecorations: true, ExStyle: 0x08210080}})
+			if w == nil || w.NativeWindow() == nil {
+				if c.driver.diagnostic != nil {
+					c.driver.diagnostic("capture_warm_failed", "no window")
+				}
+				return
+			}
 			disableWindowsCaptureTransitions(uintptr(w.NativeWindow()))
 			c.mu.Lock()
-			if !c.canPrewarmLocked() {
+			if !c.admitWarmLocked(epoch) {
 				c.mu.Unlock()
 				w.Close()
 				return
@@ -83,7 +117,7 @@ func (c *windowsCapture) canPrewarmLocked() bool {
 	return true
 }
 func (c *windowsCapture) takeWarmWindowLocked() (*application.WebviewWindow, string) {
-	if len(c.warmWindows) == 0 {
+	if !c.enabled || len(c.warmWindows) == 0 {
 		return nil, ""
 	}
 	warm := c.warmWindows[0]

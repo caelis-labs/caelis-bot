@@ -36,6 +36,9 @@ func runtimeBinary(explicit string) (string, error) {
 		}
 		return installedBinary(p), nil
 	}
+	if runtime.GOOS == "windows" && os.Getenv("CAELIS_BOT_PORTABLE_ROOT") != "" {
+		return "", errRuntimeMissing
+	}
 	if p, e := exec.LookPath("codex"); e == nil {
 		return installedBinary(p), nil
 	}

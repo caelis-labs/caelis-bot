@@ -5,7 +5,9 @@ import {join} from 'node:path';
 const platform = {darwin: 'darwin', win32: 'windows'}[process.platform];
 if (!platform) throw new Error('Native desktop checks require Darwin or Windows');
 const tags = platform === 'darwin' ? ['-tags', 'private_mac_apis'] : [];
-const go = (args, options) => execFileSync('go', args, options);
+const go = (args, options) => platform==='windows' && args[0]==='test'
+  ? execFileSync('python', ['script/windows-go.py', ...args], options)
+  : execFileSync('go', args, options);
 const packages = go(['list', ...tags, '-f',
   '{{.ImportPath}}\t{{.Dir}}\t{{join .TestGoFiles " "}} {{join .XTestGoFiles " "}}',
   './internal/...', './cmd/...'], {encoding: 'utf8'}).replace(/\r?\n$/, '').split(/\r?\n/);

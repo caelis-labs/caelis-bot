@@ -13,3 +13,5 @@ frontend/public/icons/** -text
 frontend/assets/caelis-avatar-v1.svg -text
 internal/desktop/assets/** -text
 resources/macos/CaelisBot.icns -text
+# A unified diff places a context marker before the original Go tab.
+script/wails-windows.patch text eol=lf whitespace=-space-before-tab

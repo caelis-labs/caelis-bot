@@ -14,6 +14,7 @@ import {workbenchJourney} from './worker-peer-workbench.mjs';
 
 const repo=resolve(import.meta.dirname,'..');
 const workbench=process.argv.includes('--workbench');
+const reception=process.argv.includes('--reception');
 const {chromium}=await import(pathToFileURL(resolve(process.env.WORKER_PEER_PLAYWRIGHT_MODULE)).href);
 const root=await realpath(await mkdtemp(join(process.platform==='darwin'?'/tmp':tmpdir(),'bot2bot-app-e2e-')));
 const artifacts=resolve(repo,'output/playwright',`worker-peer-${Date.now()}`);
@@ -43,7 +44,7 @@ async function launch(name){
 
  const env={...process.env};for(const key of Object.keys(env))if(/TOKEN|SECRET|API_KEY|PASSWORD|CREDENTIAL|AUTHORIZATION/i.test(key))delete env[key];Object.assign(env,{CODEX_BIN:join(repo,'.cache/worker-peer-e2e/bin/native'),CODEX_HOME:join(data,'empty-codex-home'),CAELIS_CODEX_SOCKET:'',WORKER_PEER_NATIVE_FIXTURE:'1',WORKER_PEER_FIXTURE_ROOT:root});
  if(process.argv.includes('--ssh')){env.HOME=join(data,'empty-home');await mkdir(env.HOME,{mode:0o700})}
- if(workbench){
+ {
   // The Codex catalog reads the standard control socket. Keep its endpoint
   // and daemon inside this fixture profile, away from the user's Codex.
   const socket=join(env.CODEX_HOME,'app-server-control','app-server-control.sock');
@@ -86,10 +87,21 @@ try{
  evidence.steps.push('Production A/B headless apps and actual React chat ready; only isolated fixture configuration seeded');
  // Pairing requires an already-ready local Worker. A visible composer alone
  // does not prove the native handshake has finished. These are safe reads.
+ for(const page of [a,b]){
+  assert.equal((await host(page,'/api/v1/machines/worker-sharing')).body.value.listening,false);
+ }
  for(const page of [a,b])await until('configured resident native ready',async()=>{const r=await host(page,'/api/v1/conversation/snapshot');return r.status===200&&r.body.value.connection==='ready';});
  // Further steps drive visible controls, not substitute product HTTP responses.
  await a.goto(A.url+'/#settings/machines');await b.goto(B.url+'/#settings/machines');debugPage=a;debugB=b;
  await b.locator('.remote-empty').waitFor();await shot(b,'B-empty-remote-list');
+ const enableReception=async page=>{
+  await page.locator('#worker-reception:enabled').waitFor();
+  assert.equal(await page.locator('#worker-reception').isChecked(),false);
+  await page.locator('#worker-reception').click();
+  await page.locator('#worker-reception:checked:enabled').waitFor();
+  assert.equal((await host(page,'/api/v1/machines/worker-sharing')).body.value.listening,true);
+ };
+ await enableReception(b);
  relay=await faultRelay(B.url);
  let connectionAddress=relay.url,sshTest;
  if(process.argv.includes('--ssh')){
@@ -130,6 +142,28 @@ try{
  // B approval is not a continuous A operation; A stays pending until its
  // explicit check. Local chat/Worker remain independent throughout.
  assert.equal((await host(a,'/api/v1/machines/machines')).body.value[0].pairingStatus,'pending');
+ if(reception){
+  await check(a,connectionAddress);
+  const status=async page=>(await host(page,'/api/v1/machines/worker-sharing')).body.value;
+  const grant=await status(b);
+  assert.equal(grant.sources.length,1);
+  assert.equal((await status(a)).listening,false,'outgoing needs no listener');
+  await b.locator('#worker-reception').click();
+  await b.locator('#worker-reception:not(:checked):enabled').waitFor();
+  await b.reload();
+  await b.locator('#worker-reception:not(:checked):enabled').waitFor();
+  const off=await status(b);
+  assert.equal(off.listening,false);
+  assert.deepEqual(off.sources,grant.sources);
+  const disconnected=await host(a,'/api/v1/machines/inspect-machine',[originalConnection.id,'']);
+  assert.notEqual(disconnected.body.value?.state,'ready');
+  await enableReception(b);
+  const restored=await host(a,'/api/v1/machines/inspect-machine',[originalConnection.id,'']);
+  assert.equal(restored.body.value.state,'ready');
+  assert.equal((await status(b)).peer,grant.peer);
+  assert.deepEqual(errors,[]);
+  evidence.result='reception passed';
+ }else{
  if(workbench){
   await until('pairing approved at A',async()=>{
    const machine=(await host(a,'/api/v1/machines/inspect-machine',[originalConnection.id,''])).body.value;
@@ -143,12 +177,13 @@ try{
   await a.locator('.remote-bot-dialog').waitFor({state:'hidden'});
  }else{
  await check(a,connectionAddress,'B synthetic');
+ await enableReception(a);
  await submit(b,A.url,'A reverse');await approve(a);await check(b,A.url,'A reverse');
  const reverse=(await host(b,'/api/v1/machines/machines')).body.value.find(v=>v.name==='A reverse');
  const aRoutes=JSON.parse(await readFile(join(A.data,'Machines','machines.json'),'utf8')),bRoutes=JSON.parse(await readFile(join(B.data,'Machines','machines.json'),'utf8'));
  assert.notEqual(aRoutes.profiles[originalConnection.id].peer.token,bRoutes.profiles[reverse.id].peer.token,'directions need independent proofs and decisions');
- await b.locator('.remote-authorizations summary').click();await b.locator('.remote-source-list').getByRole('button',{name:'撤销授权',exact:true}).click();
- await until('B revoke confirmed',async()=>await b.locator('.remote-source-list li').count()===0);
+ await b.locator('.machine-row').filter({hasText:'允许使用本机'}).click();await b.getByRole('button',{name:'撤销授权',exact:true}).click();
+ await until('B revoke confirmed',async()=>await b.locator('.machine-row').filter({hasText:'允许使用本机'}).count()===0);
  await host(a,'/api/v1/machines/inspect-machine',[originalConnection.id,'']);assert.equal((await host(b,'/api/v1/machines/inspect-machine',[reverse.id,''])).body.value.state,'ready','one-way revoke leaves reverse authorization intact');
  await a.reload();await until('revoked visible',async()=>(await a.locator('.machine-row').filter({hasText:'B synthetic'}).innerText()).includes('授权已撤销'));
  await a.locator('.machine-row').filter({hasText:'B synthetic'}).click();await a.getByRole('button',{name:'连接',exact:true}).click();await a.getByText('等待对方批准',{exact:true}).waitFor();await a.locator('.runtime-close').click();await approve(b);await check(a,'B synthetic');
@@ -279,6 +314,7 @@ try{
  evidence.gates.uploadUIStop='real UI/native/MCP/HTTP cancellation and original unknown reconciliation passed';
  assert.deepEqual(errors,[],'React page errors');
  evidence.result='vertical journey passed';
+ }
  }
 } catch(error){evidence.result='failed';evidence.error=error.stack;if(debugB)await writeFile(join(artifacts,'B-visible-errors.json'),JSON.stringify(await debugB.locator('[role=alert],.inline-error').allTextContents()));if(debugPage){const snapshot=await debugPage.evaluate(async()=>{const r=await fetch('/api/v1/bootstrap',{method:'POST',headers:{'X-Caelis-Request':'1'}});const b=await r.json();return await (await fetch('/api/v1/conversation/snapshot',{method:'POST',headers:{'Content-Type':'application/json','X-Caelis-Request':'1','X-CSRF-Token':b.csrf},body:JSON.stringify({args:[]})})).json();}).catch(e=>({error:e.message}));await writeFile(join(artifacts,'failure-snapshot.json'),JSON.stringify(snapshot,null,2));await shot(debugPage,'failure').catch(()=>{});await writeFile(join(artifacts,'failure-dom.txt'),await debugPage.locator('body').innerText()).catch(()=>{});}throw error;}
 finally{

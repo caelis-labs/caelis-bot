@@ -10,4 +10,4 @@ if(inventory.files.includes('portable.json')||inventory.files.includes('installa
 writeFileSync(join(directory,'portable.json'),JSON.stringify({schema:1,identity,version,files:inventory.files.map(name=>{const bytes=readFileSync(join(directory,name));return {name,sha256:createHash('sha256').update(bytes).digest('hex'),length:bytes.length};})},null,2)+'\n');
 // PowerShell uses literal arguments through a short fixed script; no interpolated
 // archive paths enter shell source. Zip entries have a flat product root.
-execFileSync('pwsh.exe',['-NoProfile','-NonInteractive','-File','script/windows-zip-archive.ps1',directory,output],{stdio:'inherit'});
+execFileSync(process.platform==='win32'?'pwsh.exe':'pwsh',['-NoProfile','-NonInteractive','-File','script/windows-zip-archive.ps1',directory,output],{stdio:'inherit'});

@@ -564,7 +564,7 @@ func (d *windowsDriver) stop() {
 		d.notifications.Close()
 	}
 	if d.capture != nil {
-		d.capture.closeWindows()
+		d.captureEnabled(false)
 	}
 	application.InvokeSync(func() {
 		d.stopped.Store(true)
