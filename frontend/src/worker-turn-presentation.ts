@@ -156,6 +156,29 @@ function completedActions(kinds:WorkerToolActionKind[],t:WorkerTranslator) {
  return text.charAt(0).toUpperCase()+text.slice(1);
 }
 
+export type WorkerToolGroupDisclosure = {
+ open: boolean;
+ forRunning: boolean;
+ pinned?: boolean;
+};
+
+export function workerToolGroupRunning(
+ rows: readonly Pick<WorkerMessage, 'status' | 'tool'>[],
+ options?: {turnRunning?: boolean; historic?: boolean},
+): boolean {
+ if (options?.historic || options?.turnRunning === false) return false;
+ return rows.some(row => workerItemActive(row.status || row.tool?.status));
+}
+
+export function resolveWorkerToolGroupOpen(
+ running: boolean,
+ manual?: WorkerToolGroupDisclosure,
+): boolean {
+ if (manual?.pinned) return true;
+ if (manual && manual.forRunning === running) return manual.open;
+ return running;
+}
+
 export function workerToolGroupActionKinds(rows:readonly ToolRow[],runtime?:string) {
  return [...new Set(rows.map(row=>workerToolActionKind(row,runtime)))];
 }

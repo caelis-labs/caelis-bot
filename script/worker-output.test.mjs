@@ -1103,3 +1103,83 @@ test('Worker command details use supplied commands, keeping display-only and tru
  assert.equal(workerCommandText(tool({kind:'terminal'}),'antigravity'),title);
  assert.equal(workerCommandText(tool({kind:'terminal',title:title+'…'}),'antigravity'),undefined);
 });
+
+test('Worker tool groups auto-expand while executing, auto-collapse when settled, and preserve manual state',async()=>{
+ const {workerToolGroupRunning,resolveWorkerToolGroupOpen}=await import('../frontend/src/worker-turn-presentation.ts');
+ const item=status=>({status,tool:{status}});
+
+ // Active group detection across concurrent tool rows and turn boundaries.
+ for(const status of ['inProgress','in_progress','running','working','pending']){
+  assert.equal(workerToolGroupRunning([item('completed'),item(status)],{turnRunning:true}),true,status);
+ }
+ assert.equal(workerToolGroupRunning([item('failed'),item('inProgress')],{turnRunning:true}),true,'concurrent tool keeps group running');
+ assert.equal(workerToolGroupRunning([item('completed'),item('completed')],{turnRunning:true}),false,'completed group settles');
+ assert.equal(workerToolGroupRunning([item('completed'),item('failed')],{turnRunning:true}),false,'failed group settles');
+ assert.equal(workerToolGroupRunning([item('completed'),item('cancelled')],{turnRunning:true}),false,'cancelled group settles');
+ assert.equal(workerToolGroupRunning([item('interrupted')],{turnRunning:true}),false,'interrupted group settles');
+ assert.equal(workerToolGroupRunning([item('inProgress')],{turnRunning:false}),false,'non-running turn settles stale active rows');
+ assert.equal(workerToolGroupRunning([item('inProgress')],{historic:true}),false,'historic page defaults collapsed');
+
+ // Default automatic behavior without manual intervention.
+ assert.equal(resolveWorkerToolGroupOpen(true),true,'running group auto-expands');
+ assert.equal(resolveWorkerToolGroupOpen(false),false,'settled or historic group defaults collapsed');
+
+ // Manual collapse while running stays collapsed across same-status updates and completion.
+ const manualClosedRunning={open:false,forRunning:true};
+ assert.equal(resolveWorkerToolGroupOpen(true,manualClosedRunning),false);
+ assert.equal(resolveWorkerToolGroupOpen(false,manualClosedRunning),false);
+
+ // Manual close then re-open while running stays open in same state, then auto-collapses when settled.
+ const manualReopenedRunning={open:true,forRunning:true};
+ assert.equal(resolveWorkerToolGroupOpen(true,manualReopenedRunning),true);
+ assert.equal(resolveWorkerToolGroupOpen(false,manualReopenedRunning),false);
+
+ // Manual expand on a settled/historic group survives same-status refreshes and manual re-collapse.
+ const manualOpenedSettled={open:true,forRunning:false};
+ assert.equal(resolveWorkerToolGroupOpen(false,manualOpenedSettled),true);
+ assert.equal(resolveWorkerToolGroupOpen(true,manualOpenedSettled),true);
+ assert.equal(resolveWorkerToolGroupOpen(false,{open:false,forRunning:false}),false);
+
+ // Inspecting a nested tool output pins the group open through completion until manually closed.
+ const pinned={open:true,forRunning:true,pinned:true};
+ assert.equal(resolveWorkerToolGroupOpen(true,pinned),true);
+ assert.equal(resolveWorkerToolGroupOpen(false,pinned),true);
+});
+
+test('WorkerChat renders executing tool groups expanded and settled or historic groups collapsed',async t=>{
+ const {createServer}=await import('vite');
+ const {default:React}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const server=await createServer({server:{middlewareMode:true,ws:false,watch:null},appType:'custom'});
+ t.after(()=>server.close());
+ const {WorkerChat}=await server.ssrLoadModule('/src/WorkerChat.tsx');
+ const tool=(turnKey,id,kind,title,status)=>({
+  turnKey,id,historyId:id,kind:'tool',text:'',status,artifacts:[],
+  workerTool:{kind,title,output:'out-'+id},
+ });
+ const render=(liveStatus,turnStatus)=>{
+  const items=[
+   {turnKey:'old',id:'old-in',historyId:'old-in',kind:'user',text:'old',status:'completed',artifacts:[]},
+   tool('old','old-r','read','a.ts','completed'),
+   tool('old','old-e','execute','npm test','completed'),
+   {turnKey:'old',id:'old-out',historyId:'old-out',kind:'assistant',text:'done',status:'completed',workerPhase:'final_answer',artifacts:[]},
+   {turnKey:'live',id:'live-in',historyId:'live-in',kind:'user',text:'live',status:'completed',artifacts:[]},
+   tool('live','done-r','read','b.ts','completed'),
+   tool('live','done-e','execute','go test','completed'),
+   {turnKey:'live',id:'mid',historyId:'mid',kind:'assistant',text:'next',status:'completed',workerPhase:'commentary',artifacts:[]},
+   tool('live','cur-r','read','c.ts','completed'),
+   tool('live','cur-e','execute','make check','completed'),
+   tool('live','cur-o','other','mcp__verify',liveStatus),
+  ];
+  const running=!turnStatus;
+  const conversation={messages:[],history:{items,turnStatuses:{old:'completed',...(turnStatus?{live:turnStatus}:{})}}};
+  const observation={task:{id:'fixture',status:running?'running':turnStatus},activeTurnKey:running?'live':undefined,items:[]};
+  const html=renderToStaticMarkup(React.createElement(WorkerChat,{id:'fixture',output:{conversation,observation}}));
+  return [...html.matchAll(/class="worker-tool-group[^"]*"[^>]*><button[^>]*aria-expanded="(true|false)"/g)].map(m=>m[1]);
+ };
+ assert.deepEqual(render('inProgress'),['false','true'],'only the executing group expands on initial render');
+ assert.deepEqual(render('completed'),['false','false'],'completed group auto-collapses');
+ assert.deepEqual(render('failed'),['false','false'],'failed group auto-collapses');
+ assert.deepEqual(render('cancelled'),['false','false'],'cancelled group auto-collapses');
+ assert.deepEqual(render('inProgress','cancelled'),['false','false'],'cancelled turn collapses stale active tool group');
+});
