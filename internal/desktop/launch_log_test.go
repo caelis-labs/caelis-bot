@@ -9,6 +9,17 @@ import (
 	"testing"
 )
 
+func TestLaunchCausePreservesWrappedHRESULTWithoutParsingErrorText(t *testing.T) {
+	const private = "private path 0xDEADBEEF"
+	wrapped := fmt.Errorf("%s: %w", private, syscall.Errno(0x80070005))
+	if cause := launchCause(wrapped); cause != "system_0x80070005" {
+		t.Fatal("lost WebView2 HRESULT", cause)
+	}
+	if cause := launchCause(fmt.Errorf("%s", private)); cause != "operation_failed" {
+		t.Fatal("untrusted text became a diagnostic code", cause)
+	}
+}
+
 func TestLaunchLogIdentifiesExitWithoutPrivateText(t *testing.T) {
 	root := t.TempDir()
 	l := newLaunchTrace()

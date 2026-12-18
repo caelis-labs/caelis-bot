@@ -259,3 +259,26 @@
 +	reportWindowsHost("webview_process_failed", int(kind), err)
  	if err != nil {
  		globalApplication.error("webview2: process failed and failure kind unavailable: %v", err)
+--- a/internal/webview2/pkg/edge/chromium.go
++++ b/internal/webview2/pkg/edge/chromium.go
+@@ -468,5 +468,5 @@
+ 	}
+ 	if int32(res) < 0 || env == nil {
+-		return e.initializationFailed(fmt.Errorf("failed to create WebView2 environment: HRESULT 0x%08x", res))
++		return e.initializationFailed(fmt.Errorf("failed to create WebView2 environment: %w", syscall.Errno(uint32(res))))
+ 	}
+
+@@ -499,5 +499,5 @@
+ 	}
+ 	if int32(res) < 0 || controller == nil {
+-		return e.initializationFailed(fmt.Errorf("error creating controller with %08x: %s", res, syscall.Errno(res)))
++		return e.initializationFailed(fmt.Errorf("error creating controller with %08x: %w", res, syscall.Errno(uint32(res))))
+ 	}
+
+@@ -532,5 +532,5 @@
+ 	}
+ 	if int32(res) < 0 {
+-		if err := e.fallbackToCoreWebView2Controller(fmt.Errorf("error creating composition controller with %08x: %s", res, syscall.Errno(res))); err != nil {
++		if err := e.fallbackToCoreWebView2Controller(fmt.Errorf("error creating composition controller with %08x: %w", res, syscall.Errno(uint32(res)))); err != nil {
+ 			return e.initializationFailed(err)
+ 		}
