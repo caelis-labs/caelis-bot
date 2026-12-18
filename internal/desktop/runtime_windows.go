@@ -36,6 +36,8 @@ var appIcon []byte
 
 func (t *launchTrace) failureMessage(stage string, err error) string {
 	t.stop(stage, err)
+	// Keep the original quit source and the later failure stage separately.
+	t.note(stage, 1, err)
 	t.note("exit", 1, err)
 	hint := "Please check the application files and WebView2 Runtime."
 	switch stage {

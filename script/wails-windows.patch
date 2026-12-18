@@ -16,7 +16,14 @@
  	// Window class name
 --- a/pkg/application/application_windows.go
 +++ b/pkg/application/application_windows.go
-@@ -236,7 +236,5 @@
+@@ -45,5 +45,6 @@
+ 	mainThreadID         w32.HANDLE
+ 	mainThreadWindowHWND w32.HWND
++	destroying           bool // Only accessed on the main thread.
+
+ 	// Windows hidden by application.Hide()
+ 	hiddenWindows []*windowsWebviewWindow
+@@ -236,7 +237,5 @@
  	}
 
 -	_ = m.runMainLoop()
@@ -25,7 +32,17 @@
 +	return m.runMainLoop()
  }
 
-@@ -302,5 +300,6 @@
+@@ -243,5 +242,8 @@
+ func (m *windowsApp) destroy() {
+-	if !globalApplication.shouldQuit() {
++	// DestroyWindow synchronously calls wndProc(WM_DESTROY), which
++	// requests Quit again. Only the outer call owns cleanup and WM_QUIT.
++	if m.destroying || !globalApplication.shouldQuit() {
+ 		return
+ 	}
++	m.destroying = true
+ 	globalApplication.cleanup()
+@@ -302,5 +304,6 @@
  	// Reprocess and cache screens when display settings change
  	if hwnd == m.mainThreadWindowHWND {
 -		if msg == w32.WM_ENDSESSION || msg == w32.WM_DESTROY || msg == w32.WM_CLOSE {
@@ -33,7 +50,7 @@
 +			reportWindowsHost(map[uint32]string{w32.WM_ENDSESSION: "wm_endsession", w32.WM_DESTROY: "wm_destroy", w32.WM_CLOSE: "wm_close"}[msg], 0, nil)
  			globalApplication.Quit()
  		}
-@@ -538,2 +537,8 @@
+@@ -538,2 +541,8 @@
  	return
  }
 +
@@ -42,6 +59,21 @@
 +		report(event, code, err)
 +	}
 +}
+--- a/pkg/application/popupmenu_windows.go
++++ b/pkg/application/popupmenu_windows.go
+@@ -381,7 +381,10 @@
+-	if p.onMenuClose != nil {
++	// TrackPopupMenuEx runs a nested pump. A quit can destroy the menu
++	// and its HWND before it returns, or during the close callback.
++	// WM_NULL is only needed to dismiss a popup on a live owner.
++	if !p.destroyed && p.onMenuClose != nil {
+ 		p.onMenuClose()
+ 	}
+
+-	if !w32.PostMessage(p.parent, w32.WM_NULL, 0, 0) {
++	if !p.destroyed && !w32.PostMessage(p.parent, w32.WM_NULL, 0, 0) {
+ 		globalApplication.fatal("PostMessage failed")
+ 	}
 --- a/pkg/application/mainthread_windows.go
 +++ b/pkg/application/mainthread_windows.go
 @@ -4,4 +4,6 @@

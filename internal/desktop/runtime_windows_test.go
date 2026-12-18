@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"image/png"
 	"os"
 	"os/exec"
@@ -18,6 +19,34 @@ import (
 
 	"golang.org/x/sys/windows"
 )
+
+func TestWindowsFailureAfterTrayQuitRecordsBothStages(t *testing.T) {
+	trace := newLaunchTrace()
+	if err := trace.open(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	trace.stop("tray", nil)
+	trace.failureMessage("wails_fatal", errors.New("private text"))
+	raw, err := os.ReadFile(trace.path)
+	if err != nil || bytes.Contains(raw, []byte("private text")) {
+		t.Fatal("missing or unsafe launch records", err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(raw), []byte("\n"))
+	if len(lines) != 3 {
+		t.Fatal("unexpected number of records", len(lines))
+	}
+	want := []launchRecord{
+		{Stage: "quit_requested", Source: "tray"},
+		{Stage: "wails_fatal", Source: "tray", Code: 1},
+		{Stage: "exit", Source: "tray", Code: 1},
+	}
+	for i, expected := range want {
+		var record launchRecord
+		if err := json.Unmarshal(lines[i], &record); err != nil || record.Stage != expected.Stage || record.Source != expected.Source || record.Code != expected.Code {
+			t.Fatal(record, err)
+		}
+	}
+}
 
 func TestWindowsMissingAssetsFailBeforeProductStartup(t *testing.T) {
 	root := t.TempDir()

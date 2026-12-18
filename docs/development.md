@@ -457,6 +457,21 @@ optional capture controllers and reports message-loop outcomes.
 For native verification test an extracted ZIP, a non-writable profile,
 duplicate launches and a tray exit on a disposable Windows account.
 
+On an interactive Windows desktop, run the following in PowerShell to
+exercise tray teardown inside the native popup message loop. The test
+creates its own menu owner and ends tracking without keyboard or pointer
+input. Also quit a packaged build from the tray and check both its process
+exit code and the final startup log record.
+
+```powershell
+$env:CAELIS_BOT_TEST_TRAY = '1'
+try {
+  python script/windows-go.py test -count=1 -timeout 30s ./internal/desktop -run '^TestWindowsTrayOwnerDestroyedWhileMenuCloses$'
+} finally {
+  Remove-Item Env:CAELIS_BOT_TEST_TRAY
+}
+```
+
 To test reception locally, point `WORKER_PEER_PLAYWRIGHT_MODULE` to an installed
 Playwright index.mjs, then run `node script/worker-reception-ui.mjs` for a
 synthetic settings transport and `bash script/e2e-worker-peer.sh --reception`
