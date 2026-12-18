@@ -35,16 +35,16 @@ func (s *runtimeSetup) ModelSourceQuota(ctx context.Context, id string) (api.Mod
 		return empty, nil
 	}
 	p, err := s.Profile(id)
-	if err != nil {
+	if err != nil || p.Runtime != id || validSetup(p) != nil {
 		return empty, nil
 	}
 	q := s.readSourceQuota(ctx, p, adapter, adapter.quotaTimeout, false)
-	if q == nil || len(q.Groups) == 0 {
+	if q == nil {
 		return empty, nil
 	}
-	q.Source = id
 	return *q, nil
 }
+
 func setupModelOptions(choices []api.SetupChoice) ([]api.ModelOption, bool) {
 	models := make([]api.ModelOption, 0, len(choices))
 	for _, choice := range choices {

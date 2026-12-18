@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -15,7 +16,7 @@ import (
 func TestParseAntigravityUsage(t *testing.T) {
 	now := time.Date(2026, 12, 18, 1, 12, 8, 0, time.UTC)
 
-	t.Run("official structured payload separates shared groups and sorts 5h before weekly", func(t *testing.T) {
+	t.Run("official structured payload keeps only Gemini Models and sorts 5h before weekly", func(t *testing.T) {
 		raw := []byte(`{
 			"conversation_id": "",
 			"status": "SUCCESS",
@@ -80,13 +81,6 @@ func TestParseAntigravityUsage(t *testing.T) {
 						{ID: "gemini-weekly", Window: "weekly", WindowMinutes: 10080, RemainingPercent: 66, ResetAt: "2026-12-20T02:23:53Z"},
 					},
 				},
-				{
-					Name: "Claude and GPT models",
-					Windows: []api.QuotaWindow{
-						{ID: "3p-5h", Window: "5h", WindowMinutes: 300, RemainingPercent: 0},
-						{ID: "3p-weekly", Window: "weekly", WindowMinutes: 10080, RemainingPercent: 100},
-					},
-				},
 			},
 		}
 		if !reflect.DeepEqual(got, want) {
@@ -100,14 +94,15 @@ func TestParseAntigravityUsage(t *testing.T) {
 			raw  string
 		}{
 			{"plain text from old CLI", "Gemini Models\tWeekly Limit Remaining\t66%\t2026-12-20T02:23:53Z\n"},
-			{"trailing garbage", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}} extra`},
-			{"status error", `{"status":"ERROR","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}`},
-			{"wrong command", `{"status":"SUCCESS","command":{"name":"other","data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}`},
+			{"trailing garbage", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}} extra`},
+			{"status error", `{"status":"ERROR","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}`},
+			{"wrong command", `{"status":"SUCCESS","command":{"name":"other","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5}]}]}}}`},
 			{"response text only without command.data", `{"status":"SUCCESS","response":"Gemini Models\t5h\t99%\t2026-12-18T06:11:01Z"}`},
-			{"out of range remaining_fraction", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":1.2},{"window":"weekly","remaining_fraction":-0.1}]}]}}}`},
-			{"missing remaining_fraction", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"window":"5h"}]}]}}}`},
-			{"expired reset_time", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":0.5,"reset_time":"2026-12-18T01:12:08Z"}]}]}}}`},
-			{"malformed reset_time", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"G","buckets":[{"window":"5h","remaining_fraction":0.5,"reset_time":"in 2 hours"}]}]}}}`},
+			{"out of range remaining_fraction", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":1.2},{"window":"weekly","remaining_fraction":-0.1}]}]}}}`},
+			{"missing remaining_fraction", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h"}]}]}}}`},
+			{"expired reset_time", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5,"reset_time":"2026-12-18T01:12:08Z"}]}]}}}`},
+			{"malformed reset_time", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Gemini Models","buckets":[{"window":"5h","remaining_fraction":0.5,"reset_time":"in 2 hours"}]}]}}}`},
+			{"other pools only", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"name":"Claude and GPT models","buckets":[{"window":"5h","remaining_fraction":1}]},{"name":"Gemini Models Extra","buckets":[{"window":"weekly","remaining_fraction":1}]}]}}}`},
 			{"empty groups", `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[]}}}`},
 		}
 		for _, tc := range cases {
@@ -120,7 +115,7 @@ func TestParseAntigravityUsage(t *testing.T) {
 		}
 	})
 
-	t.Run("keeps valid unknown window token without inventing duration and drops invalid sibling bucket", func(t *testing.T) {
+	t.Run("keeps weekly zero without 5h and skips other durations and malformed fields", func(t *testing.T) {
 		raw := []byte(`{
 			"status": "SUCCESS",
 			"command": {
@@ -131,7 +126,9 @@ func TestParseAntigravityUsage(t *testing.T) {
 						"buckets": [
 							{"id": "custom", "window": "monthly", "remaining_fraction": 0.42, "reset_time": "2027-01-01T00:00:00+08:00"},
 							{"id": "expired", "window": "5h", "remaining_fraction": 0.5, "reset_time": "2026-12-18T00:00:00Z"},
-							{"id": "valid-5h", "window": "5h", "remaining_fraction": 0.8}
+							{"id": "secret", "window": "weekly", "remaining_fraction": 0,"reset_time":"2027-01-01T00:00:00+08:00"},
+       {"window":"5h","remaining_fraction":"secret"},
+       {"window":"weekly","remaining_fraction":1}
 						]
 					}]
 				}
@@ -142,8 +139,7 @@ func TestParseAntigravityUsage(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []api.QuotaWindow{
-			{ID: "valid-5h", Window: "5h", WindowMinutes: 300, RemainingPercent: 80},
-			{ID: "custom", Window: "monthly", WindowMinutes: 0, RemainingPercent: 42, ResetAt: "2026-12-31T16:00:00Z"},
+			{ID: "gemini-weekly", Window: "weekly", WindowMinutes: 10080, RemainingPercent: 0, ResetAt: "2026-12-31T16:00:00Z"},
 		}
 		if len(got.Groups) != 1 || !reflect.DeepEqual(got.Groups[0].Windows, want) {
 			t.Fatalf("got=%+v want=%+v", got, want)
@@ -214,7 +210,7 @@ func TestLiveAntigravityQuota(t *testing.T) {
 		t.Fatalf("unexpected live Antigravity quota: %+v", q)
 	}
 	for _, g := range q.Groups {
-		if g.Name == "" || len(g.Windows) == 0 {
+		if g.Name != "Gemini Models" || len(g.Windows) == 0 {
 			t.Fatalf("invalid live group: %+v", g)
 		}
 		for _, w := range g.Windows {
@@ -223,5 +219,31 @@ func TestLiveAntigravityQuota(t *testing.T) {
 			}
 			t.Logf("group=%q id=%q window=%q mins=%d remaining=%d%% resetAt=%q", g.Name, w.ID, w.Window, w.WindowMinutes, w.RemainingPercent, w.ResetAt)
 		}
+	}
+}
+
+func TestAntigravityQuotaScopeFollowsProfileAndLauncher(t *testing.T) {
+	root := t.TempDir()
+	agent := AntigravityAgent(filepath.Join(root, "fixture"))
+	t.Setenv("GEMINI_HOME", root)
+	initial := agent.CatalogIdentity()
+	profile := filepath.Join(root, ".gemini", "antigravity-cli")
+	if err := os.MkdirAll(profile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	state := filepath.Join(profile, "jetski_state.pbtxt")
+	if err := os.WriteFile(state, []byte("private-switch"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	changed := agent.CatalogIdentity()
+	if initial == "" || changed == initial || strings.Contains(changed, "private-switch") {
+		t.Fatal("account metadata did not isolate the cache")
+	}
+	if changed == AntigravityAgent(filepath.Join(root, "second")).CatalogIdentity() {
+		t.Fatal("different launcher reused quota")
+	}
+	t.Setenv("GEMINI_HOME", t.TempDir())
+	if changed == agent.CatalogIdentity() {
+		t.Fatal("different home reused quota")
 	}
 }

@@ -145,13 +145,20 @@ observation for each source and account. Failed refreshes retain that snapshot.
 An all-source query reads native adapters in parallel and adds ACP snapshots
 or unloaded states. No timer discovers models in the background.
 
-Codex and Antigravity optionally supply structured remaining quota groups and
-windows through the same source-scoped boundary, with timeouts, identity-scoped
-caching and singleflight coalescing. Codex reads ChatGPT buckets through App
-Server `account/rateLimits/read`; Antigravity parses structured `agy usage --json`
-output without reading prose. Quota reads never block Settings or model
-selection, omit expired, unknown or failed snapshots, and remain advisory in
-`models list` without changing defaults or adding hardcoded routing.
+Settings and `models list` share a source-level summary. Only reported
+5-hour and weekly windows appear, with remaining percentages and optional
+reset times. Antigravity reads only the Gemini Models shared pool from
+structured `agy usage --json` output. Codex uses the catalog's ChatGPT
+management connection and the Codex bucket of `account/rateLimits/read`.
+Optional decimal or unlimited credits are separate from percentages.
+Peer results pass through the same filter before Bot delivery.
+
+Reads coalesce in memory by source and account environment. Entries expire
+at the first reset or after two minutes. Empty and failed reads back off
+for 30 seconds. Settings reads each source independently. A catalog query
+allows 100 ms for an optional result while the bounded read can finish for
+the next caller. A changed profile or identity and superseded requests cannot
+publish late results. No quota changes a preference or authorizes routing.
 
 A new Worker starts from the saved or explicit selector. Its actual execution
 session confirms the requested model and parameters before sending the prompt.

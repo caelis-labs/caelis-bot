@@ -213,6 +213,7 @@ export interface ModelOption {
 export interface ModelSourceQuota {
   source?: string;
   observedAt?: string;
+  credits?: QuotaCredits | null;
   groups: Array<QuotaGroup>;
 }
 export interface ProviderInfo {
@@ -252,6 +253,10 @@ export interface QuestionReply {
   title: string;
   answer: string;
   outcome: string;
+}
+export interface QuotaCredits {
+  balance?: string;
+  unlimited: boolean;
 }
 export interface QuotaGroup {
   id?: string;

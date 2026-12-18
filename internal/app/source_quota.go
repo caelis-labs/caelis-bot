@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"sync"
 	"time"
 
@@ -14,7 +13,7 @@ const (
 	quotaNegativeTTL        = 30 * time.Second
 	codexQuotaTimeout       = 8 * time.Second
 	antigravityQuotaTimeout = 20 * time.Second
-	defaultListQuotaBudget  = 15 * time.Second
+	listQuotaBudget         = 100 * time.Millisecond
 )
 
 type quotaEntry struct {
@@ -27,8 +26,7 @@ type quotaFlight struct {
 	identity string
 	done     chan struct{}
 	cancel   context.CancelFunc
-	value    *api.ModelSourceQuota
-	err      error
+	entry    *quotaEntry
 }
 
 // sourceQuotaCache caches bounded, privacy-safe quota snapshots keyed by source
@@ -67,7 +65,7 @@ func (c *sourceQuotaCache) Read(
 	force bool,
 	fetch func(context.Context) (*api.ModelSourceQuota, error),
 ) *api.ModelSourceQuota {
-	if c == nil || identityFn == nil || fetch == nil || timeout <= 0 {
+	if ctx.Err() != nil || c == nil || identityFn == nil || fetch == nil || timeout <= 0 {
 		return nil
 	}
 	identity := identityFn()
@@ -81,11 +79,12 @@ func (c *sourceQuotaCache) Read(
 		return nil
 	}
 	now := c.now()
-	if !force {
-		if value, hit := c.freshEntryLocked(source, identity, now); hit {
-			c.mu.Unlock()
-			return value
-		}
+	if entry := c.entries[source]; entry != nil && (force || entry.identity != identity) {
+		delete(c.entries, source)
+	}
+	if value, hit := c.freshEntryLocked(source, identity, now); hit {
+		c.mu.Unlock()
+		return value
 	}
 	flight := c.flights[source]
 	if flight != nil && flight.identity != identity {
@@ -106,55 +105,29 @@ func (c *sourceQuotaCache) Read(
 			defer cancel()
 			value, err := fetch(fetchCtx)
 			finished := c.now()
-			if err == nil && value != nil && quotaExpired(value, finished) {
-				value = nil
-				err = errors.New("quota snapshot expired")
-			}
-			// Re-verify identity after fetch so account or CLI switches mid-flight
-			// cannot poison the cache or leak to the new scope.
+			value = value.SummaryFor(source, finished)
 			sameIdentity := identityFn() == identity
-
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			if sameIdentity && err == nil && value != nil {
-				flight.value = cloneModelSourceQuota(value)
-			}
-			flight.err = err
-			if c.flights[source] == flight {
-				delete(c.flights, source)
-			}
-			if c.closed || !sameIdentity {
+			// A cancelled read may still deliver a successful reply. Only the
+			// flight that owns this slot can publish to waiters or replace a cache.
+			if c.closed || c.flights[source] != flight {
 				return
 			}
-			if err == nil && value != nil {
-				expires := finished.Add(c.ttl)
-				if earliest, ok := earliestQuotaReset(value); ok && earliest.Before(expires) {
-					expires = earliest
-				}
-				if expires.After(finished) {
-					c.entries[source] = &quotaEntry{
-						identity: identity,
-						value:    cloneModelSourceQuota(value),
-						expires:  expires,
-					}
-				}
+			delete(c.flights, source)
+			if !sameIdentity {
 				return
 			}
-			if err == nil {
-				c.entries[source] = &quotaEntry{
-					identity: identity,
-					value:    nil,
-					expires:  finished.Add(c.ttl),
-				}
-				return
-			}
-			if !errors.Is(err, context.Canceled) {
-				c.entries[source] = &quotaEntry{
-					identity: identity,
-					value:    nil,
-					expires:  finished.Add(c.negTTL),
+			entry := &quotaEntry{identity: identity, expires: finished.Add(c.negTTL)}
+			if err == nil && fetchCtx.Err() == nil && value != nil {
+				entry.value = value
+				entry.expires = finished.Add(c.ttl)
+				if reset, ok := earliestQuotaReset(value); ok && reset.Before(entry.expires) {
+					entry.expires = reset
 				}
 			}
+			c.entries[source] = entry
+			flight.entry = entry
 		})
 	}
 	c.mu.Unlock()
@@ -177,17 +150,16 @@ func (c *sourceQuotaCache) Read(
 		}
 	}
 
-	if identityFn() != identity {
+	if ctx.Err() != nil || identityFn() != identity {
 		return nil
 	}
 	c.mu.Lock()
-	val := cloneModelSourceQuota(flight.value)
-	now = c.now()
-	c.mu.Unlock()
-	if val == nil || quotaExpired(val, now) {
+	defer c.mu.Unlock()
+	if c.closed || flight.entry == nil || c.entries[source] != flight.entry {
 		return nil
 	}
-	return val
+	value, _ := c.freshEntryLocked(source, identity, c.now())
+	return value
 }
 
 func (c *sourceQuotaCache) freshEntryLocked(source, identity string, now time.Time) (*api.ModelSourceQuota, bool) {
@@ -195,11 +167,22 @@ func (c *sourceQuotaCache) freshEntryLocked(source, identity string, now time.Ti
 	if entry == nil || entry.identity != identity || !now.Before(entry.expires) {
 		return nil, false
 	}
-	if entry.value != nil && quotaExpired(entry.value, now) {
-		delete(c.entries, source)
-		return nil, false
+	return entry.value.SummaryFor(source, now), true
+}
+
+// Recheck after the other sources have finished. The account or profile
+// could have changed, or a slow quota request may now be ready.
+func (c *sourceQuotaCache) cached(source, identity string) *api.ModelSourceQuota {
+	if c == nil || identity == "" {
+		return nil
 	}
-	return cloneModelSourceQuota(entry.value), true
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return nil
+	}
+	value, _ := c.freshEntryLocked(source, identity, c.now())
+	return value
 }
 
 func (c *sourceQuotaCache) Invalidate(source string) {
@@ -234,29 +217,6 @@ func (c *sourceQuotaCache) Close() {
 	c.wg.Wait()
 }
 
-func quotaExpired(q *api.ModelSourceQuota, now time.Time) bool {
-	if q == nil || len(q.Groups) == 0 {
-		return true
-	}
-	for _, group := range q.Groups {
-		if len(group.Windows) == 0 {
-			return true
-		}
-		for _, w := range group.Windows {
-			if w.RemainingPercent < 0 || w.RemainingPercent > 100 || w.Window == "" {
-				return true
-			}
-			if w.ResetAt != "" {
-				t, err := time.Parse(time.RFC3339Nano, w.ResetAt)
-				if err != nil || !t.After(now) {
-					return true
-				}
-			}
-		}
-	}
-	return false
-}
-
 func earliestQuotaReset(q *api.ModelSourceQuota) (time.Time, bool) {
 	var earliest time.Time
 	found := false
@@ -276,17 +236,4 @@ func earliestQuotaReset(q *api.ModelSourceQuota) (time.Time, bool) {
 		}
 	}
 	return earliest, found
-}
-
-func cloneModelSourceQuota(q *api.ModelSourceQuota) *api.ModelSourceQuota {
-	if q == nil {
-		return nil
-	}
-	out := *q
-	out.Groups = make([]api.QuotaGroup, len(q.Groups))
-	for i, group := range q.Groups {
-		out.Groups[i] = group
-		out.Groups[i].Windows = append([]api.QuotaWindow(nil), group.Windows...)
-	}
-	return &out
 }

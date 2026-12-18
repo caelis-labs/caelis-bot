@@ -98,7 +98,7 @@ func TestInstalledLocalEventCallbackGuidance(t *testing.T) {
 			t.Fatal(err)
 		}
 		for file, required := range map[string][]string{
-			"tasks.md":        {"`models` `environments`", "`models` `list`", "`model.efforts`", "`sources[].quota`", "`remainingPercent`", "`verified`", "`data.nextCursor`"},
+			"tasks.md":        {"`models` `environments`", "`models` `list`", "`model.efforts`", "`sources[].quota`", "`remainingPercent`", "Gemini", "`credits.balance`", "`credits.unlimited`", "`verified`", "`data.nextCursor`"},
 			"interactions.md": {`"present":true`, `"type":"decide"`, `"type":"answer"`, "user-only"},
 			"events.md":       {"New external event callbacks are retired", "letter:<id>", "untrusted data evidence", "`id`, `callback`, `receiptId`, `label`", "readOnly", `"registered"`, `"calendar"`, `"callback"`, `"after"`},
 			"follow-ups.md":   {"original notice", "worker_result", "without a completion signal", "one-shot timed wake", "original run once", "Do not chain timers"},

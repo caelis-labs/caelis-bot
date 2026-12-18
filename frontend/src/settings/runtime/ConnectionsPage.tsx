@@ -152,7 +152,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  useEffect(()=>{
   if(!active||route.page!=='home')return;
   const controller=new AbortController(),{signal}=controller;
-  const stop=()=>controller.abort();
+  const stop=()=>{controller.abort();setQuotas({});};
   window.addEventListener('settings-close',stop);
   setQuotaNow(new Date());
   void readSourceQuotas((method,...args)=>backendRead(signal,method,...args),signal,(source,quota)=>{
@@ -242,7 +242,6 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   try{
    const state=await backend<SetupState>('ApplySetup',{settings:view.profile,action:act,provider:'',model:'',baseUrl:'',apiKey:'',...fields} satisfies SetupRequest);
    setViews(v=>({...v,[id]:{...view,state}}));
-   if(id==='codex'&&act!=='check-update')setQuotas(current=>({...current,codex:null}));
    if(act!=='check-update'&&!(act==='login'&&state.loginPending)){invalidateSource(id);await refresh(true,[id]);}
    setOperation('');
   }catch(e){
@@ -340,7 +339,10 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    <SettingGroup title={t('settings.connectionRuntimes')}>{runtimeIDs.map(runtime=>{
     return <button type="button" key={runtime} className="connection-navigation-row model-source-row" onClick={()=>go({page:'runtime',id:runtime})}>
      <ModelSourceIcon source={runtime}/>
-     <span className="model-source-description"><strong>{name(runtime)}{runtime==='caelis'&&<span>{t('runtime.default')}</span>}</strong><small>{t(sourceHints[runtime])}</small>{isQuotaSource(runtime)&&<SourceQuotaSummary quota={quotas[runtime]} now={quotaNow}/>}</span>
+     <span className="model-source-description">
+      <strong>{name(runtime)}{runtime==='caelis'&&<span>{t('runtime.default')}</span>}</strong>
+      {isQuotaSource(runtime)?<SourceQuotaSummary quota={quotas[runtime]} now={quotaNow} hint={t(sourceHints[runtime])}/>:<small>{t(sourceHints[runtime])}</small>}
+     </span>
      <SettingsChevron/>
     </button>
    })}</SettingGroup>

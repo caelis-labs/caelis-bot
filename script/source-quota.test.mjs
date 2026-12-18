@@ -46,12 +46,12 @@ test('activeQuotaGroups filters expired, malformed, and out-of-range windows whi
   ],
  };
  const groups = activeQuotaGroups(quota, now);
- assert.equal(groups.length, 2);
+ assert.equal(groups.length, 1);
  assert.equal(groups[0].name, 'Gemini Models');
  assert.equal(groups[0].windows.length, 1);
  assert.equal(groups[0].windows[0].remainingPercent, 99);
- assert.equal(groups[1].name, 'Claude and GPT models');
- assert.deepEqual(groups[1].windows.map(w => w.remainingPercent), [0, 100]);
+ assert.deepEqual(activeQuotaGroups({...quota,groups:quota.groups.slice(1)},now), []);
+ assert.deepEqual(activeQuotaGroups({...quota,groups:[null,{name:'Gemini Models',windows:[null,{window:'monthly',remainingPercent:100}]}]},now), []);
  assert.deepEqual(activeQuotaGroups(null, now), []);
  assert.deepEqual(activeQuotaGroups({source: 'codex', groups: []}, now), []);
 });
@@ -63,8 +63,6 @@ test('window labels, levels, reset formatting, and expiry delay stay localized a
  assert.equal(formatQuotaWindowLabel({window: 'weekly', windowMinutes: 10080, remainingPercent: 66}, zh), '每周');
  assert.equal(formatQuotaWindowLabel({window: '5h', windowMinutes: 300, remainingPercent: 80}, en), '5h');
  assert.equal(formatQuotaWindowLabel({window: 'weekly', windowMinutes: 10080, remainingPercent: 66}, en), 'Weekly');
- assert.equal(formatQuotaWindowLabel({window: '1h', windowMinutes: 60, remainingPercent: 50}, en), '1h');
- assert.equal(formatQuotaWindowLabel({window: 'monthly', remainingPercent: 42}, en), 'monthly');
  assert.equal(quotaLevel(0), 'low');
  assert.equal(quotaLevel(10), 'low');
  assert.equal(quotaLevel(30), 'medium');
@@ -77,10 +75,11 @@ test('window labels, levels, reset formatting, and expiry delay stay localized a
  assert.notEqual(formatQuotaResetTime('2026-12-20T02:23:53Z', 'en', now), '');
 
  const delay = nextQuotaExpiryDelayMs({
-  codex: {source: 'codex', groups: [{name: 'Codex', windows: [{window: '5h', remainingPercent: 80, resetAt: '2026-12-18T01:13:08Z'}]}]},
+  codex: {source: 'codex', groups: [{id:'codex',name: 'Codex', windows: [{window: '5h', remainingPercent: 80, resetAt: '2026-12-18T01:13:08Z'}]}]},
   antigravity: {source: 'antigravity', groups: [{name: 'Gemini Models', windows: [{window: 'weekly', remainingPercent: 60, resetAt: '2026-12-20T01:12:08Z'}]}]},
  }, now.getTime());
  assert.equal(delay, 60500);
+ assert.equal(nextQuotaExpiryDelayMs({antigravity:{source:'antigravity',groups:[{name:'Gemini Models',windows:[{window:'weekly',remainingPercent:0,resetAt:'2026-12-22T01:12:08Z'}]}]}},now.getTime()),86400000);
 });
 
 test('readSourceQuotas resolves sources independently and absorbs errors silently', async () => {
@@ -133,10 +132,10 @@ test('SourceQuotaSummary renders group, window, remaining percent, and optional 
   },
  }));
  assert.match(agyHtml, /Gemini Models/);
- assert.match(agyHtml, /Claude and GPT models/);
+ assert.doesNotMatch(agyHtml, /Claude|GPT/);
  assert.match(agyHtml, /5h 99% left/);
  assert.match(agyHtml, /Weekly 66% left/);
- assert.match(agyHtml, /5h 100% left/);
+ assert.doesNotMatch(agyHtml, /100% left/);
  assert.match(agyHtml, /dateTime="2026-12-18T06:11:01Z"/i);
  assert.match(agyHtml, /dateTime="2026-12-20T02:23:53Z"/i);
  // Only the two windows with resetAt render <time>; 100% windows without resetAt do not fabricate reset times.
@@ -144,11 +143,12 @@ test('SourceQuotaSummary renders group, window, remaining percent, and optional 
  // Must stay valid phrasing content inside the model-source <button>.
  assert.doesNotMatch(agyHtml, /<(?:div|ul|ol|li|p|button|a)\b/);
 
- // Multi-bucket Codex renders each bucket group cleanly.
+ // Extra meters never supply missing windows to the main Codex pool.
  const codexHtml = renderToStaticMarkup(React.createElement(SourceQuotaSummary, {
   now,
   quota: {
    source: 'codex',
+   credits:{balance:'12.50',unlimited:false},
    observedAt: '2026-12-18T01:12:08Z',
    groups: [
     {id: 'codex', name: 'Codex', windows: [{id: 'codex:primary', window: '5h', windowMinutes: 300, remainingPercent: 80, resetAt: '2026-12-18T06:00:00Z'}]},
@@ -156,13 +156,40 @@ test('SourceQuotaSummary renders group, window, remaining percent, and optional 
    ],
   },
  }));
- assert.match(codexHtml, /Codex/);
- assert.match(codexHtml, /GPT-5\.3-Codex-Spark/);
+ assert.match(codexHtml, /Credits 12\.50</);
+ assert.doesNotMatch(codexHtml, /GPT-5\.3-Codex-Spark/);
  assert.match(codexHtml, /data-level="high"/);
- assert.match(codexHtml, /data-level="low"/);
- assert.match(codexHtml, /--quota-remaining:5%/);
+ assert.doesNotMatch(codexHtml, /data-level="low"/);
+ assert.match(codexHtml, /--quota-remaining:80%/);
 
  // Empty or expired quota renders nothing (no warning flash or fallback text).
  assert.equal(renderToStaticMarkup(React.createElement(SourceQuotaSummary, {now, quota: null})), '');
  assert.equal(renderToStaticMarkup(React.createElement(SourceQuotaSummary, {now, quota: {source: 'codex', groups: []}})), '');
+});
+
+test('credits stay independent with no windows, weekly only, and unknown balance',async()=>{
+ const render=(credits,groups=[],source='codex')=>renderToStaticMarkup(React.createElement(SourceQuotaSummary,{quota:{source,groups,credits}}));
+ const zero={balance:'0',unlimited:false};
+ assert.match(render(zero),/Credits 0</);
+ assert.doesNotMatch(render(zero),/%|<time/);
+ assert.match(render({unlimited:true,balance:'50'}),/Credits Unlimited</);
+ for(const credits of [null,{}, {balance:'private-token'}, {balance:'80%'}, {balance:100}])assert.equal(render(credits),'');
+ assert.equal(render(zero,[],'antigravity'),'');
+ const weekly=render(zero,[{id:'codex',name:'Codex',windows:[{window:'weekly',remainingPercent:0}]}]);
+ assert.match(weekly,/Weekly 0% left/);
+ assert.doesNotMatch(weekly,/5h|<time/);
+ assert.match(weekly,/Credits 0</);
+ const quota={source:'codex',credits:zero,groups:[]};
+ const updates=[];
+ await readSourceQuotas(async()=>quota,new AbortController().signal,(source,q)=>updates.push([source,q]));
+ assert.deepEqual(updates,[['codex',quota],['antigravity',null]]);
+});
+
+test('late replies cannot repopulate the previous settings scope',async()=>{
+ const pending=Promise.withResolvers(),controller=new AbortController(),updates=[];
+ const task=readSourceQuotas(()=>pending.promise,controller.signal,(...u)=>updates.push(u));
+ controller.abort();
+ pending.resolve({source:'codex',credits:{unlimited:true},groups:[]});
+ await task;
+ assert.deepEqual(updates,[]);
 });

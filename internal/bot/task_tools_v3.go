@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -346,7 +347,12 @@ func (r *Runtime) callModels(ctx context.Context, q map[string]any) api.ToolResu
 		}
 		result := map[string]any{"ok": true, "data": listing.Profiles}
 		if len(listing.Sources) > 0 {
-			result["sources"] = listing.Sources
+			sources := slices.Clone(listing.Sources)
+			now := time.Now()
+			for i, source := range sources {
+				sources[i].Quota = source.Quota.SummaryFor(source.Source, now)
+			}
+			result["sources"] = sources
 		}
 		return boundedData(result, q)
 	}

@@ -46,8 +46,10 @@ func (s *runtimeSetup) modelCatalogAdapters() map[string]catalogAdapter {
 				return s.inspectNative(ctx, p, true)
 			},
 			quotaTimeout:  codexQuotaTimeout,
-			quotaIdentity: s.codexQuotaIdentity,
-			quota:         s.readCodexQuota,
+			quotaIdentity: func(p api.RuntimeSettings) string { return s.codex.QuotaIdentity(p.CLIPath) },
+			quota: func(ctx context.Context, p api.RuntimeSettings) (*api.ModelSourceQuota, error) {
+				return s.codex.ReadQuota(ctx, p.CLIPath)
+			},
 		},
 		acp.Antigravity: s.acpCatalogAdapter("Antigravity", acp.AntigravityAgent),
 	}
@@ -63,9 +65,7 @@ func (s *runtimeSetup) acpCatalogAdapter(name string, agent func(string) acp.Age
 	}}
 	if acp.SupportsQuota(agent("")) {
 		adapter.quotaTimeout = antigravityQuotaTimeout
-		adapter.quotaIdentity = func(p api.RuntimeSettings) string {
-			return agent(p.CLIPath).CatalogIdentity()
-		}
+		adapter.quotaIdentity = adapter.identity
 		adapter.quota = func(ctx context.Context, p api.RuntimeSettings) (*api.ModelSourceQuota, error) {
 			return acp.ReadAntigravityQuota(ctx, agent(p.CLIPath))
 		}
@@ -73,52 +73,12 @@ func (s *runtimeSetup) acpCatalogAdapter(name string, agent func(string) acp.Age
 	return adapter
 }
 
-type codexResidentQuota interface {
-	Quota(context.Context) (*api.ModelSourceQuota, bool)
-	QuotaIdentity() (string, bool)
-}
-
-func (s *runtimeSetup) activeCodexResident(p api.RuntimeSettings) codexResidentQuota {
-	active := s.app.Backend.RuntimeSettings()
-	if active.Runtime != "codex" || active.CLIPath != p.CLIPath {
-		return nil
-	}
-	resident, ok := s.app.currentEngine().(codexResidentQuota)
-	if !ok {
-		return nil
-	}
-	return resident
-}
-
-func (s *runtimeSetup) codexQuotaIdentity(p api.RuntimeSettings) string {
-	if resident := s.activeCodexResident(p); resident != nil {
-		if id, ok := resident.QuotaIdentity(); ok {
-			return id
-		}
-	}
-	if s.codex == nil {
+func (s *runtimeSetup) quotaScope(p api.RuntimeSettings, adapter catalogAdapter) string {
+	current, err := s.Profile(p.Runtime)
+	if err != nil || current != p || adapter.quotaIdentity == nil {
 		return ""
 	}
-	return s.codex.QuotaIdentity(p.CLIPath)
-}
-
-func (s *runtimeSetup) readCodexQuota(ctx context.Context, p api.RuntimeSettings) (*api.ModelSourceQuota, error) {
-	if resident := s.activeCodexResident(p); resident != nil {
-		if quota, handled := resident.Quota(ctx); handled {
-			return quota, nil
-		}
-	}
-	if s.codex == nil {
-		return nil, nil
-	}
-	return s.codex.ReadQuota(ctx, p.CLIPath)
-}
-
-func (s *runtimeSetup) listQuotaWait() time.Duration {
-	if s.listQuotaBudget > 0 {
-		return s.listQuotaBudget
-	}
-	return defaultListQuotaBudget
+	return adapter.quotaIdentity(current)
 }
 
 func (s *runtimeSetup) readSourceQuota(ctx context.Context, p api.RuntimeSettings, adapter catalogAdapter, waitBudget time.Duration, force bool) *api.ModelSourceQuota {
@@ -130,7 +90,7 @@ func (s *runtimeSetup) readSourceQuota(ctx context.Context, p api.RuntimeSetting
 		timeout = codexQuotaTimeout
 	}
 	return s.quotas.Read(ctx, p.Runtime, func() string {
-		return adapter.quotaIdentity(p)
+		return s.quotaScope(p, adapter)
 	}, timeout, waitBudget, force, func(fetchCtx context.Context) (*api.ModelSourceQuota, error) {
 		return adapter.quota(fetchCtx, p)
 	})

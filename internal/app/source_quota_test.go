@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -74,7 +75,6 @@ func TestSourceQuotaCacheCoalescingExpiryAndIsolation(t *testing.T) {
 		}(i)
 	}
 	<-started
-	time.Sleep(20 * time.Millisecond)
 	close(release)
 	wg.Wait()
 
@@ -166,7 +166,6 @@ func TestSourceQuotaCacheCoalescingExpiryAndIsolation(t *testing.T) {
 func TestModelsListIncludesStructuredQuotaAndDoesNotBlockOrBreakSelection(t *testing.T) {
 	a, _ := fixtureApp(t, newTestEngine(), Host{})
 	defer a.Close()
-	a.setup.listQuotaBudget = 80 * time.Millisecond
 
 	var codexQuotaCalls, agyQuotaCalls atomic.Int32
 	codexAccountType := "chatgpt"
@@ -180,6 +179,7 @@ func TestModelsListIncludesStructuredQuotaAndDoesNotBlockOrBreakSelection(t *tes
 		codexQuotaCalls.Add(1)
 		return &api.ModelSourceQuota{
 			Source:     "codex",
+			Credits:    &api.QuotaCredits{Balance: "0"},
 			ObservedAt: time.Now().UTC().Format(time.RFC3339),
 			Groups: []api.QuotaGroup{{
 				ID:   "codex",
@@ -271,7 +271,7 @@ func TestModelsListIncludesStructuredQuotaAndDoesNotBlockOrBreakSelection(t *tes
 	if bySource["caelis"].Quota != nil {
 		t.Fatalf("caelis unexpectedly has quota: %+v", bySource["caelis"].Quota)
 	}
-	if bySource["codex"].Quota == nil || len(bySource["codex"].Quota.Groups) != 1 || bySource["codex"].Quota.Groups[0].Windows[0].RemainingPercent != 84 {
+	if bySource["codex"].Quota == nil || bySource["codex"].Quota.Credits == nil || bySource["codex"].Quota.Credits.Balance != "0" || len(bySource["codex"].Quota.Groups) != 1 || bySource["codex"].Quota.Groups[0].Windows[0].RemainingPercent != 84 {
 		t.Fatalf("codex quota missing or wrong: %+v", bySource["codex"].Quota)
 	}
 	if bySource["antigravity"].Quota != nil {
@@ -287,16 +287,16 @@ func TestModelsListIncludesStructuredQuotaAndDoesNotBlockOrBreakSelection(t *tes
 	}
 	raw, _ = json.Marshal(scoped.StructuredContent)
 	out.Data, out.Sources = nil, nil
-	if err := json.Unmarshal(raw, &out); err != nil || len(out.Sources) != 1 || out.Sources[0].Quota == nil || len(out.Sources[0].Quota.Groups) != 2 {
+	if err := json.Unmarshal(raw, &out); err != nil || len(out.Sources) != 1 || out.Sources[0].Quota == nil || len(out.Sources[0].Quota.Groups) != 1 {
 		t.Fatalf("scoped antigravity quota missing: %s (%v)", raw, err)
 	}
-	if out.Sources[0].Quota.Groups[0].Name != "Gemini Models" || out.Sources[0].Quota.Groups[1].Name != "Claude and GPT models" {
+	if out.Sources[0].Quota.Groups[0].Name != "Gemini Models" || strings.Contains(string(raw), "Claude") {
 		t.Fatalf("unexpected antigravity groups: %+v", out.Sources[0].Quota.Groups)
 	}
 
 	// Settings ModelSourceQuota endpoint returns cached Antigravity quota and empty (no error) for caelis / unknown.
 	q, err := a.Backend.ModelSourceQuota(t.Context(), acp.Antigravity)
-	if err != nil || len(q.Groups) != 2 || q.Groups[0].Windows[0].RemainingPercent != 99 {
+	if err != nil || len(q.Groups) != 1 || q.Groups[0].Windows[0].RemainingPercent != 99 {
 		t.Fatalf("Backend.ModelSourceQuota(antigravity) = %+v, %v", q, err)
 	}
 	emptyCaelis, err := a.Backend.ModelSourceQuota(t.Context(), "caelis")
@@ -353,7 +353,7 @@ func TestLiveAppModelSourceQuotas(t *testing.T) {
 	}
 	t.Logf("live Settings ModelSourceQuota(codex): groups=%d elapsed=%v idChanged=%v", len(codexFirst.Groups), time.Since(tCodex), idBefore != idAfter)
 	if idBefore != idAfter {
-		t.Fatalf("cold Codex ModelSourceQuota unexpectedly changed identity: before=%q after=%q", idBefore, idAfter)
+		t.Fatal("cold Codex ModelSourceQuota unexpectedly changed identity")
 	}
 	for _, g := range codexFirst.Groups {
 		for _, w := range g.Windows {
@@ -398,5 +398,34 @@ func TestLiveAppModelSourceQuotas(t *testing.T) {
 			groups = len(s.Quota.Groups)
 		}
 		t.Logf("live models list source=%q status=%q count=%d quotaGroups=%d", s.Source, s.Status, s.Count, groups)
+	}
+}
+
+func TestQuotaInvalidationFencesLateSuccessAndPreservesCreditsOnly(t *testing.T) {
+	c := newSourceQuotaCache()
+	defer c.Close()
+	started, release := make(chan struct{}), make(chan struct{})
+	old := make(chan *api.ModelSourceQuota, 1)
+	identity := func() string { return "same-home" }
+	read := func(balance string) *api.ModelSourceQuota {
+		return c.Read(t.Context(), "codex", identity, time.Second, 0, false, func(context.Context) (*api.ModelSourceQuota, error) {
+			if balance == "1" {
+				close(started)
+				<-release
+			}
+			return &api.ModelSourceQuota{Source: "codex", Credits: &api.QuotaCredits{Balance: balance}}, nil
+		})
+	}
+	go func() { old <- read("1") }()
+	<-started
+	c.Invalidate("codex")
+	fresh := read("0")
+	close(release)
+	if <-old != nil || fresh == nil || fresh.Credits == nil || fresh.Credits.Balance != "0" {
+		t.Fatal("invalidated read published or lost the new zero balance")
+	}
+	fresh.Credits.Balance = "99"
+	if cached := read("2"); cached == nil || cached.Credits == nil || cached.Credits.Balance != "0" {
+		t.Fatal("late response or caller mutation overwrote the cache")
 	}
 }

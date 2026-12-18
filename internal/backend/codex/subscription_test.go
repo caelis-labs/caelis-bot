@@ -1,6 +1,7 @@
 package codex
 
 import (
+	"context"
 	"encoding/json"
 	"net"
 	"os"
@@ -63,7 +64,7 @@ func TestProjectRateLimitsQuotaMultiBucketAndValidation(t *testing.T) {
 		want     []api.QuotaGroup
 	}{
 		{
-			name: "multi-bucket sorts codex first and orders 5h before weekly",
+			name: "multi-bucket chooses only codex and orders 5h before weekly",
 			response: &rateLimitsResponse{
 				// Single-bucket mirror must not be duplicated when rateLimitsByLimitId is present.
 				Single: &quotaBucket{
@@ -73,7 +74,6 @@ func TestProjectRateLimitsQuotaMultiBucketAndValidation(t *testing.T) {
 				Buckets: map[string]*quotaBucket{
 					"codex_spark": {
 						LimitID:   "codex_spark",
-						LimitName: "GPT-5.3-Codex-Spark",
 						Primary:   &quotaWindow{UsedPercent: intPtr(100), Minutes: 10080, ResetsAt: int64Ptr(futureWeek)},
 						Secondary: &quotaWindow{UsedPercent: intPtr(12), Minutes: 300, ResetsAt: int64Ptr(future5h)},
 					},
@@ -97,21 +97,13 @@ func TestProjectRateLimitsQuotaMultiBucketAndValidation(t *testing.T) {
 						{ID: "codex:secondary", Window: "weekly", WindowMinutes: 10080, RemainingPercent: 35, ResetAt: "2026-12-20T01:00:00Z"},
 					},
 				},
-				{
-					ID:   "codex_spark",
-					Name: "GPT-5.3-Codex-Spark",
-					Windows: []api.QuotaWindow{
-						{ID: "codex_spark:secondary", Window: "5h", WindowMinutes: 300, RemainingPercent: 88, ResetAt: "2026-12-18T05:00:00Z"},
-						{ID: "codex_spark:primary", Window: "weekly", WindowMinutes: 10080, RemainingPercent: 0, ResetAt: "2026-12-20T01:00:00Z"},
-					},
-				},
 			},
 		},
 		{
 			name: "legacy single bucket preserves 0 percent remaining and omits absent resetAt",
 			response: &rateLimitsResponse{
 				Single: &quotaBucket{
-					Primary:   &quotaWindow{UsedPercent: intPtr(100), Minutes: 60},
+					Primary:   &quotaWindow{UsedPercent: intPtr(100), Minutes: 10080},
 					Secondary: &quotaWindow{UsedPercent: intPtr(0), Minutes: 1440},
 				},
 			},
@@ -120,8 +112,7 @@ func TestProjectRateLimitsQuotaMultiBucketAndValidation(t *testing.T) {
 					ID:   "codex",
 					Name: "Codex",
 					Windows: []api.QuotaWindow{
-						{ID: "codex:primary", Window: "1h", WindowMinutes: 60, RemainingPercent: 0},
-						{ID: "codex:secondary", Window: "1d", WindowMinutes: 1440, RemainingPercent: 100},
+						{ID: "codex:primary", Window: "weekly", WindowMinutes: 10080, RemainingPercent: 0},
 					},
 				},
 			},
@@ -164,93 +155,111 @@ func TestProjectRateLimitsQuotaMultiBucketAndValidation(t *testing.T) {
 	}
 }
 
-func TestSessionAndSetupReadQuotaIsolationAndPrivacy(t *testing.T) {
-	s, f := sessionPair(t, "")
-	future := time.Now().Add(2 * time.Hour).Unix()
-	f.mu.Lock()
-	f.handle = func(m wireMessage) (any, bool) {
+func TestQuotaCredits(t *testing.T) {
+	for _, tc := range []struct {
+		name, raw string
+		want      *api.QuotaCredits
+	}{
+		{"decimal", `{"balance":"12.340","hasCredits":true,"unlimited":false}`, &api.QuotaCredits{Balance: "12.340"}},
+		{"zero", `{"balance":"0","hasCredits":false,"unlimited":false}`, &api.QuotaCredits{Balance: "0"}},
+		{"unlimited", `{"balance":"0","hasCredits":true,"unlimited":true}`, &api.QuotaCredits{Unlimited: true}},
+		{"unknown", `{"hasCredits":true,"balance":null,"unlimited":false}`, nil},
+		{"missing", `null`, nil},
+		{"invalid", `{"balance":"private-token"}`, nil},
+		{"percent", `{"balance":"80%"}`, nil},
+		{"malformed", `{"balance":44}`, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bucket := &quotaBucket{Credits: json.RawMessage(tc.raw)}
+			response := &rateLimitsResponse{Single: bucket}
+			q := projectRateLimitsQuota(response, time.Now())
+			if tc.want == nil && q != nil || tc.want != nil && (q == nil || !reflect.DeepEqual(q.Credits, tc.want) || len(q.Groups) != 0) {
+				t.Fatalf("credits only: %+v", q)
+			}
+			response.Buckets = map[string]*quotaBucket{"codex": {Secondary: &quotaWindow{Minutes: 10080, UsedPercent: new(100)}}}
+			q = projectRateLimitsQuota(response, time.Now())
+			if q == nil || !reflect.DeepEqual(q.Credits, tc.want) || len(q.Groups) != 1 || len(q.Groups[0].Windows) != 1 || q.Groups[0].Windows[0].RemainingPercent != 0 {
+				t.Fatalf("credits with weekly only: %+v", q)
+			}
+		})
+	}
+}
+
+func TestSetupQuotaIsolationAndPrivacy(t *testing.T) {
+	var user atomic.Int32
+	conn := make(chan net.Conn, 1)
+	setup := setupFixture(t, func(_ *Setup, m wireMessage, c net.Conn) {
+		var res any
 		switch m.Method {
 		case "account/read":
-			return map[string]any{
-				"account":            map[string]any{"type": "chatgpt", "email": "private-user@example.com", "planType": "pro"},
-				"requiresOpenaiAuth": true,
-			}, true
+			res = map[string]any{"account": map[string]any{"type": "chatgpt", "email": []string{"private-user@example.com", "second-user@example.com"}[user.Load()], "planType": "pro"}, "requiresOpenaiAuth": true}
 		case "account/rateLimits/read":
-			return map[string]any{
-				"accountId": "acct_secret_123",
-				"rateLimitsByLimitId": map[string]any{
-					"codex": map[string]any{
-						"limitId": "codex",
-						"primary": map[string]any{"usedPercent": 20, "windowDurationMins": 300, "resetsAt": future},
-					},
-					"codex_spark": map[string]any{
-						"limitId":   "codex_spark",
-						"limitName": "Spark",
-						"primary":   map[string]any{"usedPercent": 45, "windowDurationMins": 10080, "resetsAt": future},
-					},
-				},
-			}, true
+			select {
+			case conn <- c:
+			default:
+			}
+			res = json.RawMessage(`{"accountId":"acct_secret_123","rateLimitsByLimitId":{"codex":{"limitId":"codex","limitName":"secret","credits":{"balance":"0","unlimited":false,"hasCredits":false},"primary":{"usedPercent":20,"windowDurationMins":300}},"secret":{"primary":{"usedPercent":2,"windowDurationMins":300}}}}`)
 		}
-		return nil, false
-	}
-	f.mu.Unlock()
-
-	quota, ok := s.Quota(t.Context())
-	if !ok || quota == nil || len(quota.Groups) != 2 {
-		t.Fatalf("session quota=%+v ok=%v", quota, ok)
-	}
-	if quota.Groups[0].ID != "codex" || quota.Groups[0].Windows[0].RemainingPercent != 80 {
-		t.Fatalf("unexpected codex group: %+v", quota.Groups[0])
-	}
-	if quota.Groups[1].Name != "Spark" || quota.Groups[1].Windows[0].RemainingPercent != 55 {
-		t.Fatalf("unexpected spark group: %+v", quota.Groups[1])
-	}
-	encoded, err := json.Marshal(quota)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, secret := range []string{"private-user@example.com", "acct_secret_123", "pro"} {
-		if strings.Contains(string(encoded), secret) {
-			t.Fatalf("quota leaked private field %q: %s", secret, encoded)
-		}
-	}
-
-	// Setup.ReadQuota uses its own management connection and tracks CODEX_HOME and accountEpoch changes.
-	var notifyConn net.Conn
-	setup := setupFixture(t, func(_ *Setup, m wireMessage, c net.Conn) {
-		notifyConn = c
-		res, _ := f.handle(m)
 		raw, _ := json.Marshal(res)
 		writeWire(t, c, wireMessage{ID: m.ID, Result: raw})
 	})
-	id1 := setup.QuotaIdentity("")
-	q2, err := setup.ReadQuota(t.Context(), "")
-	if err != nil || q2 == nil || len(q2.Groups) != 2 {
-		t.Fatalf("setup ReadQuota=%+v err=%v", q2, err)
+	before := setup.QuotaIdentity("")
+	q, err := setup.ReadQuota(t.Context(), "")
+	if err != nil || q == nil || len(q.Groups) != 1 || q.Groups[0].Windows[0].RemainingPercent != 80 || q.Credits == nil || q.Credits.Balance != "0" || setup.QuotaIdentity("") != before {
+		t.Fatalf("cold quota=%+v err=%v", q, err)
 	}
-	// First cold connect must keep the same QuotaIdentity so singleflight caching does not discard it.
-	if idAfterConnect := setup.QuotaIdentity(""); idAfterConnect != id1 {
-		t.Fatalf("cold connect changed QuotaIdentity: before=%q after=%q", id1, idAfterConnect)
+	encoded, _ := json.Marshal(q)
+	for _, secret := range []string{"private-user", "acct_secret", "pro", "secret", "@", "account"} {
+		if strings.Contains(string(encoded), secret) {
+			t.Fatal("private field leaked")
+		}
 	}
-	// First bootstrap notification for the same authMode must not invalidate cold ReadQuota.
-	writeWire(t, notifyConn, wireMessage{Method: "account/updated", Params: json.RawMessage(`{"authMode":"chatgpt"}`)})
-	time.Sleep(30 * time.Millisecond)
-	if setup.QuotaIdentity("") != id1 {
-		t.Fatalf("bootstrap account/updated with same authMode bumped QuotaIdentity unexpectedly")
-	}
-	// Any subsequent account/updated notification bumps QuotaIdentity (e.g. account switch).
-	writeWire(t, notifyConn, wireMessage{Method: "account/updated", Params: json.RawMessage(`{"authMode":"chatgpt"}`)})
+	writeWire(t, <-conn, wireMessage{Method: "account/updated", Params: json.RawMessage(`{"authMode":"chatgpt"}`)})
 	deadline := time.Now().Add(2 * time.Second)
-	for setup.QuotaIdentity("") == id1 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	for setup.QuotaIdentity("") == before && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
 	}
-	idAfterAccountUpdate := setup.QuotaIdentity("")
-	if idAfterAccountUpdate == id1 {
-		t.Fatal("account/updated did not bump setup QuotaIdentity")
+	after := setup.QuotaIdentity("")
+	if after == before {
+		t.Fatal("first same-mode change did not invalidate quota")
 	}
+	user.Add(1)
+	if q, err := setup.ReadQuota(t.Context(), ""); err != nil || q != nil || setup.QuotaIdentity("") == after {
+		t.Fatal("account change during read was not fenced")
+	}
+	after = setup.QuotaIdentity("")
 	t.Setenv("CODEX_HOME", t.TempDir())
-	if idHome := setup.QuotaIdentity(""); idHome == id1 || idHome == idAfterAccountUpdate {
-		t.Fatalf("QuotaIdentity did not isolate CODEX_HOME: %q", idHome)
+	if setup.QuotaIdentity("") == after {
+		t.Fatal("different home shared quota")
+	}
+}
+
+func TestSlowQuotaDoesNotHoldSetupOperationLock(t *testing.T) {
+	started := make(chan struct{})
+	setup := setupFixture(t, func(_ *Setup, m wireMessage, c net.Conn) {
+		if m.Method == "account/rateLimits/read" {
+			close(started)
+			return
+		}
+		reply := `{"account":{"type":"chatgpt"},"requiresOpenaiAuth":true}`
+		if m.Method == "model/list" {
+			reply = `{"data":[{"model":"fixture"}]}`
+		}
+		writeWire(t, c, wireMessage{ID: m.ID, Result: json.RawMessage(reply)})
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := setup.ReadQuota(ctx, ""); done <- err }()
+	<-started
+	probe, stop := context.WithTimeout(t.Context(), time.Second)
+	defer stop()
+	if models, err := setup.WorkerModels(probe, ""); err != nil || len(models) != 1 {
+		t.Fatalf("catalog blocked behind quota: %v", err)
+	}
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("cancelled quota reported success")
 	}
 }
 
@@ -268,7 +277,7 @@ func TestLiveCodexQuota(t *testing.T) {
 		t.Log("live Codex ReadQuota returned nil (not ChatGPT account or no active quota windows)")
 		return
 	}
-	if q.Source != "codex" || q.ObservedAt == "" || len(q.Groups) == 0 {
+	if q.Source != "codex" || q.ObservedAt == "" || (len(q.Groups) == 0 && q.Credits == nil) {
 		t.Fatalf("unexpected live Codex quota: %+v", q)
 	}
 	for _, g := range q.Groups {
@@ -282,4 +291,28 @@ func TestLiveCodexQuota(t *testing.T) {
 			t.Logf("group=%q groupId=%q id=%q window=%q mins=%d remaining=%d%% resetAt=%q", g.Name, g.ID, w.ID, w.Window, w.WindowMinutes, w.RemainingPercent, w.ResetAt)
 		}
 	}
+}
+
+func TestQuotaColdConnectionDoesNotHoldSetupLock(t *testing.T) {
+	started := make(chan struct{})
+	s := &Setup{start: func(ctx context.Context, _ Options) (*Client, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	t.Setenv("CODEX_HOME", t.TempDir())
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, err := s.ReadQuota(ctx, ""); done <- err }()
+	<-started
+	if !s.op.TryLock() {
+		t.Fatal("cold quota blocks setup")
+	}
+	s.op.Unlock()
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("cancelled cold quota reported success")
+	}
+	s.Close()
 }

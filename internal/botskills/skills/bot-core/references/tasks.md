@@ -67,14 +67,14 @@ ACP source in its model picker before the caller lists that target again. The ta
 the selected model and its parameters when it starts. If it rejects a profile,
 check that source or report that the requested model is unavailable.
 
-When a source includes `sources[].quota`, use its `groups` (`name` and `windows`
-with `window`, `windowMinutes`, `remainingPercent`, and optional `resetAt`) and
-`observedAt` as advisory headroom context for allocating new work across
-available models. Models in the same group share that group's windows (for
-example, Antigravity groups such as Gemini Models versus Claude and GPT models,
-or Codex metered buckets). Respect the user's explicit model choice and saved
-defaults; never treat missing `quota` as exhausted or unlimited, and do not
-follow fixed fallback rules.
+Use `sources[].quota` only as an optional snapshot for that environment at
+`observedAt`. Report the shared pool once. For Antigravity it covers Gemini
+Models only. Give each available 5-hour or weekly `remainingPercent` with
+its `resetAt` in local time when present. Report Codex `credits.balance`
+separately, including zero, or say unlimited when `credits.unlimited` is true.
+Never convert credits to percentages or infer missing values. Respect explicit
+model choices, paused sources and saved defaults. Quota does not authorize
+switching providers or dispatching work.
 
 Each `delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and

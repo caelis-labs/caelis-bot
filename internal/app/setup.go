@@ -25,7 +25,6 @@ type runtimeSetup struct {
 	catalogs          *modelcatalog.Store[api.SetupState]
 	catalogAdapters   map[string]catalogAdapter
 	quotas            *sourceQuotaCache
-	listQuotaBudget   time.Duration
 	codexInstallation *codexInstallation
 	progressMu        sync.Mutex
 	progress          api.SetupInstallProgress
@@ -82,7 +81,7 @@ func (a *Application) configureSetup() {
 	if _, e := os.Stat(filepath.Join(a.root, "setup.json")); !os.IsNotExist(e) {
 		fresh = false
 	}
-	a.setup = &runtimeSetup{app: a, fresh: fresh, codex: &codex.Setup{}, quotas: newSourceQuotaCache(), listQuotaBudget: defaultListQuotaBudget, codexInstallation: newCodexInstallation(a.root)}
+	a.setup = &runtimeSetup{app: a, fresh: fresh, codex: &codex.Setup{}, quotas: newSourceQuotaCache(), codexInstallation: newCodexInstallation(a.root)}
 	a.setup.catalogAdapters = a.setup.modelCatalogAdapters()
 	store, err := modelcatalog.Open[api.SetupState](filepath.Join(a.root, "model-catalog.sqlite"))
 	if err != nil && a.host.ReportError != nil {

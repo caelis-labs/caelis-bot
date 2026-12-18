@@ -383,34 +383,22 @@
   gap: 12px;
   padding: 10px 18px;
 }
-.settings-window .connections-page button.model-source-row:has(.model-source-quota) {
-  align-items: flex-start;
-  padding-top: 12px;
-  padding-bottom: 12px;
-}
-.settings-window .connections-page button.model-source-row:has(.model-source-quota) .model-picker-source-icon,
-.settings-window .connections-page button.model-source-row:has(.model-source-quota) > svg {
-  margin-top: 2px;
+.model-source-description:has(.model-source-quota) strong {
+  display: inline;
 }
 .model-source-quota {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  margin-top: 7px;
-}
-.model-source-quota-group {
-  display: flex;
-  flex-direction: column;
-  gap: 3px;
-  font-size: 11.5px;
-  line-height: 1.4;
+  font-size: 12px;
+  line-height: 1.45;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
 }
-.model-source-quota-group-name {
-  font-weight: 550;
-  color: color-mix(in oklab, var(--ink) 84%, var(--muted));
+.model-source-quota-detail {
+  display: inline-block;
+  max-width: 100%;
+  margin-inline-start: 8px;
 }
 .model-source-quota-windows {
+  margin-top: 3px;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -420,7 +408,7 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-variant-numeric: tabular-nums;
+  flex-wrap: wrap;
   --quota-fill: #28ae74;
 }
 .model-source-quota-window[data-level="medium"] {
@@ -456,12 +444,31 @@
   margin-inline-end: 4px;
   opacity: 0.7;
 }
+@container (max-width: 265px) {
+  .model-source-quota-bar {
+    display: none;
+  }
+}
+@container (max-width: 222px) {
+  .model-source-quota-window {
+    display: grid;
+    gap: 0;
+  }
+  .model-source-quota-reset::before {
+    content: none;
+  }
+  .model-source-quota-detail {
+    margin-inline-start: 0;
+    display: block;
+  }
+}
 .model-source-row .model-picker-source-icon {
   width: 28px;
   height: 28px;
   flex: none;
 }
 .model-source-description {
+  container-type: inline-size;
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;

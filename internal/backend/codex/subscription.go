@@ -1,14 +1,12 @@
 package codex
 
 import (
-	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
@@ -21,10 +19,10 @@ type quotaWindow struct {
 }
 
 type quotaBucket struct {
-	LimitID   string       `json:"limitId"`
-	LimitName string       `json:"limitName"`
-	Primary   *quotaWindow `json:"primary"`
-	Secondary *quotaWindow `json:"secondary"`
+	LimitID   string          `json:"limitId"`
+	Credits   json.RawMessage `json:"credits"`
+	Primary   *quotaWindow    `json:"primary"`
+	Secondary *quotaWindow    `json:"secondary"`
 }
 
 type rateLimitsResponse struct {
@@ -32,23 +30,15 @@ type rateLimitsResponse struct {
 	Buckets map[string]*quotaBucket `json:"rateLimitsByLimitId"`
 }
 
-func readAccountRateLimits(ctx context.Context, c *Client) (*rateLimitsResponse, string, bool) {
-	account, err := c.rpc.observe(ctx, "account/read", map[string]bool{"refreshToken": false})
-	if err != nil {
-		return nil, "", false
+func (r *rateLimitsResponse) codexBucket() *quotaBucket {
+	bucket := r.Single
+	if len(r.Buckets) > 0 {
+		bucket = r.Buckets["codex"]
 	}
-	auth, err := projectAuth(account)
-	if err != nil {
-		return nil, "", false
+	if bucket == nil || bucket.LimitID != "" && bucket.LimitID != "codex" {
+		return nil
 	}
-	if auth.AccountType != "chatgpt" || !auth.RequiresOpenAIAuth {
-		return nil, auth.AccountType, false
-	}
-	var response rateLimitsResponse
-	if callDecode(ctx, c, "account/rateLimits/read", nil, &response) != nil {
-		return nil, auth.AccountType, false
-	}
-	return &response, auth.AccountType, true
+	return bucket
 }
 
 // SubscriptionWindows reads only the active ChatGPT account. The legacy single
@@ -62,15 +52,20 @@ func (s *Session) SubscriptionWindows(ctx context.Context) []api.SubscriptionWin
 	if !ready || c == nil {
 		return nil
 	}
-	response, _, ok := readAccountRateLimits(ctx, c)
-	if !ok {
+	account, err := c.rpc.observe(ctx, "account/read", map[string]bool{"refreshToken": false})
+	if err != nil {
 		return nil
 	}
-	bucket := response.Single
-	if len(response.Buckets) > 0 {
-		bucket = response.Buckets["codex"]
+	auth, err := projectAuth(account)
+	if err != nil || auth.AccountType != "chatgpt" || !auth.RequiresOpenAIAuth {
+		return nil
 	}
-	if bucket == nil || bucket.LimitID != "" && bucket.LimitID != "codex" {
+	var response rateLimitsResponse
+	if callDecode(ctx, c, "account/rateLimits/read", nil, &response) != nil {
+		return nil
+	}
+	bucket := response.codexBucket()
+	if bucket == nil {
 		return nil
 	}
 	s.mu.Lock()
@@ -89,219 +84,157 @@ func (s *Session) SubscriptionWindows(ctx context.Context) []api.SubscriptionWin
 	return out
 }
 
-// Quota reads the active resident ChatGPT account's structured rate-limit buckets.
-// The second return value reports whether the resident connection was available
-// to answer; callers may fall back to the shared Setup client only when false.
-func (s *Session) Quota(ctx context.Context) (*api.ModelSourceQuota, bool) {
+// Keep only an in-memory fingerprint. A new ChatGPT account may have the
+// same auth mode and may have changed while notifications were disconnected.
+func (s *Setup) observeAccount(ctx context.Context, c *Client) (AuthStatus, error) {
 	s.mu.Lock()
-	c := s.client
-	ready := s.state.Connection == "ready" && !s.closed && !s.closing
+	epoch := s.epoch
 	s.mu.Unlock()
-	if !ready || c == nil {
-		return nil, false
+	raw, err := c.rpc.observe(ctx, "account/read", map[string]bool{"refreshToken": false})
+	if err != nil {
+		return AuthStatus{}, err
 	}
-	response, _, ok := readAccountRateLimits(ctx, c)
-	s.mu.Lock()
-	same := s.client == c && !s.closed && !s.closing
-	s.mu.Unlock()
-	if !same {
-		return nil, false
+	auth, err := projectAuth(raw)
+	if err != nil {
+		return AuthStatus{}, err
 	}
-	if !ok {
-		return nil, true
-	}
-	return projectRateLimitsQuota(response, time.Now()), true
-}
-
-// QuotaIdentity returns a nonsecret scope key for the active resident connection.
-func (s *Session) QuotaIdentity() (string, bool) {
+	digest := sha256.Sum256(raw)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.state.Connection != "ready" || s.closed || s.closing || s.client == nil {
-		return "", false
+	if s.epoch == epoch {
+		if s.accountKnown && s.accountDigest != digest {
+			s.accountEpoch++
+		}
+		s.accountKnown, s.accountDigest = true, digest
 	}
-	return fmt.Sprintf("session:%s:%d:%d:%s", s.instance, s.epoch, s.accountEpoch, s.client.home), true
+	return auth, nil
 }
 
-func (s *Setup) recordAuthMode(accountType string) {
-	s.mu.Lock()
-	if s.authKnown && s.lastAuthMode != accountType {
-		s.accountEpoch++
-	}
-	s.authKnown = true
-	s.lastAuthMode = accountType
-	s.mu.Unlock()
-}
-
-// ReadQuota reads ChatGPT rate-limit buckets through the shared management client.
-// Non-ChatGPT accounts or unavailable rate limits return (nil, nil).
-func (s *Setup) ReadQuota(ctx context.Context, path string) (*api.ModelSourceQuota, error) {
+// Connect outside op so a cold probe cannot hold up foreground setup.
+// If another operation attached first, keep its connection and discard ours.
+func (s *Setup) quotaClient(ctx context.Context, path string) (*Client, error) {
 	if err := lockwait.Lock(ctx, &s.op); err != nil {
 		return nil, err
 	}
-	defer s.op.Unlock()
-	c, err := s.clientFor(ctx, path)
+	socket := controlSocket("")
+	if s.closed || socket == "" || s.deviceActive() {
+		s.op.Unlock()
+		return nil, errExistingServer
+	}
+	if s.client != nil && s.socket == socket {
+		select {
+		case <-s.client.Done():
+		default:
+			c := s.client
+			s.op.Unlock()
+			return c, nil
+		}
+	}
+	previous := s.client
+	s.op.Unlock()
+
+	c, err := openShared(ctx, path, socket, s.start)
 	if err != nil {
 		return nil, err
 	}
-	response, accountType, ok := readAccountRateLimits(ctx, c)
-	s.recordAuthMode(accountType)
-	if !ok {
-		return nil, nil
+	if err := lockwait.Lock(ctx, &s.op); err != nil {
+		c.Close()
+		return nil, err
 	}
-	return projectRateLimitsQuota(response, time.Now()), nil
+	defer s.op.Unlock()
+	if s.closed || socket != controlSocket("") || s.deviceActive() {
+		c.Close()
+		return nil, errExistingServer
+	}
+	if s.client != previous {
+		c.Close()
+		if s.client != nil && s.socket == socket {
+			return s.client, nil
+		}
+		return nil, errExistingServer
+	}
+	if previous != nil {
+		previous.Close()
+	}
+	s.attachClient(c, path, socket)
+	return c, nil
 }
 
-// QuotaIdentity returns a nonsecret cache key scoped by CLI path, Codex home and account epoch.
+// ReadQuota uses the catalog's management account, even when a retained
+// conversation is bound to a different home. Never serialize model selection
+// or sign-out behind a rate-limit request.
+func (s *Setup) ReadQuota(ctx context.Context, path string) (*api.ModelSourceQuota, error) {
+	c, err := s.quotaClient(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	identity := s.QuotaIdentity(path)
+	auth, err := s.observeAccount(ctx, c)
+	if err != nil || auth.AccountType != "chatgpt" || !auth.RequiresOpenAIAuth {
+		return nil, err
+	}
+	var response rateLimitsResponse
+	if err := callDecode(ctx, c, "account/rateLimits/read", nil, &response); err != nil {
+		return nil, err
+	}
+	if identity != s.QuotaIdentity(path) {
+		return nil, nil
+	}
+	return projectRateLimitsQuota(&response, time.Now()), nil
+}
+
 func (s *Setup) QuotaIdentity(path string) string {
 	socket := controlSocket("")
+	if socket == "" {
+		return ""
+	}
 	s.mu.Lock()
-	accountEpoch := s.accountEpoch
-	s.mu.Unlock()
-	return fmt.Sprintf("setup:%s:%s:%d", path, socket, accountEpoch)
+	defer s.mu.Unlock()
+	return fmt.Sprintf("setup:%s\x00%s\x00%d", path, socket, s.accountEpoch)
 }
 
 func projectRateLimitsQuota(response *rateLimitsResponse, now time.Time) *api.ModelSourceQuota {
 	if response == nil {
 		return nil
 	}
-	var groups []api.QuotaGroup
-	if len(response.Buckets) > 0 {
-		keys := make([]string, 0, len(response.Buckets))
-		for k := range response.Buckets {
-			keys = append(keys, k)
-		}
-		slices.SortFunc(keys, func(a, b string) int {
-			if a == "codex" && b != "codex" {
-				return -1
-			}
-			if b == "codex" && a != "codex" {
-				return 1
-			}
-			return cmp.Compare(a, b)
-		})
-		for _, key := range keys {
-			bucket := response.Buckets[key]
-			if bucket == nil {
-				continue
-			}
-			cleanKey := cleanQuotaLabel(key, 64)
-			cleanLimitID := cleanQuotaLabel(bucket.LimitID, 64)
-			if bucket.LimitID != "" && cleanLimitID == "" {
-				continue
-			}
-			if cleanLimitID != "" && cleanKey != "" && cleanLimitID != cleanKey {
-				continue
-			}
-			id := cleanLimitID
-			if id == "" {
-				id = cleanKey
-			}
-			if id == "" {
-				continue
-			}
-			if group, ok := projectQuotaGroup(id, bucket, now); ok {
-				groups = append(groups, group)
-			}
-		}
-	} else if response.Single != nil {
-		bucket := response.Single
-		if bucket.LimitID == "" || bucket.LimitID == "codex" {
-			if group, ok := projectQuotaGroup("codex", bucket, now); ok {
-				groups = append(groups, group)
-			}
-		}
-	}
-	if len(groups) == 0 {
+	bucket := response.codexBucket()
+	if bucket == nil {
 		return nil
 	}
-	return &api.ModelSourceQuota{
-		Source:     "codex",
-		ObservedAt: now.UTC().Format(time.RFC3339),
-		Groups:     groups,
-	}
-}
-
-func projectQuotaGroup(id string, bucket *quotaBucket, now time.Time) (api.QuotaGroup, bool) {
-	nowUnix := now.Unix()
-	type indexedWindow struct {
-		index  int
-		window api.QuotaWindow
-	}
-	var collected []indexedWindow
-	slots := []struct {
-		slot string
-		w    *quotaWindow
-	}{
-		{"primary", bucket.Primary},
-		{"secondary", bucket.Secondary},
-	}
-	for i, entry := range slots {
-		w := entry.w
-		if w == nil || w.Minutes <= 0 || w.UsedPercent == nil || *w.UsedPercent < 0 || *w.UsedPercent > 100 || (w.ResetsAt != nil && *w.ResetsAt <= nowUnix) {
+	pool := api.QuotaGroup{ID: "codex", Name: "Codex"}
+	for i, w := range []*quotaWindow{bucket.Primary, bucket.Secondary} {
+		if w == nil || w.UsedPercent == nil {
 			continue
 		}
-		var resetAt string
-		if w.ResetsAt != nil {
-			resetAt = time.Unix(*w.ResetsAt, 0).UTC().Format(time.RFC3339)
+		var window string
+		switch w.Minutes {
+		case 300:
+			window = "5h"
+		case 10080:
+			window = "weekly"
+		default:
+			continue
 		}
-		collected = append(collected, indexedWindow{
-			index: i,
-			window: api.QuotaWindow{
-				ID:               id + ":" + entry.slot,
-				Window:           formatCodexWindow(w.Minutes),
-				WindowMinutes:    w.Minutes,
-				RemainingPercent: 100 - *w.UsedPercent,
-				ResetAt:          resetAt,
-			},
+		var reset string
+		if w.ResetsAt != nil {
+			reset = time.Unix(*w.ResetsAt, 0).UTC().Format(time.RFC3339)
+		}
+		pool.Windows = append(pool.Windows, api.QuotaWindow{
+			ID: []string{"codex:primary", "codex:secondary"}[i], Window: window, WindowMinutes: w.Minutes,
+			RemainingPercent: 100 - *w.UsedPercent, ResetAt: reset,
 		})
 	}
-	if len(collected) == 0 {
-		return api.QuotaGroup{}, false
+	quota := api.ModelSourceQuota{Source: "codex", ObservedAt: now.UTC().Format(time.RFC3339), Groups: []api.QuotaGroup{pool}}
+	// Some versions attach credits only to the legacy mirror. Do not
+	// borrow a different meter's balance or count the mirror twice.
+	credits := bucket.Credits
+	if (len(credits) == 0 || string(credits) == "null") && response.Single != nil && (response.Single.LimitID == "" || response.Single.LimitID == "codex") {
+		credits = response.Single.Credits
 	}
-	slices.SortStableFunc(collected, func(a, b indexedWindow) int {
-		if c := cmp.Compare(a.window.WindowMinutes, b.window.WindowMinutes); c != 0 {
-			return c
-		}
-		return cmp.Compare(a.index, b.index)
-	})
-	windows := make([]api.QuotaWindow, len(collected))
-	for i, item := range collected {
-		windows[i] = item.window
+	var c api.QuotaCredits
+	if json.Unmarshal(credits, &c) == nil {
+		c.Balance = strings.TrimSpace(c.Balance)
+		quota.Credits = &c
 	}
-	name := cleanQuotaLabel(bucket.LimitName, 128)
-	if name == "" {
-		if id == "codex" {
-			name = "Codex"
-		} else {
-			name = id
-		}
-	}
-	return api.QuotaGroup{ID: id, Name: name, Windows: windows}, true
-}
-
-func formatCodexWindow(minutes int) string {
-	switch {
-	case minutes == 300:
-		return "5h"
-	case minutes == 10080:
-		return "weekly"
-	case minutes%1440 == 0:
-		return fmt.Sprintf("%dd", minutes/1440)
-	case minutes%60 == 0:
-		return fmt.Sprintf("%dh", minutes/60)
-	default:
-		return fmt.Sprintf("%dm", minutes)
-	}
-}
-
-func cleanQuotaLabel(raw string, maxRunes int) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || !utf8.ValidString(trimmed) || utf8.RuneCountInString(trimmed) > maxRunes {
-		return ""
-	}
-	if strings.IndexFunc(trimmed, unicode.IsControl) >= 0 {
-		return ""
-	}
-	return trimmed
+	return quota.SummaryFor("codex", now)
 }

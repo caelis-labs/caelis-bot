@@ -2,7 +2,7 @@ import type {ModelSourceQuota,QuotaGroup,QuotaWindow} from '../../backend/contra
 
 export const quotaSourceIDs=['codex','antigravity'] as const;
 export type QuotaSourceID=typeof quotaSourceIDs[number];
-export type QuotaWindowKey='settings.quotaWindow5h'|'settings.quotaWindowWeekly'|'settings.quotaWindowDays'|'settings.quotaWindowHours'|'settings.quotaWindowMinutes';
+export type QuotaWindowKey='settings.quotaWindow5h'|'settings.quotaWindowWeekly';
 export type QuotaTranslator=(key:QuotaWindowKey,values?:Record<string,string|number>)=>string;
 export type QuotaReadCall=<T>(method:string,...args:unknown[])=>Promise<T>;
 
@@ -12,26 +12,25 @@ export function isQuotaSource(runtime:string):runtime is QuotaSourceID{
 
 export function activeQuotaGroups(quota:ModelSourceQuota|null|undefined,now=new Date()):QuotaGroup[]{
  if(!quota||!Array.isArray(quota.groups))return [];
- const nowMs=now.getTime();
- const groups:QuotaGroup[]=[];
- for(const group of quota.groups){
-  const name=typeof group?.name==='string'?group.name.trim():'';
-  if(!name||!Array.isArray(group.windows))continue;
-  const windows:QuotaWindow[]=[];
-  for(const win of group.windows){
-   const label=typeof win?.window==='string'?win.window.trim():'';
-   if(!label)continue;
-   if(typeof win.remainingPercent!=='number'||!Number.isFinite(win.remainingPercent)||win.remainingPercent<0||win.remainingPercent>100)continue;
-   const resetAt=typeof win.resetAt==='string'?win.resetAt.trim():'';
-   if(resetAt){
-    const resetMs=Date.parse(resetAt);
-    if(Number.isNaN(resetMs)||resetMs<=nowMs)continue;
-   }
-   windows.push({...win,window:label,remainingPercent:Math.round(win.remainingPercent),resetAt:resetAt||undefined});
-  }
-  if(windows.length>0)groups.push({...group,name,windows});
+ const group=quota.groups.find(g=>quota.source==='antigravity'?g?.name==='Gemini Models':quota.source==='codex'&&g?.id==='codex');
+ if(!Array.isArray(group?.windows))return [];
+ const windows:QuotaWindow[]=[];
+ for(const win of group.windows){
+  if(win?.window!=='5h'&&win?.window!=='weekly')continue;
+  if(win.windowMinutes!==undefined&&win.windowMinutes!==(win.window==='5h'?300:10080))continue;
+  if(!Number.isInteger(win.remainingPercent)||win.remainingPercent<0||win.remainingPercent>100)continue;
+  if(win.resetAt!==undefined&&(typeof win.resetAt!=='string'||!(Date.parse(win.resetAt)>now.getTime())))continue;
+  if(!windows.some(w=>w.window===win.window))windows.push(win);
  }
- return groups;
+ return windows.length?[{...group,windows}]:[];
+}
+
+export function quotaCredits(quota:ModelSourceQuota|null|undefined):string|undefined{
+ const credits=quota?.source==='codex'?quota.credits:null;
+ if(!credits)return;
+ if(credits.unlimited===true)return 'unlimited';
+ const {balance}=credits;
+ if(typeof balance==='string'&&balance.length<=32&&/^[0-9]+([.][0-9]+)?$/.test(balance))return balance;
 }
 
 export function quotaLevel(percent:number):'high'|'medium'|'low'{
@@ -41,16 +40,7 @@ export function quotaLevel(percent:number):'high'|'medium'|'low'{
 }
 
 export function formatQuotaWindowLabel(win:QuotaWindow,t:QuotaTranslator):string{
- const raw=win.window.trim(),lower=raw.toLowerCase();
- if(lower==='5h'||win.windowMinutes===300)return t('settings.quotaWindow5h');
- if(lower==='weekly'||win.windowMinutes===10080)return t('settings.quotaWindowWeekly');
- const minutes=win.windowMinutes;
- if(typeof minutes==='number'&&Number.isFinite(minutes)&&minutes>0){
-  if(minutes%1440===0)return t('settings.quotaWindowDays',{count:minutes/1440});
-  if(minutes%60===0)return t('settings.quotaWindowHours',{count:minutes/60});
-  return t('settings.quotaWindowMinutes',{count:minutes});
- }
- return raw;
+ return t(win.window==='5h'?'settings.quotaWindow5h':'settings.quotaWindowWeekly');
 }
 
 export function formatQuotaResetTime(resetAt:string|undefined,locale:string,now=new Date()):string{
@@ -70,8 +60,7 @@ export function nextQuotaExpiryDelayMs(quotas:Partial<Record<QuotaSourceID,Model
  const maxDelay=24*60*60*1000;
  let earliest:number|null=null;
  for(const source of quotaSourceIDs){
-  const groups=quotas[source]?.groups;
-  if(!Array.isArray(groups))continue;
+  const groups=activeQuotaGroups(quotas[source],new Date(nowMs));
   for(const group of groups){
    for(const win of group.windows??[]){
     if(!win.resetAt)continue;
@@ -83,7 +72,7 @@ export function nextQuotaExpiryDelayMs(quotas:Partial<Record<QuotaSourceID,Model
  }
  if(earliest===null)return null;
  const delay=earliest-nowMs+500;
- return delay<=maxDelay?delay:null;
+ return Math.min(delay,maxDelay);
 }
 
 // Each source resolves independently and errors stay silent so Settings remains responsive.
@@ -98,7 +87,7 @@ export async function readSourceQuotas(
   try{
    const result=await call<ModelSourceQuota|null>('ModelSourceQuota',source);
    if(signal.aborted)return;
-   notify(source,result&&Array.isArray(result.groups)&&result.groups.length>0?result:null);
+   notify(source,result?.source===source&&(Array.isArray(result.groups)&&result.groups.length>0||quotaCredits(result)!==undefined)?result:null);
   }catch{
    if(!signal.aborted)notify(source,null);
   }

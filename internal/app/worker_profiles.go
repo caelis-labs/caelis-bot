@@ -126,8 +126,10 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 		slices.Sort(ids)
 	}
 	type group struct {
-		source   api.ModelProfileSource
-		profiles []api.ModelProfile
+		source       api.ModelProfileSource
+		profiles     []api.ModelProfile
+		quotaProfile api.RuntimeSettings
+		quotaScope   string
 	}
 	groups := make([]group, len(ids))
 	var queries sync.WaitGroup
@@ -137,20 +139,10 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 			source := api.ModelProfileSource{Source: id, Name: adapter.name, Status: "unavailable"}
 			p, err := s.Profile(id)
 			var profiles []api.ModelProfile
+			var quotaProfile api.RuntimeSettings
+			var quotaScope string
 			if err == nil {
-				var asyncQuota *api.ModelSourceQuota
-				var quotaDone chan struct{}
-				if adapter.identity != nil && adapter.quota != nil {
-					quotaDone = make(chan struct{})
-					go func() {
-						defer close(quotaDone)
-						asyncQuota = s.readSourceQuota(ctx, p, adapter, s.listQuotaWait(), q.Refresh)
-					}()
-				}
 				state, catalogErr := s.modelCatalog(ctx, p, intent)
-				if quotaDone != nil {
-					<-quotaDone
-				}
 				if catalogErr == nil {
 					source.Status, source.UpdatedAt = state.State, state.CatalogUpdatedAt
 					source.Stale, source.Refreshing = state.CatalogStale, state.CatalogRefreshing
@@ -161,32 +153,30 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 						models, _ := setupModelOptions(state.Models)
 						profiles = profilesFor(id, adapter.name, models)
 					}
-					if adapter.quota != nil {
-						if adapter.identity != nil {
-							if state.State != "missing" && state.State != "login" && state.State != "incompatible" {
-								source.Quota = asyncQuota
-							} else {
-								s.quotas.Invalidate(id)
-							}
-						} else if id == "codex" {
-							if state.State == "ready" && state.AccountType == "chatgpt" {
-								source.Quota = s.readSourceQuota(ctx, p, adapter, s.listQuotaWait(), q.Refresh)
-							} else if state.State == "missing" || state.State == "login" || (state.AccountType != "" && state.AccountType != "chatgpt") {
-								s.quotas.Invalidate(id)
-							}
-						} else if state.State == "ready" {
-							source.Quota = s.readSourceQuota(ctx, p, adapter, s.listQuotaWait(), q.Refresh)
+					if adapter.quota != nil && p.Runtime == id && validSetup(p) == nil {
+						if state.State == "missing" || state.State == "login" || state.State == "incompatible" || id == "codex" && (state.State != "ready" || state.AccountType != "chatgpt") {
+							s.quotas.Invalidate(id)
+						} else {
+							quotaProfile = p
+							quotaScope = s.quotaScope(p, adapter)
+							s.readSourceQuota(ctx, p, adapter, listQuotaBudget, q.Refresh)
 						}
 					}
 				}
 			}
 			source.Count = len(profiles)
-			groups[i] = group{source, profiles}
+			groups[i] = group{source, profiles, quotaProfile, quotaScope}
 		})
 	}
 	queries.Wait()
 	out := api.ModelProfileListing{Profiles: []api.ModelProfile{}, Sources: make([]api.ModelProfileSource, 0, len(groups))}
 	for _, group := range groups {
+		if p := group.quotaProfile; p.Runtime != "" {
+			scope := s.quotaScope(p, s.catalogAdapters[p.Runtime])
+			if scope == group.quotaScope {
+				group.source.Quota = s.quotas.cached(p.Runtime, scope)
+			}
+		}
 		out.Profiles = append(out.Profiles, group.profiles...)
 		out.Sources = append(out.Sources, group.source)
 	}
