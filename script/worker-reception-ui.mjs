@@ -19,9 +19,12 @@ try {
   const probe=await browser.newPage({viewport:{width,height:720}});
   const errors=[];
   probe.on('pageerror',err=>errors.push(err.message));
-  probe.setDefaultTimeout(8000);
+  // Give Vite's first dependency build its own navigation budget. Keep
+  // the shorter timeout for control changes after the page is mounted.
   await probe.goto(server.resolvedUrls.local[0]+'desktop-settings-preview.html?surface=settings&section=machines&machines=empty');
   const reception=probe.getByRole('switch',{name:'接收远程 Worker 请求'});
+  await reception.waitFor();
+  probe.setDefaultTimeout(8000);
   assert.equal(await reception.isChecked(),false);
   await reception.check();
   await probe.locator('#worker-reception:checked:enabled').waitFor();
