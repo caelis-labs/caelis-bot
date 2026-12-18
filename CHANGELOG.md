@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.38.0](https://github.com/caelis-labs/caelis-bot/compare/v0.37.1...v0.38.0) (2026-12-18)
+
+
+### Features
+
+* **acp:** steer active Antigravity v1 Workers on the original session ([#606](https://github.com/caelis-labs/caelis-bot/issues/606)) ([0bbd7e1](https://github.com/caelis-labs/caelis-bot/commit/0bbd7e1742831293ac530b243ecf47d6c6e795f2))
+* bundle Caelis v0.97.0 with native files and unified resident and Worker Sessions ([#614](https://github.com/caelis-labs/caelis-bot/issues/614)) ([1257365](https://github.com/caelis-labs/caelis-bot/commit/1257365b1863256454467b2e29ae8c6f5a8e7107))
+* **models:** display Codex and Antigravity quotas and expose them in models list ([#604](https://github.com/caelis-labs/caelis-bot/issues/604)) ([3786a0b](https://github.com/caelis-labs/caelis-bot/commit/3786a0b36cb0dd88b70f5be08f1ad6d28cd0b35f))
+* 统一聊天抽屉与桌宠气泡的审批和提问交互 ([#611](https://github.com/caelis-labs/caelis-bot/issues/611)) ([65ca1a9](https://github.com/caelis-labs/caelis-bot/commit/65ca1a947b32afdac71e54d9539bd5509f8588ec))
+
+
+### Bug Fixes
+
+* **acp:** coordinate retired session shutdown and publish fixture markers atomically ([#612](https://github.com/caelis-labs/caelis-bot/issues/612)) ([498e18f](https://github.com/caelis-labs/caelis-bot/commit/498e18fad64c8619ae1a9c86e056846af4324c82))
+* **bot:** preserve first-prompt renewal across startup and Telegram redelivery ([#615](https://github.com/caelis-labs/caelis-bot/issues/615)) ([1390f12](https://github.com/caelis-labs/caelis-bot/commit/1390f12622944d3ec8528ed0412366756e8570f1))
+* open desktop HTML files in the default browser ([#610](https://github.com/caelis-labs/caelis-bot/issues/610)) ([8c7e82b](https://github.com/caelis-labs/caelis-bot/commit/8c7e82b505bc2ef18b38111c51d24dd8f99a6a3c))
+* **windows:** isolate portable startup and require explicit Worker reception ([#607](https://github.com/caelis-labs/caelis-bot/issues/607)) ([b305beb](https://github.com/caelis-labs/caelis-bot/commit/b305beb3ffe3de2a22422aaea98b9b9bd569c25a))
+* **workbench:** auto-expand executing Worker tool groups and collapse when settled ([#603](https://github.com/caelis-labs/caelis-bot/issues/603)) ([2fc8eaf](https://github.com/caelis-labs/caelis-bot/commit/2fc8eaf6eaf8a46ec181f6c518be5813095c618c))
+* **worker:** route approvals and questions to the owning Bot ([#608](https://github.com/caelis-labs/caelis-bot/issues/608)) ([3097171](https://github.com/caelis-labs/caelis-bot/commit/30971716a75483c696a8e1b4f174e6a9ac9bbb3e))
+* **worker:** separate prompt receipts from execution progress ([#609](https://github.com/caelis-labs/caelis-bot/issues/609)) ([17e255f](https://github.com/caelis-labs/caelis-bot/commit/17e255ff4135dfd1f6e1a3984000dd46fe129b18))
+
 ## [0.37.1](https://github.com/caelis-labs/caelis-bot/compare/v0.37.0...v0.37.1) (2026-12-17)
 
 
