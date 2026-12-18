@@ -182,6 +182,22 @@ export const Call={ByName:async(name,...args)=>{
   }
   return;
  case 'SetupProfile':return {runtime:args[0],cliPath:'',caelisStore:''};
+ case 'ModelSourceQuota':{
+  const source=args[0];
+  if(window.fixtureQuotas?.[source])return structuredClone(window.fixtureQuotas[source]);
+  if(params.get('quotas')==='1'){
+   const now=Date.now();
+   const in4h=new Date(now+4*3600*1000).toISOString();
+   const in2d=new Date(now+49*3600*1000).toISOString();
+   if(source==='codex')return {source,observedAt:new Date(now).toISOString(),credits:{balance:'12.50',unlimited:false},groups:[
+    {id:'codex',name:'Codex',windows:[{id:'codex:primary',window:'5h',windowMinutes:300,remainingPercent:82,resetAt:in4h},{id:'codex:secondary',window:'weekly',windowMinutes:10080,remainingPercent:64,resetAt:in2d}]},
+   ]};
+   if(source==='antigravity')return {source:'antigravity',observedAt:new Date(now).toISOString(),groups:[
+    {name:'Gemini Models',windows:[{id:'gemini-5h',window:'5h',windowMinutes:300,remainingPercent:99,resetAt:in4h},{id:'gemini-weekly',window:'weekly',windowMinutes:10080,remainingPercent:66,resetAt:in2d}]},
+   ]};
+  }
+  return {source,groups:[]};
+ }
  case 'RefreshSavedSetup':
  case 'InspectSavedSetup':
  case 'InspectSetup':{

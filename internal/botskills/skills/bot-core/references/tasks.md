@@ -67,6 +67,15 @@ ACP source in its model picker before the caller lists that target again. The ta
 the selected model and its parameters when it starts. If it rejects a profile,
 check that source or report that the requested model is unavailable.
 
+Use `sources[].quota` only as an optional snapshot for that environment at
+`observedAt`. Report the shared pool once. For Antigravity it covers Gemini
+Models only. Give each available 5-hour or weekly `remainingPercent` with
+its `resetAt` in local time when present. Report Codex `credits.balance`
+separately, including zero, or say unlimited when `credits.unlimited` is true.
+Never convert credits to percentages or infer missing values. Respect explicit
+model choices, paused sources and saved defaults. Quota does not authorize
+switching providers or dispatching work.
+
 Each `delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and
 receipt. A submission with outcome `pending` is still being observed. Describe

@@ -27,6 +27,7 @@ export const frontendTests = [
   'script/ambient-placeholder.test.mjs',
   'script/attachment-menu.test.mjs',
   'script/codex-runtime-panel.test.mjs',
+  'script/source-quota.test.mjs',
   'script/content-pack.test.mjs',
   'script/night-rest.test.mjs',
   'script/asset-pack.test.mjs',

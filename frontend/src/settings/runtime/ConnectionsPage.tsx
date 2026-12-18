@@ -7,7 +7,7 @@ import {useSettingsTrail,type SettingsCrumb} from '../SettingsToolbar';
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {backend,backendRead} from '../../desktop';
 import {useI18n} from '../../i18n';
-import type {RuntimeConfiguration,SetupState,SetupRequest,WorkExecutionSettings} from '../../backend/contract';
+import type {ModelSourceQuota,RuntimeConfiguration,SetupState,SetupRequest,WorkExecutionSettings} from '../../backend/contract';
 import {SettingGroup,SettingRow} from '../../SettingsUI';
 import {SettingsChevron} from '../../SettingsIcons';
 import {AntigravitySetup} from './AntigravitySetup';
@@ -15,6 +15,8 @@ import {BuiltinRuntimePanel} from './BuiltinRuntimePanel';
 import {CodexRuntimePanel} from './CodexRuntimePanel';
 import {ModelPicker} from './ModelPicker';
 import {ModelSourceIcon} from './ModelSourceIcon';
+import {SourceQuotaSummary} from './SourceQuotaSummary';
+import {isQuotaSource,nextQuotaExpiryDelayMs,readSourceQuotas,type QuotaSourceID} from './source-quota';
 import {SettingsPage} from './SettingsPage';
 import {SettingsDialog} from './SettingsDialog';
 import {getEffortName,selectionSummary} from './state';
@@ -55,6 +57,7 @@ function useSavedModelName(runtime:ID|undefined,model:string,refreshKey:number){
 export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refreshKey?:number}){
  const {t}=useI18n();
  const [route,setRoute]=useState<Route>({page:'home'}),[views,setViews]=useState<Partial<Record<ID,RuntimeView>>>({}),[failures,setFailures]=useState<Partial<Record<ID,boolean>>>({});
+ const [quotas,setQuotas]=useState<Partial<Record<QuotaSourceID,ModelSourceQuota|null>>>({}),[quotaNow,setQuotaNow]=useState(()=>new Date());
  const name=(id:string)=>id==='caelis'?'Caelis':id==='codex'?'Codex':views[id as ID]?.state.agentName?.trim()||(id==='antigravity'?'Antigravity':id);
  const [bot,setBot]=useState<WorkExecutionSettings>(emptyModel),[worker,setWorker]=useState<WorkExecutionSettings>(emptyModel),[botID,setBotID]=useState(''),[workerID,setWorkerID]=useState('');
  const [config,setConfig]=useState<RuntimeConfiguration|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
@@ -146,6 +149,26 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   return()=>{live=false};
  },[active,refreshKey]);
  useEffect(()=>{if(active&&route.page!=='home')void refresh(false,[id],false)},[active,route.page,id]);
+ useEffect(()=>{
+  if(!active||route.page!=='home')return;
+  const controller=new AbortController(),{signal}=controller;
+  const stop=()=>{controller.abort();setQuotas({});};
+  window.addEventListener('settings-close',stop);
+  setQuotaNow(new Date());
+  void readSourceQuotas((method,...args)=>backendRead(signal,method,...args),signal,(source,quota)=>{
+   if(signal.aborted)return;
+   setQuotaNow(new Date());
+   setQuotas(current=>({...current,[source]:quota}));
+  });
+  return()=>{stop();window.removeEventListener('settings-close',stop);};
+ },[active,route.page,refreshKey]);
+ useEffect(()=>{
+  if(!active||route.page!=='home')return;
+  const delay=nextQuotaExpiryDelayMs(quotas,quotaNow.getTime());
+  if(delay===null)return;
+  const timer=window.setTimeout(()=>setQuotaNow(new Date()),delay);
+  return()=>window.clearTimeout(timer);
+ },[active,route.page,quotas,quotaNow]);
  useEffect(()=>{root.current?.closest('.settings-content')?.scrollTo(0,0)},[route.page]);
  const catalogueReady=!!view&&['ready','models'].includes(view.state.state);
  useEffect(()=>{
@@ -314,9 +337,12 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
     <SettingRow label={t('settings.connectionWorkModel')} description={t('settings.connectionWorkHint')}>{summary('work')}</SettingRow>
    </SettingGroup>
    <SettingGroup title={t('settings.connectionRuntimes')}>{runtimeIDs.map(runtime=>{
-    return <button key={runtime} className="connection-navigation-row model-source-row" onClick={()=>go({page:'runtime',id:runtime})}>
+    return <button type="button" key={runtime} className="connection-navigation-row model-source-row" onClick={()=>go({page:'runtime',id:runtime})}>
      <ModelSourceIcon source={runtime}/>
-     <span className="model-source-description"><strong>{name(runtime)}{runtime==='caelis'&&<span>{t('runtime.default')}</span>}</strong><small>{t(sourceHints[runtime])}</small></span>
+     <span className="model-source-description">
+      <strong>{name(runtime)}{runtime==='caelis'&&<span>{t('runtime.default')}</span>}</strong>
+      {isQuotaSource(runtime)?<SourceQuotaSummary quota={quotas[runtime]} now={quotaNow} hint={t(sourceHints[runtime])}/>:<small>{t(sourceHints[runtime])}</small>}
+     </span>
      <SettingsChevron/>
     </button>
    })}</SettingGroup>

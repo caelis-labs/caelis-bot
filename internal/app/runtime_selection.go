@@ -25,6 +25,26 @@ func (s *runtimeSetup) SetupModels(ctx context.Context, id string) ([]api.ModelO
 	}
 	return s.profileModels(ctx, p)
 }
+
+// ModelSourceQuota reads optional cached quota for a single model source without
+// affecting model selection or surfacing technical errors to Settings.
+func (s *runtimeSetup) ModelSourceQuota(ctx context.Context, id string) (api.ModelSourceQuota, error) {
+	empty := api.ModelSourceQuota{Source: id, Groups: []api.QuotaGroup{}}
+	adapter, ok := s.catalogAdapters[id]
+	if !ok || adapter.quota == nil || adapter.quotaIdentity == nil {
+		return empty, nil
+	}
+	p, err := s.Profile(id)
+	if err != nil || p.Runtime != id || validSetup(p) != nil {
+		return empty, nil
+	}
+	q := s.readSourceQuota(ctx, p, adapter, adapter.quotaTimeout, false)
+	if q == nil {
+		return empty, nil
+	}
+	return *q, nil
+}
+
 func setupModelOptions(choices []api.SetupChoice) ([]api.ModelOption, bool) {
 	models := make([]api.ModelOption, 0, len(choices))
 	for _, choice := range choices {

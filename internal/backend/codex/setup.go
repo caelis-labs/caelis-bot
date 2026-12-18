@@ -25,6 +25,9 @@ type Setup struct {
 	completed          map[string]bool
 	closed             bool
 	epoch, deviceEpoch uint64
+	accountEpoch       uint64
+	accountKnown       bool
+	accountDigest      [32]byte
 	workers            sync.WaitGroup
 	start              func(context.Context, Options) (*Client, error)
 }
@@ -56,15 +59,42 @@ func (s *Setup) clientFor(ctx context.Context, path string) (*Client, error) {
 	if e != nil {
 		return nil, e
 	}
+	s.attachClient(c, path, socket)
+	return c, nil
+}
+
+// Called with op held.
+func (s *Setup) attachClient(c *Client, path, socket string) {
 	s.client, s.binary, s.socket = c, path, socket
 	s.mu.Lock()
+	if s.epoch != 0 {
+		s.accountEpoch++
+	}
 	s.epoch++
+	s.accountKnown = false
 	epoch := s.epoch
 	s.mu.Unlock()
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()
+		defer func() {
+			s.mu.Lock()
+			if s.epoch == epoch {
+				s.accountEpoch++
+			}
+			s.mu.Unlock()
+		}()
 		for n := range c.Notifications() {
+			if n.Method == "account/updated" {
+				s.mu.Lock()
+				// A new connection can announce its bootstrap state before the
+				// first account read. Thereafter even same-mode switches matter.
+				if s.epoch == epoch && s.accountKnown {
+					s.accountEpoch++
+				}
+				s.mu.Unlock()
+				continue
+			}
 			if n.Method != "account/login/completed" {
 				continue
 			}
@@ -77,12 +107,12 @@ func (s *Setup) clientFor(ctx context.Context, path string) (*Client, error) {
 			}
 			s.mu.Lock()
 			if s.epoch == epoch {
+				s.accountEpoch++
 				s.deviceCompletedLocked(v.LoginID, v.Success)
 			}
 			s.mu.Unlock()
 		}
 	}()
-	return s.client, nil
 }
 
 // WorkerModels projects the same account and complete native catalog as Settings
@@ -96,7 +126,7 @@ func (s *Setup) WorkerModels(ctx context.Context, path string) ([]api.ModelOptio
 	if err != nil {
 		return nil, err
 	}
-	auth, err := c.ReadAuthStatus(ctx)
+	auth, err := s.observeAccount(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +152,7 @@ func (s *Setup) Inspect(ctx context.Context, path string) (api.SetupState, error
 		}
 		return v, nil
 	}
-	auth, e := c.ReadAuthStatus(ctx)
+	auth, e := s.observeAccount(ctx, c)
 	if e != nil {
 		return v, errors.New("无法读取 Codex 登录状态，请重新检测")
 	}
@@ -175,7 +205,7 @@ func (s *Setup) Apply(ctx context.Context, path, action, key string, attempt ...
 		}
 		return "", s.cancelDevice(ctx, c, expected, "cancelled")
 	case "api-key":
-		auth, err := c.ReadAuthStatus(ctx)
+		auth, err := s.observeAccount(ctx, c)
 		if err != nil {
 			return "", errors.New("暂时无法确认已有登录")
 		}
@@ -191,6 +221,9 @@ func (s *Setup) Apply(ctx context.Context, path, action, key string, attempt ...
 		if e = callDecode(ctx, c, "account/login/start", map[string]string{"type": "apiKey", "apiKey": key}, nil); e != nil {
 			return "", errors.New("登录结果未确认，请重新检测；密钥未保存在 Bot 中")
 		}
+		s.mu.Lock()
+		s.accountEpoch++
+		s.mu.Unlock()
 	case "logout":
 		if s.deviceActive() {
 			return "", errors.New("请先取消当前登录")
@@ -198,6 +231,9 @@ func (s *Setup) Apply(ctx context.Context, path, action, key string, attempt ...
 		if e = callDecode(ctx, c, "account/logout", nil, nil); e != nil {
 			return "", errors.New("退出登录结果未确认，请重新检测")
 		}
+		s.mu.Lock()
+		s.accountEpoch++
+		s.mu.Unlock()
 	default:
 		return "", errors.New("不支持的登录操作")
 	}

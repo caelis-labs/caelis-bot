@@ -104,9 +104,28 @@ func (f scopedProfileFixture) QueryWorkerModelProfiles(_ context.Context, machin
 	if q.Source != "codex" {
 		return api.ModelProfileListing{}, fmt.Errorf("unexpected source %q", q.Source)
 	}
-	source := api.ModelProfileSource{Source: q.Source, Count: len(f.profiles), Status: "ready"}
+	source := api.ModelProfileSource{
+		Source: q.Source,
+		Count:  len(f.profiles),
+		Status: "ready",
+		Quota: &api.ModelSourceQuota{
+			Source:     "codex",
+			ObservedAt: "2026-12-18T01:00:00Z",
+			Credits:    &api.QuotaCredits{Balance: "0"},
+			Groups: []api.QuotaGroup{{
+				ID:   "codex",
+				Name: "Codex",
+				Windows: []api.QuotaWindow{{
+					ID: "codex:primary", Window: "5h", WindowMinutes: 300, RemainingPercent: 72, ResetAt: "2099-12-18T06:00:00Z",
+				}},
+			}},
+		},
+	}
 	if machine == "" {
 		source.DelegateDefault = &api.DelegateDefault{Status: "resolved", Profile: f.profiles[0].ID, Model: f.profiles[0].Model.Model, Effort: "xhigh"}
+	} else {
+		source.Quota.Groups[0].Windows[0].RemainingPercent = 41
+		source.Quota.Credits = &api.QuotaCredits{Unlimited: true}
 	}
 	return api.ModelProfileListing{Profiles: f.profiles, Sources: []api.ModelProfileSource{source}}, nil
 }
@@ -142,6 +161,14 @@ func TestModelsListDelegateDefaultAcrossPagesAndEnvironments(t *testing.T) {
 			if env == "local" && (d == nil || d.Profile != id || d.Effort != "xhigh") || env == "remote" && d != nil {
 				t.Fatal(env, d)
 			}
+			qout := result.Sources[0].Quota
+			wantPct := 72
+			if env == "remote" {
+				wantPct = 41
+			}
+			if qout == nil || qout.Credits == nil || qout.Credits.Unlimited != (env == "remote") || len(qout.Groups) != 1 || qout.Groups[0].Windows[0].RemainingPercent != wantPct {
+				t.Fatalf("env=%s quota=%+v", env, qout)
+			}
 			joined.WriteString(result.Data.JSON)
 			if result.Data.Complete {
 				break
@@ -150,6 +177,32 @@ func TestModelsListDelegateDefaultAcrossPagesAndEnvironments(t *testing.T) {
 		}
 		if joined.String() != string(encoded(profiles)) {
 			t.Fatal("profile pages changed")
+		}
+	}
+}
+
+type legacyQuotaPeer struct{ profileResultFixture }
+
+func (legacyQuotaPeer) QueryWorkerModelProfiles(context.Context, string, api.ModelProfileQuery) (api.ModelProfileListing, error) {
+	q := &api.ModelSourceQuota{Source: "antigravity", Credits: &api.QuotaCredits{Balance: "999"}, Groups: []api.QuotaGroup{
+		{Name: "Claude and GPT models", Windows: []api.QuotaWindow{{Window: "5h", RemainingPercent: 100}}},
+		{Name: "Gemini Models", Windows: []api.QuotaWindow{{ID: "private-label", Window: "weekly", RemainingPercent: 0}, {Window: "5h", RemainingPercent: 1, ResetAt: "2001-01-01T00:00:00Z"}}},
+	}}
+	return api.ModelProfileListing{Sources: []api.ModelProfileSource{{Source: "antigravity", Quota: q}, {Source: "codex", Quota: q}}}, nil
+}
+
+func TestModelsListFiltersLegacyPeerQuota(t *testing.T) {
+	r, _, _ := fixture(t)
+	if err := r.ConfigureTasks(&legacyQuotaPeer{}, nil); err != nil {
+		t.Fatal(err)
+	}
+	result := r.callModels(t.Context(), map[string]any{"type": "list", "environment": "remote"})
+	if result.IsError {
+		t.Fatal(result.Content)
+	}
+	for _, raw := range []string{result.Content[0]["text"], string(encoded(result.StructuredContent))} {
+		if strings.Contains(raw, "Claude") || strings.Contains(raw, "GPT") || strings.Contains(raw, "private-label") || strings.Contains(raw, "credits") || strings.Contains(raw, "5h") || strings.Count(raw, "Gemini Models") != 1 || !strings.Contains(raw, `"remainingPercent":0`) {
+			t.Fatalf("unsafe or missing peer quota: %s", raw)
 		}
 	}
 }

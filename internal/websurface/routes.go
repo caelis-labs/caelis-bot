@@ -60,6 +60,7 @@ func (s *Server) registerActions() {
 		{Path: "/api/v1/connections/setup-catalog", Function: b.SetupCatalog, Read: true, Composer: false},
 		{Path: "/api/v1/connections/setup-install-progress", Function: b.SetupInstallProgress, Read: true, Composer: false},
 		{Path: "/api/v1/connections/setup-models", Function: b.SetupModels, Read: true, Composer: false},
+		{Path: "/api/v1/connections/model-source-quota", Function: b.ModelSourceQuota, Read: true, Composer: false},
 		{Path: "/api/v1/connections/experiments", Function: b.RuntimeExperiments, Read: true, Composer: false},
 		{Path: "/api/v1/connections/experiments-save", Function: b.ChangeRuntimeExperiments, Read: false, Composer: false},
 		{Path: "/api/v1/connections/profile-configuration", Function: b.ProfileConfiguration, Read: true, Composer: false},

@@ -24,6 +24,7 @@ import (
 type runtimeSetup struct {
 	catalogs          *modelcatalog.Store[api.SetupState]
 	catalogAdapters   map[string]catalogAdapter
+	quotas            *sourceQuotaCache
 	codexInstallation *codexInstallation
 	progressMu        sync.Mutex
 	progress          api.SetupInstallProgress
@@ -80,7 +81,7 @@ func (a *Application) configureSetup() {
 	if _, e := os.Stat(filepath.Join(a.root, "setup.json")); !os.IsNotExist(e) {
 		fresh = false
 	}
-	a.setup = &runtimeSetup{app: a, fresh: fresh, codex: &codex.Setup{}, codexInstallation: newCodexInstallation(a.root)}
+	a.setup = &runtimeSetup{app: a, fresh: fresh, codex: &codex.Setup{}, quotas: newSourceQuotaCache(), codexInstallation: newCodexInstallation(a.root)}
 	a.setup.catalogAdapters = a.setup.modelCatalogAdapters()
 	store, err := modelcatalog.Open[api.SetupState](filepath.Join(a.root, "model-catalog.sqlite"))
 	if err != nil && a.host.ReportError != nil {
@@ -322,6 +323,9 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 			e = err
 			message = st.Message
 		} else {
+			if r.Action != "check-update" {
+				s.quotas.Invalidate("codex")
+			}
 			st, err := codex.ManageRuntime(ctx, r.Action, r.Settings.CLIPath)
 			managed = &st
 			e = err
@@ -330,6 +334,9 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 	case "login", "cancel-login", "api-key", "logout":
 		if r.Settings.Runtime != "codex" {
 			return api.SetupState{}, errors.New(s.app.text("loginOnlyForCodex", nil))
+		}
+		if r.Action != "cancel-login" {
+			s.quotas.Invalidate("codex")
 		}
 		// Authentication uses the standard control socket. The adapter needs
 		// a usable CLI only to start the service when no socket is available.

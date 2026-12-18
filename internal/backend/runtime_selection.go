@@ -27,6 +27,15 @@ func (s *Service) SetupModels(ctx context.Context, id string) ([]api.ModelOption
 	}
 	return c.SetupModels(ctx, id)
 }
+func (s *Service) ModelSourceQuota(ctx context.Context, id string) (api.ModelSourceQuota, error) {
+	c, ok := s.setup.(interface {
+		ModelSourceQuota(context.Context, string) (api.ModelSourceQuota, error)
+	})
+	if !ok {
+		return api.ModelSourceQuota{Source: id, Groups: []api.QuotaGroup{}}, nil
+	}
+	return c.ModelSourceQuota(ctx, id)
+}
 func (s *Service) SaveSelectedModel(ctx context.Context, scope, id string, v api.WorkExecutionSettings) error {
 	c, e := s.selectionController()
 	if e != nil {

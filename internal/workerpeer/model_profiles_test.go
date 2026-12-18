@@ -14,6 +14,7 @@ import (
 
 type profileTarget struct {
 	profile  api.ModelProfile
+	quota    *api.ModelSourceQuota
 	effort   string
 	resolved int
 	listed   int
@@ -34,7 +35,7 @@ func (p *profileTarget) QueryWorkerModelProfiles(ctx context.Context, machine st
 		return api.ModelProfileListing{}, errors.New("wrong source")
 	}
 	models, err := p.WorkerModelProfiles(ctx, machine)
-	return api.ModelProfileListing{Profiles: models, Sources: []api.ModelProfileSource{{Source: p.profile.Harness, Count: len(models)}}}, err
+	return api.ModelProfileListing{Profiles: models, Sources: []api.ModelProfileSource{{Source: p.profile.Harness, Count: len(models), Quota: p.quota}}}, err
 }
 func (p *profileTarget) ResolveWorkerProfile(_ context.Context, id string) (string, api.WorkExecutionSettings, error) {
 	p.resolved++
@@ -72,12 +73,27 @@ func TestPeerModelProfilesAreFrozenByTarget(t *testing.T) {
 	defer httpSrv.Close()
 	connection := pairFixture(t, srv, httpSrv, "profile-origin")
 	id := api.WorkerProfileID("codex", "target-model")
-	catalog := &profileTarget{profile: api.ModelProfile{ID: id, Harness: "codex", Model: api.ModelOption{Model: "target-model"}}, effort: "medium"}
+	catalog := &profileTarget{
+		profile: api.ModelProfile{ID: id, Harness: "codex", Model: api.ModelOption{Model: "target-model"}},
+		quota: &api.ModelSourceQuota{
+			Source:     "codex",
+			ObservedAt: "2026-12-18T01:00:00Z",
+			Groups: []api.QuotaGroup{{
+				ID:      "codex",
+				Name:    "Codex",
+				Windows: []api.QuotaWindow{{ID: "codex:primary", Window: "5h", WindowMinutes: 300, RemainingPercent: 64}},
+			}},
+		},
+		effort: "medium",
+	}
 	srv.ConfigureModelProfiles(catalog)
 	query := api.ModelProfileQuery{Source: "codex", Refresh: true}
 	discovered, err := Call(ctx, connection, Request{Action: ScopedModelProfiles, ProfileQuery: &query})
 	if err != nil || !discovered.ProfileSupport || len(discovered.Profiles) != 1 || discovered.Profiles[0].ID != id ||
-		len(catalog.queries) != 1 || catalog.queries[0] != query {
+		len(catalog.queries) != 1 || catalog.queries[0] != query ||
+		len(discovered.ProfileSources) != 1 || discovered.ProfileSources[0].Quota == nil ||
+		len(discovered.ProfileSources[0].Quota.Groups) != 1 ||
+		discovered.ProfileSources[0].Quota.Groups[0].Windows[0].RemainingPercent != 64 {
 		t.Fatalf("discovery: %+v %v", discovered, err)
 	}
 	in := api.WorkStart{ID: "job", TaskStart: api.TaskStart{RequestID: "original-request", Prompt: "synthetic", Profile: id}}
