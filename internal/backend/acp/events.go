@@ -5,18 +5,16 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	wire "github.com/caelis-labs/acp-go-sdk"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/elicitation"
 )
 
 func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotification) error {
@@ -97,7 +95,8 @@ type interaction struct {
 	readTool     *wire.ToolCallUpdate
 	turn         *turn
 	card         api.Approval
-	fields       map[string]wire.ElicitationPropertySchemaString
+	form         *elicitation.Schema
+	content      map[string]any
 	answer       chan api.Decision
 	writeStarted chan struct{}
 	written      chan bool
@@ -316,62 +315,20 @@ func permissionChoice(id, label, scope string) api.Choice {
 
 func (c *connection) CreateElicitation(ctx context.Context, in wire.CreateElicitationRequest) (wire.CreateElicitationResponse, error) {
 	declined := wire.CreateElicitationResponse{Decline: &wire.CreateElicitationDecline{Action: "decline"}}
-	f := in.Form
-	if f == nil || f.SessionId == nil || f.RequestId != nil {
+	raw, _ := wire.InboundParamsFromContext(ctx)
+	session, i := elicitationRequest(in, raw, c.worker)
+	if session == nil || i == nil {
 		return declined, nil
 	}
-	i := &interaction{fields: map[string]wire.ElicitationPropertySchemaString{}, card: api.Approval{Title: f.Message, Action: "question", Choices: []api.Choice{{ID: "accept", Label: "Submit"}, {ID: "decline", Label: "Decline"}}}}
-	for _, key := range slices.Sorted(maps.Keys(f.RequestedSchema.Properties)) {
-		raw, err := json.Marshal(f.RequestedSchema.Properties[key])
-		if err != nil {
-			return declined, nil
-		}
-		var spec wire.ElicitationPropertySchema
-		if json.Unmarshal(raw, &spec) != nil || spec.String == nil {
-			return declined, nil
-		}
-		v := *spec.String
-		if v.Format != nil {
-			return declined, nil
-		}
-		if v.Pattern != nil {
-			if _, err := regexp.Compile(*v.Pattern); err != nil {
-				return declined, nil
-			}
-		}
-		q := api.Question{ID: key, Title: key, Required: slices.Contains(f.RequestedSchema.Required, key), Type: "text"}
-		if v.Title != nil {
-			q.Title = *v.Title
-		}
-		if v.Description != nil {
-			q.Title += "\n" + *v.Description
-		}
-		for _, value := range v.Enum {
-			q.Options = append(q.Options, api.Choice{ID: value, Label: value})
-		}
-		for _, value := range v.OneOf {
-			q.Options = append(q.Options, api.Choice{ID: value.Const, Label: value.Title})
-		}
-		if len(q.Options) > 0 {
-			q.Type = "select"
-		}
-		i.card.Questions = append(i.card.Questions, q)
-		i.fields[key] = v
-	}
-	d, ok := c.waitDecision(ctx, *f.SessionId, i)
+	i.recordCard = c.worker
+	d, ok := c.waitDecision(ctx, *session, i)
 	if !ok {
 		return wire.CreateElicitationResponse{Cancel: &wire.CreateElicitationCancel{Action: "cancel"}}, nil
 	}
 	if d.Choice == "decline" {
 		return declined, nil
 	}
-	answer := map[string]any{}
-	for id, values := range d.Answers {
-		if len(values) > 0 {
-			answer[id] = values[0]
-		}
-	}
-	return wire.CreateElicitationResponse{Accept: &wire.CreateElicitationAccept{Action: "accept", Content: answer}}, nil
+	return wire.CreateElicitationResponse{Accept: &wire.CreateElicitationAccept{Action: "accept", Content: i.content}}, nil
 }
 
 func (e *Engine) Decide(ctx context.Context, d api.Decision) error {
@@ -491,30 +448,14 @@ func pendingDecision(s *session, d api.Decision) (*interaction, error) {
 	if !slices.ContainsFunc(i.card.Choices, func(choice api.Choice) bool { return choice.ID == d.Choice }) {
 		return nil, api.DecisionValidationError{Message: "Choose an option from the original ACP request."}
 	}
-	if i.fields != nil && d.Choice == "accept" {
-		for _, q := range i.card.Questions {
-			values := d.Answers[q.ID]
-			if len(values) == 0 && !q.Required {
-				continue
-			}
-			if len(values) != 1 || !validAnswer(values[0], q, i.fields[q.ID]) {
-				return nil, api.DecisionValidationError{Message: "Enter a valid answer for each required field."}
-			}
+	if i.form != nil && d.Choice == "accept" {
+		content, err := i.form.Answers(d.Answers)
+		if err != nil {
+			return nil, api.DecisionValidationError{Message: "Enter a valid answer for each required field."}
 		}
+		i.content = content
 	} else if len(d.Answers) != 0 {
 		return nil, api.DecisionValidationError{Message: "This ACP choice does not take answers."}
 	}
-	for key := range d.Answers {
-		if _, ok := i.fields[key]; !ok {
-			return nil, api.DecisionValidationError{Message: "The original ACP form does not contain that field."}
-		}
-	}
 	return i, nil
-}
-func validAnswer(value string, q api.Question, spec wire.ElicitationPropertySchemaString) bool {
-	if len(q.Options) > 0 && !slices.ContainsFunc(q.Options, func(v api.Choice) bool { return v.ID == value }) {
-		return false
-	}
-	length := uint32(utf8.RuneCountInString(value))
-	return (spec.MinLength == nil || length >= *spec.MinLength) && (spec.MaxLength == nil || length <= *spec.MaxLength) && (spec.Pattern == nil || regexp.MustCompile(*spec.Pattern).MatchString(value))
 }

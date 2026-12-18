@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/elicitation"
 	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
@@ -760,7 +761,7 @@ func TestAttachmentCopiesAndFormsValidateBeforeNativeDispatch(t *testing.T) {
 		t.Fatal("oversize input accepted")
 	}
 	minimum := float64(1)
-	schema := &formSchema{Type: "object", Required: []string{"count"}, Properties: map[string]formField{"count": {Type: "integer", Minimum: &minimum}, "name": {Type: "string", Enum: []string{"allowed"}}}}
+	schema := &elicitation.Schema{Type: "object", Required: []string{"count"}, Properties: map[string]elicitation.Field{"count": {Type: "integer", Minimum: &minimum}, "name": {Type: "string", Enum: []string{"allowed"}}}}
 	for _, answers := range []map[string][]string{{}, {"count": {"0"}}, {"count": {"1.5"}}, {"count": {"1"}, "name": {"not allowed"}}} {
 		if _, err := formAnswers(schema, answers); err == nil {
 			t.Fatal("invalid form accepted")
@@ -833,7 +834,7 @@ func TestLoginCompletionBeforeReplyDoesNotRemainPending(t *testing.T) {
 }
 func TestNonFiniteElicitationAndUnsupportedConstraintsAreNotAccepted(t *testing.T) {
 	for _, number := range []string{"NaN", "+Inf", "-Inf"} {
-		if _, err := formAnswers(&formSchema{Type: "object", Properties: map[string]formField{"n": {Type: "number"}}}, map[string][]string{"n": {number}}); err == nil {
+		if _, err := formAnswers(&elicitation.Schema{Type: "object", Properties: map[string]elicitation.Field{"n": {Type: "number"}}}, map[string][]string{"n": {number}}); err == nil {
 			t.Fatal(number)
 		}
 	}

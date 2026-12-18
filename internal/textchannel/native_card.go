@@ -115,7 +115,9 @@ func disclosureLines(a api.Approval) []string {
 			lines = append(lines, c.Summary)
 		}
 		lines = append(lines, "命令："+c.Line, "目录："+c.Directory)
-		if c.BypassSandbox {
+		if c.BypassSandbox == nil {
+			lines = append(lines, "沙箱设置：未提供")
+		} else if *c.BypassSandbox {
 			lines = append(lines, "绕过沙箱：是")
 		} else {
 			lines = append(lines, "绕过沙箱：否")

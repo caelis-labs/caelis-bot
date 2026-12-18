@@ -261,6 +261,9 @@ func (s *Session) makeSnapshotLocked(saved *encodedHistory) api.Snapshot {
 					if worker.Binding.SessionId == sid {
 						item.Owner = "task"
 						item.TaskID = worker.Task.ID
+						if s.requireApproval || worker.Binding.Profile.Permissions != nil && value(worker.Binding.Profile.Permissions.ApprovalMode) == "manual" {
+							item.UserOnlyReason = "manual_review"
+						}
 						break
 					}
 				}

@@ -62,6 +62,7 @@ func TestWorkerAsyncAnswerUsesExistingRemoteAdmissionBudget(t *testing.T) {
 				defer earlier()
 			}
 			in := textchannel.Inbound{ID: "original-user-answer", Channel: "desktop", Conversation: "local"}
+			in = in.WithWorkerQuestionBinding(textchannel.WorkerQuestionBinding(fixture.states["original-work"].AsyncQuestions[0], "codex", "original-work"))
 			r, e := a.answerWorkerQuestion(ctx, in, "original-work", "codex", "original-item", "controlled answer")
 			if !errors.Is(e, context.DeadlineExceeded) || r.ID != in.ID || r.Outcome != "unknown" || native.calls != 1 || native.request.ID != "original-work" || native.request.Prompt != "controlled answer" || native.request.RequestID == "" {
 				t.Fatal("deadline changed original binding/effect", r, e, native.calls, native.request)

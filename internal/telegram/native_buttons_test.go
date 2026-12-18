@@ -14,7 +14,7 @@ func TestNativeWorkerLongPermissionAndStaleButton(t *testing.T) {
 	root := t.TempDir()
 	var decisions []api.Decision
 	control, _ := textchannel.Open(root, func(_ context.Context, d api.Decision) error { decisions = append(decisions, d); return nil })
-	a := api.Approval{ID: "native", Owner: "task", TaskTitle: "Fixture", Status: "pending", Action: "permission", Command: &api.ApprovalCommand{Tool: "run_command", Line: strings.Repeat("界", 4300) + " END", Directory: "/fixture", BypassSandbox: true}, Details: `{"sessionId":"HIDDEN","toolCallId":"PRIVATE"}`, ChannelDisclosure: &api.ApprovalDisclosure{Tool: "run_command"}, Choices: []api.Choice{{ID: "x", Label: "Allow", Scope: "allow_once"}, {ID: "y", Label: "Allow", Scope: "allow_always"}, {ID: "z", Label: "No", Scope: "reject_once"}}}
+	a := api.Approval{ID: "native", Owner: "task", TaskTitle: "Fixture", Status: "pending", Action: "permission", Command: &api.ApprovalCommand{Tool: "run_command", Line: strings.Repeat("界", 4300) + " END", Directory: "/fixture", BypassSandbox: new(true)}, Details: `{"sessionId":"HIDDEN","toolCallId":"PRIVATE"}`, ChannelDisclosure: &api.ApprovalDisclosure{Tool: "run_command"}, Choices: []api.Choice{{ID: "x", Label: "Allow", Scope: "allow_once"}, {ID: "y", Label: "Allow", Scope: "allow_always"}, {ID: "z", Label: "No", Scope: "reject_once"}}}
 	s := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a}}
 	b, c := testBridge(t, Host{Snapshot: func() api.Snapshot { return s }, TextControl: control})
 	paired(b)

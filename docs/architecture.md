@@ -190,8 +190,9 @@ discards provisional activity without exact turn evidence. A stopped prompt
 can still have unknown insertion. History joins each input to the original
 request and execution to display its terminal state independently. The
 Workbench checks the same receipt on demand without sending another prompt.
-For live ACP requests outside Guardian scope, Worker list and observation
-expose only a pending user approval count. The list joins the latest host
+For live Worker requests outside Guardian scope, Worker list and observation
+include a pending user approval count. Interactions separately exposes a
+restricted status and the original card handle. The list joins the latest host
 observation to committed history by task and execution without reopening
 the owner or saving the transient wait. The native card retains the
 request. Stop admission fences further choices and pending notices for that
@@ -430,6 +431,25 @@ submission checks the original receipt before touching files. Explicit cleanup
 can retire resident copies older than 30 days while the resident is idle.
 Legacy Application Workers retain Core resource uploads. Historical resource
 links still verify ownership, size and digest before private atomic download.
+
+Worker notices and interaction tools belong to the resident that delegated
+the task. The host rechecks the live request after admission, journals one
+notice per original approval or asynchronous question generation and keeps
+sibling field handles together. Switching the selected resident transfers no
+authority. A lost receipt requires reconciliation before any new action.
+
+Codex native questions and MCP forms and session-bound ACP forms travel as
+synchronous approvals. Asynchronous Worker fields use the original call,
+generation and per-field reply claim. Caelis automatic review stays native.
+A manual, sensitive, external, opaque or unsupported request gives the Bot
+only a host handle, task identity, pending state and bounded reason code.
+The original user card stays available. An unsupported bound ACP form can
+only be declined. An unbound request cannot be attached to another task.
+
+Only an Antigravity v1 tagged run_command with matching args and rawInput
+can omit BypassSandbox. Its unknown value is distinct from false. A supported
+v2 command subject likewise makes no claim about sandboxing. The Bot reads
+structured fields without the original transport envelope.
 
 Bot coordinates independent Worker requests using the original choices and task context.
 The `decide` and `answer` branches accept `present:true` with just the original

@@ -283,7 +283,7 @@ func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSetting
 	a.mu.Unlock()
 	resident := active.ForProvider(settings.Runtime)
 	resident.ConfigureDiagnostics(a.host.Diagnostics)
-	resident.ConfigureWorkerInteractions(a)
+	resident.ConfigureWorkerInteractions(residentInteractions{a, resident})
 	if personal != nil {
 		if err := resident.ConfigurePersonal(personal); err != nil {
 			return nil, err

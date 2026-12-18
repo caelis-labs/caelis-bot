@@ -122,6 +122,7 @@
   "approvalCommandDirectory": "会话目录",
   "approvalExecutionScope": "沙箱范围",
   "approvalBypassSandbox": "请求绕过沙箱执行",
+  "approvalSandboxUnspecified": "未提供沙箱设置",
   "approvalNoBypassRequested": "此请求的沙箱绕过选项已关闭",
   "approvalHistory": "已发出审批请求",
   "questionHistory": "已请求输入",

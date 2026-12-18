@@ -1444,3 +1444,14 @@ func (m *Manager) QueryWorkerModelProfiles(ctx context.Context, environment stri
 	profiles, err := m.WorkerModelProfiles(ctx, environment)
 	return api.ModelProfileListing{Profiles: profiles}, err
 }
+
+// InteractionProvider returns the original delegating resident, independent
+// of both the execution backend and the currently selected chat.
+func (m *Manager) InteractionProvider(task string) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if r := m.state.Records[task]; m.owns(r) {
+		return r.Provider
+	}
+	return ""
+}

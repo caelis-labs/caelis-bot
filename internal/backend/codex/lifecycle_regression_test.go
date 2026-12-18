@@ -482,3 +482,87 @@ func TestLiveOwnedConnectionIsNotReplacedAroundIndependentTask(t *testing.T) {
 		t.Fatal("recovery touched independent task owner", retained, cleanupCalls.Load(), connections, newConnections)
 	}
 }
+
+func TestWorkerNativeQuestionsRespectOriginalFormAndManualReview(t *testing.T) {
+	s, f := sessionPair(t, "hold")
+	sendSynthetic(t, s, "root-with-worker-question")
+	s.mu.Lock()
+	s.rememberChild("worker")
+	s.binding.Tasks = map[string]*taskRecord{"task": {Thread: "worker", Run: "worker-turn", View: api.Task{ID: "task", Status: "working"}}}
+	s.childRuns["worker"] = "worker-turn"
+	s.update()
+	s.mu.Unlock()
+	emit := func(id, method string, params map[string]any) api.Approval {
+		params["threadId"], params["turnId"], params["itemId"] = "worker", "worker-turn", id
+		f.emit(wireMessage{ID: raw(id), Method: method, Params: raw(params)})
+		var card api.Approval
+		awaitState(t, s, func(v api.Snapshot) bool {
+			for _, a := range v.Approvals {
+				if a.NativeID == string(raw(id)) {
+					card = a
+					return true
+				}
+			}
+			return false
+		})
+		if card.TaskID != "task" || card.Owner != "task" {
+			t.Fatal("lost original Worker", id)
+		}
+		return card
+	}
+	const question = "item/tool/requestUserInput"
+	const mcp = "mcpServer/elicitation/request"
+	options := []map[string]string{{"label": "One", "description": "First"}, {"label": "Two", "description": "Second"}}
+	request := map[string]any{"questions": []map[string]any{{"id": "color", "header": "Choice", "question": "Which?", "options": options}}}
+	card := emit("sync", question, request)
+	if !card.GuardianEligible() || len(card.Questions) != 1 || card.Questions[0].Title != "Choice\nWhich?" || card.Questions[0].Options[1].ID != "Two" {
+		t.Fatal("incomplete Worker question", card)
+	}
+	for _, answers := range []map[string][]string{nil, {"color": {"invented"}}, {"color": {"One"}, "foreign": {"x"}}} {
+		if err := s.Decide(testContext(t), api.Decision{ID: card.ID, Choice: "answer", Answers: answers}); err == nil {
+			t.Fatal("invalid answer admitted")
+		}
+	}
+	if err := s.Decide(testContext(t), api.Decision{ID: card.ID, Choice: "answer", Answers: map[string][]string{"color": {"Two"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if reply := <-f.answers; string(reply.ID) != `"sync"` || string(reply.Result) != `{"answers":{"color":{"answers":["Two"]}}}` {
+		t.Fatal("wrong original reply", string(reply.Result))
+	}
+	form := func(id string, field map[string]any) api.Approval {
+		return emit(id, mcp, map[string]any{"mode": "form", "requestedSchema": map[string]any{"type": "object", "required": []string{"field"}, "properties": map[string]any{"field": field}}})
+	}
+	if v := form("normal", map[string]any{"type": "string", "minLength": 2}); !v.GuardianEligible() || v.Questions[0].Constraints != `{"minLength":2}` {
+		t.Fatal(v)
+	}
+	for _, mode := range []string{"openai/form", "openaiForm"} {
+		v := emit(mode, mcp, map[string]any{"mode": mode, "message": "Select", "requestedSchema": map[string]any{"type": "object", "properties": map[string]any{"model": map[string]any{"type": "string", "oneOf": []map[string]string{{"const": "a", "title": "A"}}}}}})
+		if !v.GuardianEligible() || v.Questions[0].Options[0].ID != "a" {
+			t.Fatal(v)
+		}
+		if err := s.Decide(testContext(t), api.Decision{ID: v.ID, Choice: "accept", Answers: map[string][]string{"model": {"a"}}}); err != nil {
+			t.Fatal(err)
+		}
+		if reply := <-f.answers; string(reply.ID) != string(raw(mode)) || string(reply.Result) != `{"_meta":null,"action":"accept","content":{"model":"a"}}` {
+			t.Fatal("lost original form answer", string(reply.Result))
+		}
+	}
+	if v := form("secret", map[string]any{"type": "string", "writeOnly": true}); v.WorkerRestriction() != "sensitive" {
+		t.Fatal(v)
+	}
+	if v := form("future", map[string]any{"type": "string", "extension": true}); v.WorkerRestriction() != "unsupported_form" {
+		t.Fatal(v)
+	}
+	if v := emit("login", mcp, map[string]any{"mode": "url", "url": "https://fixture.invalid/authorize"}); v.WorkerRestriction() != "external_authorization" {
+		t.Fatal(v)
+	}
+	s.mu.Lock()
+	s.opts.Execution.ApprovalMode = "ask"
+	s.mu.Unlock()
+	if v := emit("manual", question, request); v.WorkerRestriction() != "manual_review" || v.GuardianEligible() || len(v.Choices) == 0 {
+		t.Fatal(v)
+	}
+	if v := s.WorkStates(); len(v) != 1 || v[0].PendingUserApprovals != 4 {
+		t.Fatal("wrong live restricted count", v)
+	}
+}

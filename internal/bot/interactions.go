@@ -54,6 +54,7 @@ func (r *Runtime) callCompactInteractions(ctx context.Context, q map[string]any)
 				if !ok {
 					return compactError("invalid_arguments", errors.New("answers must map question IDs to string arrays"))
 				}
+				decision.Answers[id] = make([]string, 0, len(values))
 				for _, rawValue := range values {
 					value, ok := rawValue.(string)
 					if !ok {
@@ -126,7 +127,7 @@ func decisionValidationReason(err error) string {
 		return ""
 	}
 	switch invalid.Message {
-	case "This ACP choice does not take answers.":
+	case "This ACP choice does not take answers.", "This choice does not take answers.":
 		return "This choice does not take answers. Omit answers."
 	case "choice is not offered by the original request", "Choose an option from the original ACP request.", "请选择当前请求提供的选项", "此审批选项不可用":
 		return "The choice is not offered by the original request."
@@ -153,6 +154,12 @@ func approvalGuidance(a api.Approval) string {
 		}
 		return "Approval request closed. Use the recorded resolution. Verify execution separately from the Worker result."
 	case "pending":
+		if a.UserOnlyReason != "" {
+			return "User-only. No decision or answer is permitted. Check the task for a safe alternative or clarification. If needed, use decide with only approval and present=true for the original card."
+		}
+		if a.Command != nil && a.Command.BypassSandbox == nil {
+			return "Sandbox setting unspecified. Do not assume confinement. Use only an original choice authorized even under that uncertainty."
+		}
 		for _, choice := range a.Choices {
 			switch choice.Scope {
 			case "session", "conversation", "allow_session":

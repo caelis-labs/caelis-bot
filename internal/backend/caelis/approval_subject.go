@@ -13,6 +13,9 @@ import (
 func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 	out := api.Approval{Status: "pending", Choices: []api.Choice{}}
 	sensitive, opaque := approvalInputPresence(a.Permission)
+	if sensitive || a.Subject != nil && value(a.Subject.SensitiveInput) {
+		out.UserOnlyReason = "sensitive"
+	}
 	if a.Subject != nil {
 		subject := approvalDisplaySubject(a.Subject)
 		out.Title = approvalFieldText(subject.Title)

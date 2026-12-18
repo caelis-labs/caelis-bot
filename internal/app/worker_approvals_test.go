@@ -42,8 +42,10 @@ func TestUserWorkerDecisionUsesSharedContractForActiveAndRetainedOwner(t *testin
 			} else {
 				a, _ = fixtureApp(t, target, Host{})
 			}
-			if len(a.WorkerApprovals()) != 0 {
-				t.Fatal("Agent received sensitive native form")
+			for _, v := range a.WorkerApprovals() {
+				if v.UserOnlyReason != "sensitive" || len(v.Questions) != 0 || len(v.Choices) != 0 {
+					t.Fatal("Agent received sensitive native form")
+				}
 			}
 			d := api.Decision{ID: "native-form", Answers: map[string][]string{"secret": {"fixture-only"}}}
 			if err := a.Backend.Decide(t.Context(), d); err != nil {
@@ -271,8 +273,20 @@ func TestWorkerApprovalSecretAndURLNeedDirectUserPath(t *testing.T) {
 	}}}
 	a, _ := fixtureApp(t, e, Host{})
 	startNoticeResident(t, a)
-	if len(a.WorkerApprovals()) != 0 || len(a.Backend.Snapshot().Approvals) != 4 {
+	e.snapshot.CanSend = true
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+	if len(a.WorkerApprovals()) != 4 || len(e.reports) != 4 || len(a.channelSnapshot().Approvals) != 4 || len(a.Backend.Snapshot().Approvals) != 4 {
 		t.Fatal("opaque Worker approval was hidden from direct user path")
+	}
+	for i, card := range a.WorkerApprovals() {
+		want := []string{"sensitive", "external_authorization", "opaque_request", "extended_scope"}[i]
+		if card.UserOnlyReason != want || card.GuardianEligible() || card.Status != "pending" || len(card.Choices) != 0 || len(card.Questions) != 0 || card.URL != "" || card.Details != "" {
+			t.Fatalf("unsafe projection %+v", card)
+		}
+		if r, err := a.PresentWorkerApproval(t.Context(), card.ID); err != nil || r.Outcome != "accepted" {
+			t.Fatal(r, err)
+		}
 	}
 	for _, id := range []string{"secret", "url", "opaque-diff", "rule"} {
 		if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: id, Choice: "accept"}); err == nil {
@@ -371,7 +385,7 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 	original := api.Approval{
 		ID: "original-command", TaskID: "owned-task", Owner: "task", Status: "pending",
 		Action: "permission", Title: "Synthetic command",
-		Command: &api.ApprovalCommand{Tool: "run_command", Line: "printf fixture", Directory: "/fixture/worker", BypassSandbox: true, WaitMsBeforeAsync: &wait},
+		Command: &api.ApprovalCommand{Tool: "run_command", Line: "printf fixture", Directory: "/fixture/worker", BypassSandbox: new(true), WaitMsBeforeAsync: &wait},
 		Choices: []api.Choice{{ID: "native-allow", Scope: "allow_once"}, {ID: "native-reject", Scope: "reject_once"}},
 	}
 	opaque := api.Approval{ID: "opaque-command", Owner: "task", Status: "pending", Details: "fixture-only-private-input", Choices: original.Choices}
@@ -383,7 +397,7 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 	a.companion.ConfigureWorkerInteractions(a)
 	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
 	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
-	if len(e.reports) != 1 || e.reports[0].ID != api.WorkerInteractionMessageID("approval", original.ID) ||
+	if len(e.reports) != 2 || e.reports[1].ID != api.WorkerInteractionMessageID("approval", opaque.ID) || e.reports[0].ID != api.WorkerInteractionMessageID("approval", original.ID) ||
 		a.companion.SystemReceipt(api.WorkerInteractionMessageID("approval", original.ID)).Outcome != "accepted" {
 		t.Fatalf("the original notice was not accepted exactly once: %+v", e.reports)
 	}
@@ -395,13 +409,13 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 	}
 	result := call(`{"type":"list"}`)
 	entries := result.StructuredContent["data"].(map[string]any)["approvals"].([]api.Approval)
-	if result.IsError || len(entries) != 1 || entries[0].ID != original.ID {
+	if result.IsError || len(entries) != 2 || entries[0].ID != opaque.ID || entries[0].UserOnlyReason != "opaque_request" || entries[1].ID != original.ID {
 		t.Fatalf("unexpected listing: %+v", result.StructuredContent)
 	}
 	result = call(`{"type":"read","kind":"approval","id":"original-command"}`)
 	read, ok := result.StructuredContent["data"].(api.Approval)
 	if !ok || read.ID != original.ID || read.Action != "execute" || read.Command == nil ||
-		!read.Command.BypassSandbox || read.Command.Line != original.Command.Line || read.Command.Directory != original.Command.Directory ||
+		read.Command.BypassSandbox == nil || !*read.Command.BypassSandbox || read.Command.Line != original.Command.Line || read.Command.Directory != original.Command.Directory ||
 		read.Command.WaitMsBeforeAsync == nil || *read.Command.WaitMsBeforeAsync != wait ||
 		len(read.Choices) != 2 || read.Choices[1].ID != original.Choices[1].ID {
 		t.Fatalf("read lost native operation or scope: %+v", result.StructuredContent)
@@ -414,8 +428,11 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 	if wait != 10000 {
 		t.Fatal("resident read mutated native command")
 	}
+	status := call(`{"type":"read","kind":"approval","id":"opaque-command"}`)
+	if status.IsError || strings.Contains(status.Content[0]["text"], "fixture-only") || !strings.Contains(status.Content[0]["text"], "opaque_request") {
+		t.Fatal("unsafe opaque status")
+	}
 	for _, query := range []string{
-		`{"type":"read","kind":"approval","id":"opaque-command"}`,
 		`{"type":"decide","approval":"opaque-command","choice":"native-allow"}`,
 		`{"type":"decide","approval":"original-command","choice":"guessed-option"}`,
 	} {
@@ -447,5 +464,42 @@ func TestWorkerApprovalEventBindsOriginalAction(t *testing.T) {
 	card.Choices[0].Scope = "session"
 	if next := message(); next.Text != original.Text || next.SystemFingerprint == original.SystemFingerprint {
 		t.Fatal("missed decision scope change")
+	}
+}
+
+func TestAmbiguousWorkerHandleDoesNotAuthorizeCrossTaskDecision(t *testing.T) {
+	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true}}
+	a, _ := fixtureApp(t, e, Host{})
+	startNoticeResident(t, a)
+	card := api.Approval{ID: "same", Owner: "task", TaskID: "a", Status: "pending", Choices: []api.Choice{{ID: "allow", Scope: "once"}}}
+	e.snapshot.Approvals = append(e.snapshot.Approvals, card)
+	card.TaskID = "b"
+	e.snapshot.Approvals = append(e.snapshot.Approvals, card)
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+	_, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: card.ID, Choice: "allow"})
+	r, _ := a.PresentWorkerApproval(t.Context(), card.ID)
+	if len(a.WorkerApprovals()) != 0 || len(e.reports) != 0 || len(e.decisions) != 0 || err == nil || r.Outcome != "rejected" || len(a.channelSnapshot().Approvals) != 2 {
+		t.Fatal("ambiguous ID authorized a route or hid native cards")
+	}
+}
+
+func TestApprovalReceiptCannotSuppressDifferentTaskOrChoice(t *testing.T) {
+	card := api.Approval{ID: "original", TaskID: "one", Owner: "task", Status: "pending", Action: "read", Target: "fixture", Choices: []api.Choice{{ID: "allow", Scope: "once"}}}
+	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true, Approvals: []api.Approval{card}}}
+	a, _ := fixtureApp(t, e, Host{})
+	startNoticeResident(t, a)
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+	if !a.suppressApprovalNotification(card) {
+		t.Fatal("missing accepted proof")
+	}
+	changed := card
+	changed.TaskID = "two"
+	if a.suppressApprovalNotification(changed) {
+		t.Fatal("other task inherited notice")
+	}
+	changed = card
+	changed.Choices = []api.Choice{{ID: "decline", Scope: "deny"}}
+	if a.suppressApprovalNotification(changed) {
+		t.Fatal("changed choices inherited notice")
 	}
 }

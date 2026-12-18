@@ -74,10 +74,10 @@ func TestWorkerAutoReviewHasTaskOwnerWithoutManualApproval(t *testing.T) {
 	s.state.Views["work"].LiveReviews = nil
 	worker.Binding.Profile.Permissions.ApprovalMode = pointer("manual")
 	s.state.Workers["task"] = worker
-	if got := s.WorkStates(); got[0].Task.Status != "waiting_approval" {
+	if got := s.WorkStates(); got[0].Task.Status != "waiting_approval" || got[0].PendingUserApprovals != 1 {
 		t.Fatal("real Worker approval hidden", got)
 	}
-	if got := s.Snapshot(); len(got.Approvals) != 1 || got.Approvals[0].Owner != "task" {
+	if got := s.Snapshot(); len(got.Approvals) != 1 || got.Approvals[0].Owner != "task" || got.Approvals[0].WorkerRestriction() != "manual_review" || got.Approvals[0].GuardianEligible() {
 		t.Fatal("real Worker card hidden", got.Approvals)
 	}
 }

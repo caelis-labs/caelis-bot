@@ -295,13 +295,14 @@ type Choice struct {
 	Details string `json:"details"`
 }
 type Question struct {
-	ID       string   `json:"id"`
-	Title    string   `json:"title"`
-	Secret   bool     `json:"secret"`
-	Required bool     `json:"required"`
-	Multiple bool     `json:"multiple"`
-	Type     string   `json:"type"`
-	Options  []Choice `json:"options"`
+	Constraints string   `json:"constraints,omitempty"`
+	ID          string   `json:"id"`
+	Title       string   `json:"title"`
+	Secret      bool     `json:"secret"`
+	Required    bool     `json:"required"`
+	Multiple    bool     `json:"multiple"`
+	Type        string   `json:"type"`
+	Options     []Choice `json:"options"`
 }
 
 // ApprovalSection keeps explanatory labels separate from native permission payloads.
@@ -323,12 +324,16 @@ type ApprovalCommand struct {
 	Tool              string `json:"tool"`
 	Line              string `json:"line"`
 	Directory         string `json:"directory"`
-	BypassSandbox     bool   `json:"bypassSandbox"`
+	BypassSandbox     *bool  `json:"bypassSandbox"`
 	WaitMsBeforeAsync *int64 `json:"waitMsBeforeAsync,omitempty"`
 	Summary           string `json:"summary,omitempty"`
 }
 
 type Approval struct {
+	// UserOnlyReason restricts this request even after a peer/JSON round trip.
+	// Only fixed host reason codes may reach the resident.
+	UserOnlyReason string `json:"userOnlyReason,omitempty"`
+
 	// ChannelDisclosure is an adapter-verified presentation of otherwise
 	// opaque details. Nil leaves those details on the original desktop card.
 	// It never changes the native catalog or Guardian eligibility.
@@ -393,20 +398,56 @@ type ApprovalDisclosure struct {
 // operation, target, scope and non-secret questions without opaque payloads.
 // Other Worker requests retain the user's original native card.
 func (a Approval) GuardianEligible() bool {
-	if a.Owner != "task" || len(a.Choices) == 0 || a.URL != "" || a.Details != "" {
-		return false
+	return a.Owner == "task" && a.WorkerRestriction() == ""
+}
+
+// WorkerRestriction is also the allowlist for reasons supplied by peers.
+// A status notice never conveys the authority to decide.
+func (a Approval) WorkerRestriction() string {
+	switch a.UserOnlyReason {
+	case "manual_review", "sensitive", "external_authorization", "unsupported_form", "unsupported_request", "extended_scope", "incomplete_request", "opaque_request":
+		return a.UserOnlyReason
+	case "":
+	default:
+		return "unsupported_request"
 	}
+	if a.URL != "" {
+		return "external_authorization"
+	}
+	fields := make(map[string]bool, len(a.Questions))
 	for _, q := range a.Questions {
 		if q.Secret {
-			return false
+			return "sensitive"
+		}
+		if q.ID == "" || fields[q.ID] {
+			return "unsupported_form"
+		}
+		fields[q.ID] = true
+		options := make(map[string]bool, len(q.Options))
+		for _, opt := range q.Options {
+			if opt.ID == "" || options[opt.ID] || opt.Details != "" {
+				return "unsupported_form"
+			}
+			options[opt.ID] = true
 		}
 	}
+	if len(a.Choices) == 0 || a.DiffOmitted {
+		return "incomplete_request"
+	}
+	seen := make(map[string]bool, len(a.Choices))
 	for _, choice := range a.Choices {
-		if choice.Details != "" {
-			return false
+		if choice.ID == "" || seen[choice.ID] {
+			return "incomplete_request"
+		}
+		seen[choice.ID] = true
+		if choice.Details != "" || choice.Scope == "rule" || choice.Scope == "always" || choice.Scope == "allow_always" || choice.Scope == "reject_always" {
+			return "extended_scope"
 		}
 	}
-	return true
+	if a.Details != "" {
+		return "opaque_request"
+	}
+	return ""
 }
 
 type Reference struct {

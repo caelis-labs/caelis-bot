@@ -194,6 +194,7 @@ func (a *draftFixture) reverseRequests(session v2.SessionId) bool {
 	ctx := context.Background()
 	permission, err := a.rpc().RequestPermission(ctx, v2.RequestPermissionRequest{
 		SessionId: session, Title: "Allow the original fixture operation?",
+		Subject: &v2.RequestPermissionSubject{Command: &v2.RequestPermissionSubjectCommand{Type: "command", Command: "printf fixture", Cwd: "/fixture"}},
 		Options: []v2.PermissionOption{{OptionId: "original-once", Name: "Allow once", Kind: "allow_once"}, {OptionId: "original-deny", Name: "Reject", Kind: "reject_once"}},
 	})
 	if err != nil || permission.Outcome.Selected == nil || permission.Outcome.Selected.OptionId != "original-once" {

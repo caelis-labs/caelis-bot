@@ -63,9 +63,13 @@ func interactionPage(port api.WorkerInteractionPort, q map[string]any) api.ToolR
 	}
 	approvals, questions := []api.Approval{}, []api.WorkerQuestion{}
 	reads := []map[string]string{}
+	approvalTasks := map[string]string{}
 	end := offset
 	for end < len(entries) && end < offset+limit {
 		v := entries[end]
+		if a, ok := v.Value.(api.Approval); ok && a.TaskID != "" {
+			approvalTasks[a.ID] = a.TaskID
+		}
 		// A large original is never truncated or presented as a grant: expose its
 		// exact handle and an executable lossless read instead.
 		if len(encoded(v.Value)) > 12<<10 {
@@ -76,11 +80,11 @@ func interactionPage(port api.WorkerInteractionPort, q map[string]any) api.ToolR
 			questions = append(questions, v.Value.(api.WorkerQuestion))
 		}
 		end++
-		if len(encoded(map[string]any{"approvals": approvals, "questions": questions, "reads": reads})) > 16<<10 {
+		if len(encoded(map[string]any{"approvals": approvals, "approvalTasks": approvalTasks, "questions": questions, "reads": reads})) > 16<<10 {
 			break
 		}
 	}
-	data := map[string]any{"approvals": approvals, "questions": questions, "reads": reads, "total": len(entries)}
+	data := map[string]any{"approvals": approvals, "approvalTasks": approvalTasks, "questions": questions, "reads": reads, "total": len(entries)}
 	if end < len(entries) {
 		data["nextCursor"] = interactionToken(fingerprint, end)
 	}
@@ -116,6 +120,9 @@ func readInteraction(port api.WorkerInteractionPort, q map[string]any) api.ToolR
 	}
 	result := map[string]any{"ok": true, "data": value}
 	if a, ok := value.(api.Approval); ok {
+		if a.TaskID != "" {
+			result["taskId"] = a.TaskID
+		}
 		if guidance := approvalGuidance(a); guidance != "" {
 			result["guidance"] = guidance
 		}

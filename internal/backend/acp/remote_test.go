@@ -65,6 +65,10 @@ func TestACPDraftRemoteWorkerDecisionsReturnToOriginalStdio(t *testing.T) {
 		if index < 0 || observation.Approvals[index].TaskID != task {
 			t.Fatalf("original pending owner was not projected: %+v", observation.Approvals)
 		}
+		card := observation.Approvals[index]
+		if !card.GuardianEligible() || tc.action == "permission" && (card.Command == nil || card.Command.BypassSandbox != nil || card.Command.Line != "printf fixture" || card.Command.Directory != "/fixture") {
+			t.Fatalf("lost original v2 subject or implied a sandbox: %+v", card)
+		}
 		d := api.WorkDecision{TaskID: task, RequestID: "original-" + tc.action, Decision: api.Decision{
 			ID: observation.Approvals[index].ID, Choice: tc.choice, Answers: tc.answers,
 		}}

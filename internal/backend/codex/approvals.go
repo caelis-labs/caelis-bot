@@ -6,14 +6,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/backend/elicitation"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
@@ -25,7 +24,7 @@ type prompt struct {
 	view                       api.Approval
 	choices                    map[string]any
 	questions                  []nativeQuestion
-	form                       *formSchema
+	form                       *elicitation.Schema
 	permissions                map[string]json.RawMessage
 	sentChoice                 string // Original response written; resolved is still required.
 	nativeResolved             bool
@@ -40,34 +39,6 @@ type nativeQuestion struct {
 		Label       string `json:"label"`
 		Description string `json:"description"`
 	} `json:"options"`
-}
-type formSchema struct {
-	Type        string               `json:"type"`
-	Schema      string               `json:"$schema"`
-	Title       string               `json:"title"`
-	Description string               `json:"description"`
-	Required    []string             `json:"required"`
-	Properties  map[string]formField `json:"properties"`
-}
-type formField struct {
-	Type        string          `json:"type"`
-	Format      string          `json:"format"`
-	WriteOnly   bool            `json:"writeOnly"`
-	Items       *formItems      `json:"items"`
-	MinItems    *int            `json:"minItems"`
-	MaxItems    *int            `json:"maxItems"`
-	Default     json.RawMessage `json:"default"`
-	Title       string          `json:"title"`
-	Description string          `json:"description"`
-	Enum        []string        `json:"enum"`
-	MinLength   *int            `json:"minLength"`
-	MaxLength   *int            `json:"maxLength"`
-	Minimum     *float64        `json:"minimum"`
-	Maximum     *float64        `json:"maximum"`
-}
-type formItems struct {
-	Type string   `json:"type"`
-	Enum []string `json:"enum"`
 }
 
 func pretty(v json.RawMessage) string {
@@ -146,6 +117,9 @@ func (s *Session) addPrompt(event Notification) {
 		p.view.Target = n.Cwd
 
 		networkRequested := pretty(n.Network) != ""
+		if strings.TrimSpace(n.Command) == "" && !networkRequested {
+			p.view.UserOnlyReason = "incomplete_request"
+		}
 		if value := pretty(n.Network); value != "" {
 			p.view.TitleKey = "chat.approveNetwork"
 			p.view.Sections = append(p.view.Sections, api.ApprovalSection{TitleKey: "chat.networkTargets", Text: value})
@@ -183,6 +157,9 @@ func (s *Session) addPrompt(event Notification) {
 			p.view.Choices[len(p.view.Choices)-1].Scope = scope
 			p.view.Choices[len(p.view.Choices)-1].Details = detail
 		}
+		if len(p.view.Choices) != len(n.Decisions) {
+			p.view.UserOnlyReason = "unsupported_request"
+		}
 		if len(p.view.Choices) == 0 {
 			p.view.NoticeKey = "chat.nativeOptionsUnavailable"
 		}
@@ -201,6 +178,11 @@ func (s *Session) addPrompt(event Notification) {
 				granted[key] = value
 			}
 		}
+		for key, value := range n.Permissions {
+			if string(value) != "null" && granted[key] == nil {
+				p.view.UserOnlyReason = "unsupported_request"
+			}
+		}
 		if len(granted) > 0 {
 			add("allow", "chat.allowTurn", map[string]any{"permissions": granted, "scope": "turn"})
 		}
@@ -208,8 +190,14 @@ func (s *Session) addPrompt(event Notification) {
 	case "item/tool/requestUserInput":
 		p.view.TitleKey = "chat.confirmationRequired"
 		p.questions = n.Questions
+		if len(n.Questions) == 0 {
+			p.view.UserOnlyReason = "unsupported_form"
+		}
 		for _, q := range n.Questions {
 			view := api.Question{ID: q.ID, Title: q.Question, Secret: q.IsSecret, Required: true, Type: "text", Options: []api.Choice{}}
+			if q.Header != "" {
+				view.Title = q.Header + "\n" + q.Question
+			}
 			for _, o := range q.Options {
 				view.Options = append(view.Options, api.Choice{ID: o.Label, Label: o.Label + " " + o.Description})
 			}
@@ -227,79 +215,40 @@ func (s *Session) addPrompt(event Notification) {
 		if n.Mode == "url" && safeWebURL(n.URL) {
 			p.view.URL = n.URL
 			add("accept", "chat.authorizationDone", map[string]any{"action": "accept", "content": nil, "_meta": nil})
-		} else if n.Mode == "form" {
-			var form formSchema
-			decoder := json.NewDecoder(bytes.NewReader(n.Schema))
-			decoder.DisallowUnknownFields()
-			// Codex also uses a null schema for message-only elicitation.
-			if len(n.Schema) == 0 || bytes.Equal(bytes.TrimSpace(n.Schema), []byte("null")) {
-				form = formSchema{Type: "object", Properties: map[string]formField{}}
-				messageOnly = true
+		} else if n.Mode == "form" || n.Mode == "openai/form" || n.Mode == "openaiForm" {
+			// Only the ordinary Codex form defines a null schema as a
+			// message-only approval. Extensions need a full typed schema.
+			if n.Mode == "form" && (len(n.Schema) == 0 || bytes.Equal(bytes.TrimSpace(n.Schema), []byte("null"))) {
+				p.form = &elicitation.Schema{}
+			} else {
+				p.form, p.view.Questions = elicitation.Parse(n.Schema, "")
 			}
-			if messageOnly || decoder.Decode(&form) == nil && form.Type == "object" {
-				valid := true
-				keys := make([]string, 0, len(form.Properties))
-				for k := range form.Properties {
-					keys = append(keys, k)
-				}
-				slices.Sort(keys)
-				for _, key := range keys {
-					f := form.Properties[key]
-					if !slices.Contains([]string{"string", "number", "integer", "boolean", "array"}, f.Type) || f.Type == "array" && (f.Items == nil || f.Items.Type != "string" || len(f.Items.Enum) == 0) || f.Format != "" && (f.Format != "password" || f.Type != "string") {
-						valid = false
-						break
-					}
-					q := api.Question{ID: key, Title: f.Title, Type: f.Type, Required: slices.Contains(form.Required, key), Secret: f.Format == "password" || f.WriteOnly, Options: []api.Choice{}}
-					if q.Title == "" {
-						q.Title = key
-					}
-					if f.Description != "" {
-						q.Title += " — " + f.Description
-					}
-					for _, v := range f.Enum {
-						q.Options = append(q.Options, api.Choice{ID: v, Label: v})
-					}
-					if f.Type == "array" {
-						q.Multiple = true
-						for _, v := range f.Items.Enum {
-							q.Options = append(q.Options, api.Choice{ID: v, Label: v})
+			if p.form != nil {
+				p.view.Description = p.form.DescriptionWithMessage(n.Message)
+				messageOnly = len(p.form.Properties) == 0
+				if messageOnly {
+					add("accept", "chat.allowOnce", nil)
+					p.view.Choices[len(p.view.Choices)-1].Scope = "once"
+					for _, mode := range []struct{ value, label string }{{"session", "chat.allowSession"}, {"always", "chat.allowAlways"}} {
+						if !approvalPersistOffered(n.Meta.Persist, mode.value) {
+							continue
 						}
-					}
-					if len(q.Options) > 0 {
-						q.Type = "select"
-					}
-					p.view.Questions = append(p.view.Questions, q)
-				}
-				for _, required := range form.Required {
-					if _, exists := form.Properties[required]; !exists {
-						valid = false
-					}
-				}
-				if valid {
-					p.form = &form
-					messageOnly = len(form.Properties) == 0 && len(form.Required) == 0
-					if messageOnly {
-						add("accept", "chat.allowOnce", nil)
-						p.view.Choices[len(p.view.Choices)-1].Scope = "once"
-						for _, mode := range []struct{ value, label string }{{"session", "chat.allowSession"}, {"always", "chat.allowAlways"}} {
-							if !approvalPersistOffered(n.Meta.Persist, mode.value) {
-								continue
-							}
-							add("accept-"+mode.value, mode.label, map[string]any{"action": "accept", "content": map[string]any{}, "_meta": map[string]string{"persist": mode.value}})
-							p.view.Choices[len(p.view.Choices)-1].Scope = mode.value
-						}
-					} else {
-						add("accept", "chat.submitApproval", nil)
+						add("accept-"+mode.value, mode.label, map[string]any{"action": "accept", "content": map[string]any{}, "_meta": map[string]string{"persist": mode.value}})
+						p.view.Choices[len(p.view.Choices)-1].Scope = mode.value
 					}
 				} else {
-					p.view.Questions = nil
-
+					add("accept", "chat.submitApproval", nil)
 				}
 			}
 			if p.form == nil {
 				p.view.Questions = nil
 				p.view.NoticeKey = "chat.unsupportedApprovalForm"
+				p.view.UserOnlyReason = "unsupported_form"
 			}
+		} else if n.Mode == "url" {
+			p.view.UserOnlyReason = "external_authorization"
+		} else {
+			p.view.UserOnlyReason = "unsupported_request"
 		}
 		// A tool-call approval's refusal cancels that call. Other elicitations
 		// expose distinct decline and cancel actions in the native TUI.
@@ -319,6 +268,9 @@ func (s *Session) addPrompt(event Notification) {
 	}
 	if task := s.taskByThread(n.ThreadID); task != nil {
 		p.view.Owner = "task"
+		if s.opts.RequireApproval || s.opts.Execution.ApprovalMode == "ask" {
+			p.view.UserOnlyReason = "manual_review"
+		}
 		p.view.TaskTitle = task.View.Title
 		p.view.TaskID = task.View.ID
 	} else {
@@ -450,6 +402,10 @@ func (s *Session) decideLocked(ctx context.Context, d api.Decision) error {
 		return api.DecisionValidationError{Message: "请选择当前请求提供的选项"}
 	}
 	var err error
+	if p.view.Owner == "task" && len(d.Answers) > 0 && d.Choice != "answer" && !(d.Choice == "accept" && p.form != nil) {
+		s.mu.Unlock()
+		return api.DecisionValidationError{Message: "This choice does not take answers."}
+	}
 	if d.Choice == "answer" {
 		result, err = questionAnswers(p, d.Answers)
 	} else if d.Choice == "accept" && p.form != nil {
@@ -530,8 +486,14 @@ func (s *Session) cancelPendingElicitations(ctx context.Context, c *Client, targ
 }
 
 func questionAnswers(p *prompt, answers map[string][]string) (any, error) {
+	if len(p.questions) == 0 || len(answers) != len(p.questions) {
+		return nil, errors.New("请回答每个问题")
+	}
 	result := map[string]any{}
 	for _, q := range p.questions {
+		if _, exists := result[q.ID]; exists || q.ID == "" {
+			return nil, errors.New("问题编号无效")
+		}
 		a := answers[q.ID]
 		if len(a) != 1 || strings.TrimSpace(a[0]) == "" {
 			return nil, errors.New("请回答每个问题")
@@ -548,52 +510,10 @@ func questionAnswers(p *prompt, answers map[string][]string) (any, error) {
 	}
 	return map[string]any{"answers": result}, nil
 }
-func formAnswers(schema *formSchema, answers map[string][]string) (any, error) {
-	content := map[string]any{}
-	for key, f := range schema.Properties {
-		a := answers[key]
-		if len(a) == 0 || a[0] == "" {
-			if slices.Contains(schema.Required, key) {
-				return nil, errors.New("请填写必填项")
-			}
-			continue
-		}
-		v := a[0]
-		if f.Type == "array" {
-			if f.Items == nil || f.Items.Type != "string" || len(f.Items.Enum) == 0 || f.MinItems != nil && len(a) < *f.MinItems || f.MaxItems != nil && len(a) > *f.MaxItems {
-				return nil, errors.New("多选数量不符合要求")
-			}
-			seen := map[string]bool{}
-			for _, choice := range a {
-				if !slices.Contains(f.Items.Enum, choice) || seen[choice] {
-					return nil, errors.New("多选选项无效或重复")
-				}
-				seen[choice] = true
-			}
-			content[key] = a
-			continue
-		}
-		if len(f.Enum) > 0 && !slices.Contains(f.Enum, v) {
-			return nil, errors.New("选项无效")
-		}
-		switch f.Type {
-		case "string":
-			if (f.MinLength != nil && len([]rune(v)) < *f.MinLength) || (f.MaxLength != nil && len([]rune(v)) > *f.MaxLength) {
-				return nil, errors.New("文本长度不符合要求")
-			}
-			content[key] = v
-		case "boolean":
-			if v != "true" && v != "false" {
-				return nil, errors.New("请选择是或否")
-			}
-			content[key] = v == "true"
-		case "number", "integer":
-			n, err := strconv.ParseFloat(v, 64)
-			if err != nil || math.IsNaN(n) || math.IsInf(n, 0) || (f.Type == "integer" && n != float64(int64(n))) || (f.Minimum != nil && n < *f.Minimum) || (f.Maximum != nil && n > *f.Maximum) {
-				return nil, errors.New("数字不符合要求")
-			}
-			content[key] = n
-		}
+func formAnswers(schema *elicitation.Schema, answers map[string][]string) (any, error) {
+	content, err := schema.Answers(answers)
+	if err != nil {
+		return nil, err
 	}
 	return map[string]any{"action": "accept", "content": content, "_meta": nil}, nil
 }

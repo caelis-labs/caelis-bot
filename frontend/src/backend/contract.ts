@@ -4,6 +4,7 @@ export interface Activity {
   target: string;
 }
 export interface Approval {
+  userOnlyReason?: string;
   titleKey: string;
   noticeKey: string;
   taskTitle: string;
@@ -30,7 +31,7 @@ export interface ApprovalCommand {
   tool: string;
   line: string;
   directory: string;
-  bypassSandbox: boolean;
+  bypassSandbox: boolean | null;
   waitMsBeforeAsync?: number | null;
   summary?: string;
 }
@@ -224,6 +225,7 @@ export interface ProviderInfo {
   connectionHint: string;
 }
 export interface Question {
+  constraints?: string;
   id: string;
   title: string;
   secret: boolean;
