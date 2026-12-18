@@ -171,8 +171,10 @@ async page=>{
  await at('schema').locator('> button').click();
  await step(1);
  await group.waitFor();
+ check(await group.getAttribute('aria-expanded')==='false','inspected command kept a settled group open');
+ await group.click();
  await at('schema').locator('.worker-command-original').waitFor();
- check(await group.getAttribute('aria-expanded')==='true','a second command hid inspected output');
+ check(await group.getAttribute('aria-expanded')==='true','could not reopen settled command group');
  await step(2);
  await at('answer').locator('.worker-message-actions').waitFor();
  check(await process.getAttribute('aria-expanded')==='true','completion closed inspected process');
@@ -296,7 +298,7 @@ async page=>{
   await step(4);
   await page.reload();
   await line(group,zh?'已读取文件并编辑文件 · 正在搜索内容':'Read files and edited files · Searching content','mixed');
-  await group.click();
+  check(await group.getAttribute('aria-expanded')==='true','running mixed tool group did not auto-expand');
   await passive('native-read',zh?'已读取 metrics.json':'Read metrics.json','read',true);
   await passive('native-search',zh?'正在搜索 month':'Searching month','search');
   await line(at('update').locator('.worker-tool-details > button'),zh?'已编辑 metrics.json':'Edited metrics.json','edit');

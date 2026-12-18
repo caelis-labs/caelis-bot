@@ -75,8 +75,11 @@ async page=>{
   const button=i=>all.nth(i).locator(':scope > button');
   const group=pane.locator('.worker-command-group > button');
   await group.waitFor();
-  check((await group.innerText()).trim()===(zh?'正在运行命令':'Running commands')&&await all.count()===0,'command group not lazy');
+  check((await group.innerText()).trim()===(zh?'正在运行命令':'Running commands')&&await group.getAttribute('aria-expanded')==='true','running command group did not auto-expand');
+  await button(5).waitFor();
   await capture('commands-group');
+  await group.click();
+  check(await group.getAttribute('aria-expanded')==='false','running command group did not collapse manually');
   await group.click();
   await button(5).waitFor();
   for(const [i,body] of originals.entries()){

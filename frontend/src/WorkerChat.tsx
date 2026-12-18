@@ -19,11 +19,30 @@ import {workerDisplayPages,workerHistoryPageKey} from './worker-history-pages';
 import {interactionQueue} from './interaction-queue';
 import {observationForHistory,workerTerminal} from './worker-output-read';
 import {workerTitleDetails,workerTitleIdentity,type WorkerTitleTask} from './worker-title';
-import {classifyWorkerTerminalStatus,collapsedWorkerProcess,formatWorkerTurnDuration,partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel} from './worker-turn-presentation';
+import {classifyWorkerTerminalStatus,collapsedWorkerProcess,formatWorkerTurnDuration,partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel,retainWorkerToolGroupOverrides,workerToolGroupRunning} from './worker-turn-presentation';
 import {workerObservationStatusKey,type useWorkerOutput} from './WorkerOutput';
 
 const emptyExpanded:Record<string,boolean>={};
+const readingAnchorSelector='.worker-turn > [data-worker-message],.worker-turn-process > .worker-disclosure,.worker-turn-process-body > [data-worker-message],.worker-turn-process-body > .worker-tool-group,.worker-turn-terminal';
 type WorkerHistoryWithTurnStatuses=NonNullable<TaskConversation['history']>&{turnStatuses?:Record<string,string>};
+
+// Track every group, including those hidden by a folded turn. Their execution
+// can finish and restart before the user opens the turn again.
+function workerTimeline(messages:WorkerMessage[],history:WorkerHistoryWithTurnStatuses|null|undefined,
+ {activeTurn,taskStatus,historic=false}:{activeTurn?:string;taskStatus?:string;historic?:boolean}){
+ const runningGroups=new Set<string>();
+ const turns=workerTurns(messages).map((turn,index,all)=>{
+  const isLatestTurn=!historic&&index===all.length-1;
+  const part=partitionWorkerTurn(turn,{activeTurn,taskStatus,isLatestTurn,historic,turnStatus:history?.turnStatuses?.[turn.turnKey]});
+  const groups=groupWorkerTimeline(part.process);
+  for(const group of groups){
+   if(group[0].tool&&workerToolGroupRunning(group,{turnRunning:part.running,historic}))runningGroups.add(group[0].id);
+  }
+  const ms=turn.first?history?.elapsedMs?.[turn.turnKey]:undefined;
+  return {turn,part,groups,isLatestTurn,ms};
+ });
+ return {turns,runningGroups};
+}
 
 // Both split panes and the standalone native window present the original
 // Worker's timeline and controls.
@@ -63,6 +82,17 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  const toggleTurn=useCallback((key:string,next:boolean)=>{
   setExpanded(old=>({...old,[id]:{...old[id],[key]:next}}));
  },[id]);
+ const activeTurn=output.observation?.activeTurnKey;
+ const timeline=useMemo(()=>workerTimeline(messages,history,{activeTurn,taskStatus:status}),[messages,history,activeTurn,status]);
+ const [groupOverrides,setGroupOverrides]=useState<Record<string,Record<string,boolean>>>({});
+ const savedGroups=groupOverrides[id]??emptyExpanded;
+ const expandedGroups=useMemo(()=>retainWorkerToolGroupOverrides(savedGroups,timeline.runningGroups),[savedGroups,timeline]);
+ useLayoutEffect(()=>{
+  if(savedGroups!==expandedGroups)setGroupOverrides(old=>({...old,[id]:expandedGroups}));
+ },[id,savedGroups,expandedGroups]);
+ const toggleGroup=useCallback((key:string,next:boolean)=>{
+  setGroupOverrides(old=>({...old,[id]:{...old[id],[key]:next}}));
+ },[id]);
  const [scrollable,setScrollable]=useState(false);
  const viewport=useRef<HTMLDivElement>(null),content=useRef<HTMLDivElement>(null),scroll=useRef<ChatScroll|null>(null);
  const thumb=useRef<HTMLDivElement>(null);
@@ -70,8 +100,26 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   onUserScroll:()=>scroll.current?.scrollbarDragged()});
  const reading=useRef(new Map<string,{top:number;following:boolean}>());
  const prepend=useRef<{id:string;node:HTMLElement;top:number;height:number}>(undefined);
+ const viewAnchor=useRef<{id:string;node:HTMLElement;top:number}>(undefined);
  const restore=useRef<number|undefined>(undefined);
  const wasAt=useRef(0);
+ const captureAnchor=useCallback((element:HTMLElement,intent:ChatScroll|null)=>{
+  if(!intent||intent.following){viewAnchor.current=undefined;return;}
+  const view=element.getBoundingClientRect();
+  const nodes=content.current?.querySelectorAll<HTMLElement>(readingAnchorSelector);
+  viewAnchor.current=undefined;
+  if(!nodes)return;
+  for(const node of nodes){
+   const rect=node.getBoundingClientRect();
+   if(!rect.height||rect.bottom<=view.top+1)continue;
+   if(rect.top>=view.bottom)break;
+   // A clipped group's top stays fixed when its rows disappear. Prefer the
+   // visible text below it, keeping the group as a fallback if no text is in view.
+   if(viewAnchor.current&&!node.matches('article.worker-message'))continue;
+   viewAnchor.current={id,node,top:rect.top-view.top};
+   if(rect.top>=view.top||!node.classList.contains('worker-tool-group'))break;
+  }
+ },[id]);
  useLayoutEffect(()=>{
   const element=viewport.current;if(!active||!element)return;
   const intent=new ChatScroll(element);scroll.current=intent;
@@ -82,17 +130,20 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   const stopInput=intent.watchInput();
   intent.layout();scrollbar.current?.suppress();setFollowing(intent.following);
   wasAt.current=element.scrollTop;
+  captureAnchor(element,intent);
   const observer=new ResizeObserver(()=>{
    intent.layout();scrollbar.current?.sync();setFollowing(intent.following);setScrollable(element.scrollHeight-element.clientHeight>2);
+   if(!intent.following)captureAnchor(element,intent);
   });
   observer.observe(element);if(content.current)observer.observe(content.current);
   return()=>{
-   stopInput();observer.disconnect();scroll.current=null;prepend.current=undefined;
+   stopInput();observer.disconnect();scroll.current=null;prepend.current=undefined;viewAnchor.current=undefined;
   };
- },[id,active]);
+ },[id,active,captureAnchor]);
  useLayoutEffect(()=>{
   const element=viewport.current;if(!active||!element)return;
-  if(restore.current!==undefined){element.scrollTop=restore.current;scrollbar.current?.suppress();restore.current=undefined;}
+  let anchored=false;
+  if(restore.current!==undefined){element.scrollTop=restore.current;scrollbar.current?.suppress();restore.current=undefined;anchored=true;}
   const anchor=prepend.current;
   if(anchor?.id===id){
    // A split turn can absorb the prepended page and replace its first row.
@@ -101,13 +152,28 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     :element.scrollHeight-anchor.height;
    scrollbar.current?.suppress();
    prepend.current=undefined;
+   anchored=true;
+  }
+  const readingAnchor=viewAnchor.current;
+  if(!anchored&&readingAnchor?.id===id&&scroll.current&&!scroll.current.following&&readingAnchor.node.isConnected){
+   const rect=readingAnchor.node.getBoundingClientRect();
+   if(rect.height>0){
+    const delta=rect.top-element.getBoundingClientRect().top-readingAnchor.top;
+    if(Math.abs(delta)>0.5){
+     element.scrollTop+=delta;
+     scrollbar.current?.suppress();
+     reading.current.set(id,{top:element.scrollTop,following:false});
+    }
+   }
   }
   scroll.current?.layout();
   scrollbar.current?.sync();
   wasAt.current=element.scrollTop;
- },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns,historyLoadFailed]);
+  captureAnchor(element,scroll.current);
+ },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns,expandedGroups,historyLoadFailed,captureAnchor]);
  const remember=useCallback((intent:ChatScroll,element:HTMLElement)=>{
   setFollowing(intent.following);
+  if(intent.following)viewAnchor.current=undefined;
   reading.current.set(id,{top:element.scrollTop,following:intent.following});
  },[id]);
  const latest=(event:MouseEvent<HTMLButtonElement>)=>{
@@ -128,23 +194,17 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  };
  const holdTimeline=useCallback(()=>{
   if(!scroll.current||!viewport.current)return;
-  scroll.current.following=false;remember(scroll.current,viewport.current);
- },[remember]);
+  scroll.current.following=false;remember(scroll.current,viewport.current);captureAnchor(viewport.current,scroll.current);
+ },[remember,captureAnchor]);
 
  const delivery=useMemo(()=>({id,canEdit:canEdit&&active,refresh:output.refresh,
   outstanding:output.observation?.pendingFollowup,receipt:output.observation?.followupReceipt}),
   [id,canEdit,active,output.refresh,output.observation?.pendingFollowup,output.observation?.followupReceipt]);
  const earlierPages=useMemo(()=>pages.earlier.map(page=>
   <EarlierWorkerPage key={workerHistoryPageKey(page)} page={page} report={setError} onInteract={holdTimeline}
-   expandedTurns={expandedTurns} onToggleTurn={toggleTurn}/>),[pages.earlier,holdTimeline,expandedTurns,toggleTurn]);
- const latestTurnShowsTerminal=useMemo(()=>{
-  if(!messages.length)return false;
-  const last=workerTurns(messages).at(-1);
-  if(!last)return false;
-  const part=partitionWorkerTurn(last,{activeTurn:output.observation?.activeTurnKey,taskStatus:status,isLatestTurn:true,
-   turnStatus:history?.turnStatuses?.[last.turnKey]});
-  return !part.running&&!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
- },[messages,output.observation?.activeTurnKey,status,history]);
+   expandedTurns={expandedTurns} onToggleTurn={toggleTurn} expandedGroups={expandedGroups} onToggleGroup={toggleGroup}/>),[pages.earlier,holdTimeline,expandedTurns,toggleTurn,expandedGroups,toggleGroup]);
+ const last=timeline.turns.at(-1)?.part;
+ const latestTurnShowsTerminal=last&&!last.running&&!last.finalReply&&(last.terminalState==='failed'||last.terminalState==='cancelled');
  const taskTerminalState=classifyWorkerTerminalStatus(currentStatus);
  const footerFailureReason=workerFailureReason(failure,t);
  const showFooterTerminal=!historyLoadFailed&&!latestTurnShowsTerminal&&(taskTerminalState==='failed'||(taskTerminalState==='cancelled'&&!hasMessages));
@@ -168,7 +228,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     // Ignore layout-driven scroll clamps while the user is reading an earlier turn.
     if(!intent.following&&Math.abs(top-wasAt.current)<=1)return;
     const up=top<wasAt.current;
-    intent.scrolled();remember(intent,element);wasAt.current=top;
+    intent.scrolled();remember(intent,element);wasAt.current=top;captureAnchor(element,intent);
     if(up)earlier();
    }}>
    <div ref={content} className="worker-chat-content">
@@ -176,8 +236,8 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     <WorkerDelivery.Provider key={id} value={delivery}>
      {earlierPages}
      <div data-worker-page="latest">
-      <WorkerTimeline messages={messages} history={history} activeTurn={output.observation?.activeTurnKey}
-       taskStatus={status} failure={failure} expandedTurns={expandedTurns} onToggleTurn={toggleTurn}
+      <WorkerTimeline timeline={timeline} failure={failure} expandedTurns={expandedTurns} onToggleTurn={toggleTurn}
+       expandedGroups={expandedGroups} onToggleGroup={toggleGroup}
        live={live} observing={!output.observationUnavailable} report={setError} onInteract={holdTimeline}/>
      </div>
     </WorkerDelivery.Provider>
@@ -203,23 +263,25 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
 }
 
 
-const EarlierWorkerPage=memo(function EarlierWorkerPage({page,report,onInteract,expandedTurns,onToggleTurn}:{
+const EarlierWorkerPage=memo(function EarlierWorkerPage({page,report,onInteract,expandedTurns,onToggleTurn,expandedGroups,onToggleGroup}:{
  page:TaskConversation;report:(message:string)=>void;onInteract:()=>void;
  expandedTurns:Record<string,boolean>;onToggleTurn:(key:string,next:boolean)=>void;
+ expandedGroups:Record<string,boolean>;onToggleGroup:(key:string,next:boolean)=>void;
 }){
- const messages=useMemo(()=>workerMessages(page),[page]);
- return <div data-worker-page="earlier"><WorkerTimeline messages={messages} history={page.history}
-  expandedTurns={expandedTurns} onToggleTurn={onToggleTurn}
-  historic report={report} onInteract={onInteract}/></div>;
+ const timeline=useMemo(()=>workerTimeline(workerMessages(page),page.history,{historic:true}),[page]);
+ return <div data-worker-page="earlier"><WorkerTimeline timeline={timeline}
+  expandedTurns={expandedTurns} onToggleTurn={onToggleTurn} expandedGroups={expandedGroups} onToggleGroup={onToggleGroup}
+  report={report} onInteract={onInteract}/></div>;
 });
 
-const WorkerTimeline=memo(function WorkerTimeline({messages,history,activeTurn,taskStatus,failure,expandedTurns,onToggleTurn,live,observing,report,onInteract,historic}:{
- messages:WorkerMessage[];history?:WorkerHistoryWithTurnStatuses|null;activeTurn?:string;taskStatus?:string;failure?:TaskFailure|null;
- expandedTurns?:Record<string,boolean>;onToggleTurn?:(key:string,next:boolean)=>void;
- live?:ReadonlySet<string>;observing?:boolean;report:(message:string)=>void;onInteract:()=>void;historic?:boolean;
+const WorkerTimeline=memo(function WorkerTimeline({timeline,failure,expandedTurns,onToggleTurn,expandedGroups,onToggleGroup,live,observing,report,onInteract}:{
+ timeline:ReturnType<typeof workerTimeline>;failure?:TaskFailure|null;
+ expandedTurns:Record<string,boolean>;onToggleTurn:(key:string,next:boolean)=>void;
+ expandedGroups:Record<string,boolean>;onToggleGroup:(key:string,next:boolean)=>void;
+ live?:ReadonlySet<string>;observing?:boolean;report:(message:string)=>void;onInteract:()=>void;
 }){
  const {t}=useI18n();
- const turns=useMemo(()=>workerTurns(messages),[messages]);
+ const {turns,runningGroups}=timeline;
  const inputStatus=(message:WorkerMessage)=>{
   if((message.status==='unknown'||message.status==='completed')&&message.requestId&&message.turnKey){
    return <WorkerInputDelivery key={message.requestId} request={message.requestId} delivered={message.status==='completed'}/>;
@@ -251,16 +313,18 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,history,activeTurn,t
    {message.text&&finalReply&&<div className="worker-message-actions"><CopyText text={message.text} report={report}/></div>}
   </article>;
  };
- const renderGroups=(rows:WorkerMessage[])=>groupWorkerTimeline(rows).map(group=>group[0].tool
-  ?<WorkerTools key={group[0].id} rows={group} observing={observing} report={report} onInteract={onInteract}/>
-  :renderMessage(group[0]));
+ const renderGroup=(group:WorkerMessage[])=>{
+  const first=group[0];
+  if(!first.tool)return renderMessage(first);
+  const running=runningGroups.has(first.id);
+  return <WorkerTools key={first.id} rows={group} observing={observing} running={running}
+   open={expandedGroups[first.id]??running} onToggleGroup={next=>onToggleGroup(first.id,next)}
+   report={report} onInteract={onInteract}/>;
+ };
 
- return turns.map((turn,turnIndex)=>{
-  const isLatestTurn=!historic&&turnIndex===turns.length-1;
-  const part=partitionWorkerTurn(turn,{activeTurn,taskStatus,isLatestTurn,historic,turnStatus:history?.turnStatuses?.[turn.turnKey]});
+ return turns.map(({turn,part,groups,isLatestTurn,ms})=>{
   const nodes:ReactNode[]=[];
   if(part.input)nodes.push(renderMessage(part.input));
-  const ms=turn.first?history?.elapsedMs?.[turn.turnKey]:undefined;
   const terminal=part.terminalState;
   const state=part.running?'running':terminal;
   const processLabel=part.running?t('chat.statusInProgress'):terminal?workerTurnProcessLabel(terminal,ms,t):t('chat.workbenchTurnActivity');
@@ -268,16 +332,16 @@ const WorkerTimeline=memo(function WorkerTimeline({messages,history,activeTurn,t
   const showTerminal=!part.finalReply&&(part.terminalState==='failed'||part.terminalState==='cancelled');
   const reason=showTerminal&&isLatestTurn?workerFailureReason(failure,t):undefined;
   const preview=collapsedWorkerProcess(part);
-  if(detachedTools)nodes.push(...renderGroups(part.process));
+  if(detachedTools)nodes.push(...groups.map(renderGroup));
   else if(part.process.length&&(!part.finalReply||preview.length<part.process.length)){
    nodes.push(<WorkerDisclosure key="process" className="worker-turn-process" state={state}
-    defaultOpen={!part.finalReply} open={expandedTurns?.[turn.key]} onToggle={next=>onToggleTurn?.(turn.key,next)} onInteract={onInteract}
+    keepOpenOnChild defaultOpen={!part.finalReply} open={expandedTurns[turn.key]} onToggle={next=>onToggleTurn(turn.key,next)} onInteract={onInteract}
     label={<span className="worker-turn-process-label">{processLabel}</span>}>
-    {open=><div className="worker-turn-process-body">{renderGroups(open?part.process:preview)}</div>}
+    {open=><div className="worker-turn-process-body">{open?groups.map(renderGroup):preview.map(row=>renderMessage(row))}</div>}
    </WorkerDisclosure>);
   }else{
    if(terminal&&formatWorkerTurnDuration(ms,t))nodes.push(<p key="duration" className="worker-turn-duration">{processLabel}</p>);
-   nodes.push(...renderGroups(part.process));
+   nodes.push(...groups.map(renderGroup));
   }
   if(part.finalReply)nodes.push(renderMessage(part.finalReply,true));
   if(showTerminal)nodes.push(<div key="terminal" className="worker-turn-terminal" data-state={part.terminalState} role="status">

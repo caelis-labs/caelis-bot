@@ -21,8 +21,8 @@ import {ArtifactLink} from './ArtifactLink';
 import {workerInvocationKind,workerItemActive,type WorkerMessage} from './worker-messages';
 import {targetedActions,isTargetedAction,workerActionState,workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
 
-export function WorkerDisclosure({label,afterCaret,children,className,defaultOpen=false,open:controlledOpen,onToggle,onInteract,name,title,description,lazy=false,itemId,state}:{
- label:ReactNode;afterCaret?:ReactNode;children:ReactNode|((open:boolean)=>ReactNode);className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;
+export function WorkerDisclosure({label,afterCaret,children,className,defaultOpen=false,open:controlledOpen,onToggle,keepOpenOnChild=false,onInteract,name,title,description,lazy=false,itemId,state}:{
+ label:ReactNode;afterCaret?:ReactNode;children:ReactNode|((open:boolean)=>ReactNode);className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;keepOpenOnChild?:boolean;
  onInteract:()=>void;name?:string;title?:string;description?:string;lazy?:boolean;itemId?:string;state?:string;
 }){
  const id=useId();
@@ -40,8 +40,8 @@ export function WorkerDisclosure({label,afterCaret,children,className,defaultOpe
    {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>{afterCaret}
   </button>
   <div id={id} hidden={!open&&typeof children!=='function'} onClickCapture={event=>{
-   // Opening a nested output keeps its ancestors visible when work completes.
-   if(event.target instanceof Element&&event.target.closest('.worker-disclosure[aria-expanded="false"]'))toggle(true);
+   // Inspecting output can keep the turn visible, never the tool group.
+   if(keepOpenOnChild&&event.target instanceof Element&&event.target.closest('.worker-disclosure[aria-expanded="false"]'))toggle(true);
   }}>{typeof children==='function'?children(open):(!lazy||open||opened)&&children}</div>
  </div>;
 }
@@ -256,14 +256,15 @@ function ToolRow(props:ToolRowProps&DisclosureState){
  </WorkerDisclosure>;
 }
 
-export function WorkerTools({rows,report,onInteract,observing=false}:{rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void;observing?:boolean}){
+export function WorkerTools({rows,report,onInteract,observing=false,running,open,onToggleGroup}:{
+ rows:WorkerMessage[];report:(value:string)=>void;onInteract:()=>void;observing?:boolean;
+ running:boolean;open:boolean;onToggleGroup:(next:boolean)=>void;
+}){
  const {t}=useI18n();
- const running=rows.some(row=>workerItemActive(row.status));
  const runtime=useContext(WorkerToolRuntime);
  const group=workerInvocationKind(rows[0]);
  // Preserve an inspected first activity when a second one streams in.
  const [firstOpen,setFirstOpen]=useState(false);
- const [groupOpen,setGroupOpen]=useState(false);
  if(group==='image'){
   const names=rows.map(row=>row.tool?.activity?.target||row.tool?.workerTool?.title).filter(Boolean).join('\n');
   const files=rows.flatMap(row=>row.artifacts.map(file=>
@@ -276,10 +277,7 @@ export function WorkerTools({rows,report,onInteract,observing=false}:{rows:Worke
  }
  const actionKinds=workerToolGroupActionKinds(rows,runtime);
  const props={report,onInteract,observing};
- const first=<ToolRow key={rows[0].id} row={rows[0]} {...props} open={firstOpen} onToggle={next=>{
-  setFirstOpen(next);
-  if(rows.length===1)setGroupOpen(next);
- }}/>;
+ const first=<ToolRow key={rows[0].id} row={rows[0]} {...props} open={firstOpen} onToggle={setFirstOpen}/>;
  const activity=actionKinds.every(kind=>kind==='execute'||isTargetedAction(kind));
  if(rows.length===1&&activity&&(rows[0].tool?.workerTool?.diffs?.length??0)<=1)return first;
  const heading=workerToolGroupSummary(rows,t,runtime);
@@ -292,7 +290,8 @@ export function WorkerTools({rows,report,onInteract,observing=false}:{rows:Worke
   </div>;
  }
  return <WorkerDisclosure className={activity?'worker-tool-group worker-command-group':'worker-tool-group'}
-  open={groupOpen} onToggle={setGroupOpen} lazy onInteract={onInteract}
+  open={open} onToggle={onToggleGroup}
+  lazy onInteract={onInteract}
   label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-group-label">{heading}</span>
   {observing&&running&&<WorkerSpinner/>}</>}>
   <div className="worker-tool-rows">
