@@ -41,8 +41,9 @@ type dailyCycle struct {
 }
 
 type renewalFlight struct {
-	done   chan struct{}
-	cancel context.CancelFunc
+	done     chan struct{}
+	cancel   context.CancelFunc
+	unsynced bool // published by closing done, before any renewal was attempted
 }
 
 type activityReader func(ctx context.Context, request, owner string, cutoff time.Time) (chatlog.Activity, error)
@@ -226,25 +227,34 @@ func (r *Runtime) checkRenewal(ctx context.Context, request string) (duplicate b
 	// Pair with system delivery under step. A notice already dispatched
 	// finishes first. A later notice sees the flight before native admission.
 	c := &r.daily
-	r.step.Lock()
-	if r.paused || !foreground && r.userWaiting.Load() != 0 {
-		r.step.Unlock()
-		return
-	}
-	c.mu.Lock()
-	r.step.Unlock()
-	if f := c.flight; f != nil {
-		c.mu.Unlock()
-		if foreground {
-			select {
-			case <-f.done:
-			case <-ctx.Done():
-				// A waiting human shortens the background attempt. Do not start
-				// another renewal or wait a second independent admission budget.
-				f.cancel()
-			}
+	for {
+		r.step.Lock()
+		if r.paused || ctx.Err() != nil || !foreground && r.userWaiting.Load() != 0 {
+			r.step.Unlock()
+			return
 		}
-		return
+		c.mu.Lock()
+		r.step.Unlock()
+		f := c.flight
+		if f == nil {
+			break
+		}
+		c.mu.Unlock()
+		if !foreground {
+			return
+		}
+		select {
+		case <-f.done:
+			// Startup may have sampled the feed before the readiness edge.
+			// Take a fresh observation under the same admission deadline.
+			// Never retry an attempted creation or repeat a timed-out read.
+			if !f.unsynced {
+				return
+			}
+		case <-ctx.Done():
+			f.cancel()
+			return
+		}
 	}
 	record := c.record
 	if c.unreadable || record.Day >= day || !record.Conversation.Before(start) ||
@@ -263,6 +273,7 @@ func (r *Runtime) checkRenewal(ctx context.Context, request string) (duplicate b
 	}()
 
 	head := adapter.ConversationState()
+	f.unsynced = !foreground && !head.Observed
 	if !head.Observed || !head.Idle || head.Session == "" || head.ChatOwner == "" {
 		return
 	}

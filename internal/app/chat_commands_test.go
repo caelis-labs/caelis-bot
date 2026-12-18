@@ -73,12 +73,16 @@ type idleActivityEngine struct {
 	api.ConversationRuntime
 	activityMu       sync.Mutex
 	session          string
-	renewals         int
+	renewals, calls  int
 	unsynced, upload bool
 	submitted        map[string]string
 }
 
-func (*idleActivityEngine) Snapshot() api.Snapshot { return api.Snapshot{CanSend: true} }
+func (e *idleActivityEngine) Snapshot() api.Snapshot {
+	e.activityMu.Lock()
+	defer e.activityMu.Unlock()
+	return api.Snapshot{CanSend: true, ChatOwner: e.session}
+}
 
 func (e *idleActivityEngine) ConversationState() api.ConversationState {
 	e.activityMu.Lock()
@@ -97,6 +101,7 @@ func (e *idleActivityEngine) RenewIdleConversation(_ context.Context, _ string, 
 func (e *idleActivityEngine) Submit(_ context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
 	e.activityMu.Lock()
 	defer e.activityMu.Unlock()
+	e.calls++
 	if _, exists := e.submitted[in.ID]; !exists {
 		e.submitted[in.ID] = e.session
 		e.upload = len(files) == 1 && in.ModelInputOverride != ""
@@ -125,6 +130,7 @@ func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
 					backend.ConfigureWorkerInputs(a.Backend, filepath.Join(root, "WorkerInputs"))
 				}
 				startNoticeResident(t, a)
+				a.companion.ConfigureReplyRoutes(a.replyRoutes)
 				a.Backend.SetUserSubmitter(a.companion.SubmitUser)
 				ctx := t.Context()
 				last := time.Now().Truncate(time.Microsecond).Add(-14 * 24 * time.Hour)
@@ -150,9 +156,6 @@ func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
 					}
 
 				}
-				engine.activityMu.Lock()
-				engine.unsynced = false
-				engine.activityMu.Unlock()
 				in := api.Submission{ID: channel + ":ordinary", Text: "continue with my question"}
 				if name == "path" {
 					in.Text = "/usr/local/bin contains what?"
@@ -160,33 +163,49 @@ func TestFirstPromptRespectsRecentHumanControls(t *testing.T) {
 				if len(files) > 0 {
 					in.FileIDs = []string{"selected"}
 				}
+				endpoint := replyroute.Endpoint{Channel: "local"}
 				submit := a.Backend.Submit
 				if channel != "desktop" {
+					endpoint = replyroute.Endpoint{Channel: channel, Binding: "fixture-pair"}
+					ctx = replyroute.WithSource(ctx, endpoint)
 					ingress := api.Item{ID: "channel-input:" + in.ID, RequestID: in.ID, Kind: "user", Status: "received", Text: in.Text}
 					a.Backend.ObserveChat(api.Snapshot{Items: []api.Item{ingress}})
 					submit = func(ctx context.Context, input api.Submission) (api.Receipt, error) {
 						return backend.SubmitRemote(ctx, a.Backend, input, files)
 					}
 				}
-				if receipt, err := submit(ctx, in); err != nil || receipt.Outcome != "accepted" {
+				// Finish the fixture writes while the feed is still unsynced.
+				// The bounded policy read must see the aged conversation, with
+				// no admitted model message for this incoming request.
+				if activity, err := a.Backend.BotConversationActivity(ctx, in.ID, "original", time.Time{}); err != nil || activity.Duplicate || !activity.First.Equal(last) || !activity.LastUser.Equal(last) {
+					t.Fatal("ingress changed the prior conversation", activity, err)
+				}
+				engine.activityMu.Lock()
+				engine.unsynced = false
+				engine.activityMu.Unlock()
+				if receipt, err := submit(ctx, in); err != nil || receipt.Replayed || receipt.ChatOwner != owner || receipt.Outcome != "accepted" {
 					t.Fatalf("ordinary input was not accepted: %v %v", receipt, err)
 				}
 				if activity, err := a.Backend.BotConversationActivity(ctx, in.ID, owner, time.Time{}); err != nil || !activity.Duplicate {
 					t.Fatalf("the original native submission was not remembered: %t %v", activity.Duplicate, err)
 				}
-				if receipt, err := submit(ctx, in); err != nil || receipt.Outcome != "accepted" {
+				token, ok := a.replyRoutes.Current(owner, endpoint)
+				if !ok || !a.replyRoutes.IsInput(token, in.ID) {
+					t.Fatal("wrong delivery destination", token)
+				}
+				if receipt, err := submit(ctx, in); err != nil || !receipt.Replayed || receipt.ChatOwner != owner || !a.replyRoutes.Matches(token) || receipt.Outcome != "accepted" {
 					t.Fatalf("ordinary retry did not return its receipt: %v %v", receipt, err)
 				}
 				activity, err := a.Backend.BotConversationActivity(ctx, "", owner, last.Add(time.Hour))
-				if err != nil || activity.Recent != 1 || activity.Prior != 1-want {
-					t.Fatal("wrong chat owner or repeated input after retry", activity, err)
-				}
 				engine.activityMu.Lock()
 				defer engine.activityMu.Unlock()
+				if err != nil || activity.Recent != 1 || activity.Prior != 1-want {
+					t.Fatalf("wrong chat owner or repeated input after retry: expected owner=%q submitted owner=%q renewals=%d submissions=%d activity=%+v err=%v", owner, engine.submitted[in.ID], engine.renewals, len(engine.submitted), activity, err)
+				}
 				if engine.upload != (len(files) > 0) {
 					t.Fatal("attachment did not reach model input")
 				}
-				if engine.renewals != want || engine.submitted[in.ID] != owner || len(engine.submitted) != 1 {
+				if engine.calls != 1 || engine.renewals != want || engine.submitted[in.ID] != owner || len(engine.submitted) != 1 {
 					t.Fatalf("wrong binding or duplicate message: %d %v", engine.renewals, engine.submitted)
 				}
 			})
