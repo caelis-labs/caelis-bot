@@ -162,7 +162,9 @@ func (a *agyV1SteerFixture) NewSession(_ context.Context, _ wire.NewSessionReque
 }
 
 func (a *agyV1SteerFixture) LoadSession(_ context.Context, in wire.LoadSessionRequest) (wire.LoadSessionResponse, error) {
-	_ = os.WriteFile("loaded.session", []byte(string(in.SessionId)), 0600)
+	if err := publishReceiptMarker("loaded.session", []byte(in.SessionId)); err != nil {
+		return wire.LoadSessionResponse{}, err
+	}
 	return wire.LoadSessionResponse{ConfigOptions: a.configOptions()}, nil
 }
 
@@ -203,10 +205,16 @@ func claimPromptMarker(name string, sid wire.SessionId) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	if err := os.WriteFile(name+".tmp", []byte(string(sid)), 0600); err != nil {
-		return err
+	return publishReceiptMarker(name+".entered", []byte(sid))
+}
+
+func readSessionMarker(t *testing.T, workspace, name string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join(workspace, name))
+	if err != nil || len(data) == 0 {
+		t.Fatalf("missing session ID in %s: %q, %v", name, data, err)
 	}
-	return os.Rename(name+".tmp", name+".entered")
+	return data
 }
 
 func (a *agyV1SteerFixture) Prompt(ctx context.Context, in wire.PromptRequest) (wire.PromptResponse, error) {
@@ -692,8 +700,8 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 				waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
 
 				// Verify same native session and zero session/cancel.
-				p1Session, _ := os.ReadFile(filepath.Join(workspace, "p1.entered"))
-				p2Session, _ := os.ReadFile(filepath.Join(workspace, "p2.entered"))
+				p1Session := readSessionMarker(t, workspace, "p1.entered")
+				p2Session := readSessionMarker(t, workspace, "p2.entered")
 				if string(p1Session) == "" || string(p1Session) != string(p2Session) {
 					t.Fatalf("steer changed session: %q -> %q", p1Session, p2Session)
 				}
@@ -1169,12 +1177,12 @@ func TestAGYV1WorkerSteerDisconnectAndRestartPreserveOutputWithoutReplay(t *test
 		t.Fatalf("P2 receipt = %+v", r2)
 	}
 	waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
-	p1Session, _ := os.ReadFile(filepath.Join(workspace, "p1.entered"))
+	p1Session := readSessionMarker(t, workspace, "p1.entered")
 
 	// Crash/disconnect child while P2 is in flight.
 	releaseReceipt(t, workspace, "p2", "disconnect")
 	waitReceiptMarker(t, filepath.Join(workspace, "loaded.session"))
-	loadedSession, _ := os.ReadFile(filepath.Join(workspace, "loaded.session"))
+	loadedSession := readSessionMarker(t, workspace, "loaded.session")
 	if string(loadedSession) != string(p1Session) {
 		t.Fatalf("recovery reopened different session: %q != %q", loadedSession, p1Session)
 	}
@@ -1548,5 +1556,45 @@ func TestAGYV1WorkerSteerLateFirstResponse(t *testing.T) {
 				assertNativeReceipt(t, e, id, r.ID, "accepted")
 			}
 		})
+	}
+}
+
+func TestAGYLoadSessionPublishesNewMarker(t *testing.T) {
+	t.Chdir(t.TempDir())
+	a := &agyV1SteerFixture{}
+	load := func(id wire.SessionId) os.FileInfo {
+		t.Helper()
+		if _, err := a.LoadSession(t.Context(), wire.LoadSessionRequest{SessionId: id}); err != nil {
+			t.Fatal(err)
+		}
+		f, err := os.Open("loaded.session")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer f.Close()
+		info, err := f.Stat()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile("loaded.session"); err != nil || string(got) != string(id) {
+			t.Fatalf("load marker = %q, %v", got, err)
+		}
+		return info
+	}
+	first := load("original")
+	if os.SameFile(first, load("other")) {
+		t.Fatal("session marker was truncated in place while visible to the controller")
+	}
+
+	// A failed publication must fail LoadSession, not look like a successful
+	// recovery with no session marker.
+	if err := os.Remove("loaded.session"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir("loaded.session", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.LoadSession(t.Context(), wire.LoadSessionRequest{SessionId: "original"}); err == nil {
+		t.Fatal("LoadSession ignored a marker publication error")
 	}
 }

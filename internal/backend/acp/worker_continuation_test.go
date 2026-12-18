@@ -164,7 +164,7 @@ func TestACPV1BusyWorkerRejectsSecondPrompt(t *testing.T) {
 	e.mu.Unlock()
 	t.Cleanup(func() {
 		// The original turn can still be saving when process cleanup returns.
-		if err := os.WriteFile(filepath.Join(work.Workspace, "busy.release"), []byte("complete"), 0600); err != nil {
+		if err := publishReceiptMarker(filepath.Join(work.Workspace, "busy.release"), []byte("complete")); err != nil {
 			t.Error(err)
 			return
 		}

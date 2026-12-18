@@ -46,6 +46,8 @@ func (c *connection) close() error {
 	return errors.Join(c.rpc.Close(), c.process.Close())
 }
 
+const idleAgentShutdownTimeout = 2 * time.Second
+
 func (c *connection) shutdown(ctx context.Context) error {
 	defer c.removeScope()
 	closeErr := c.rpc.Close()

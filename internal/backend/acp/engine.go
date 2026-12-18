@@ -15,7 +15,6 @@ import (
 
 	wire "github.com/caelis-labs/acp-go-sdk"
 	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
-	"github.com/caelis-labs/acp-go-sdk/transport/stdio"
 	"github.com/caelis-labs/caelis-bot/internal/backend/activation"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
@@ -65,6 +64,7 @@ type session struct {
 	path string
 	savedSession
 	connection      *connection
+	retirement      *residentRetirement
 	active          *turn
 	lastUsed        time.Time
 	lost            bool
@@ -98,12 +98,18 @@ type turn struct {
 	tools               *api.ToolConnection
 }
 
+type agentProcess interface {
+	Close() error
+	Shutdown(context.Context) error
+	Wait(context.Context) error
+}
+
 type connection struct {
 	directory          string
 	scope, scopePath   string
 	engine             *Engine
 	session            *session
-	process            *stdio.Process
+	process            agentProcess
 	rpc                *wire.Connection
 	draft              *v2.ClientSideConnection
 	draftState         string // guarded by engine.mu
@@ -413,7 +419,7 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 		return
 	}
 	if s.connection != c {
-		// Idle eviction took ownership of this child before detaching it.
+		// An idle Worker eviction or resident retirement owns this child.
 		e.mu.Unlock()
 		return
 	}
@@ -609,12 +615,16 @@ func (e *Engine) close(ctx context.Context, updating bool) error {
 	e.cancel()
 	e.state = "disconnected"
 	var children []*connection
+	var retiring []*residentRetirement
 	prepend := func(s *session) {
 		if s != nil && s.connection != nil {
 			children = append(children, s.connection)
 		}
 	}
 	for _, s := range e.residents() {
+		if s.retirement != nil {
+			retiring = append(retiring, s.retirement)
+		}
 		prepend(s)
 	}
 	for _, s := range e.workers {
@@ -624,6 +634,9 @@ func (e *Engine) close(ctx context.Context, updating bool) error {
 	e.signal()
 	e.mu.Unlock()
 	var err error
+	for _, r := range retiring {
+		err = errors.Join(err, r.wait(ctx))
+	}
 	for _, c := range children {
 		err = errors.Join(err, c.shutdown(ctx))
 	}
