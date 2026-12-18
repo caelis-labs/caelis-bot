@@ -10,6 +10,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/screeninput"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -49,7 +50,7 @@ func (s *Service) configureCaptureBackend(back *backend.Service) {
 func (s *Service) configureCapture(root string) error {
 	s.capture.root = root
 	s.capture.preferenceFile = filepath.Join(filepath.Dir(root), "screen-input.json")
-	s.capture.preferences = CapturePreferences{Enabled: true}
+	s.capture.preferences = CapturePreferences{Enabled: runtime.GOOS != "windows"}
 	if data, err := os.ReadFile(s.capture.preferenceFile); err == nil {
 		if json.Unmarshal(data, &s.capture.preferences) != nil {
 			s.capture.preferences = CapturePreferences{Notice: "unreadable"}

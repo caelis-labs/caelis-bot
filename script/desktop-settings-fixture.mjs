@@ -45,7 +45,7 @@ const remote=['list','pending','unknown','unsent'].includes(params.get('machines
 if(params.get('machines')==='legacy')remote.push({id:'legacy-fixture',name:'Legacy Fedora',address:'fedora',state:'legacy',issue:'machine_legacy'});
 if(['unknown','unsent'].includes(params.get('machines')))remote.splice(0,remote.length,{...remote[1],id:'bot-unknown',pairingStatus:'unknown'});
 let sshStatus={state:'idle'};
-let sharing={address:'http://100.64.0.5:9317',listen:'0.0.0.0:9317',listening:true,managed:false,peer:'synthetic-local',requests:[{id:'fixture-request',name:'MacBook Air',address:'100.64.0.8',fingerprint:'0123456789abcdef'.repeat(4),expiresAt:Math.floor(Date.now()/1000)+300}],sources:[{id:'synthetic-source-A',name:'Mac Studio',pairedAt:1}]};
+let sharing={enabled:false,address:'http://100.64.0.5:9317',listen:'0.0.0.0:9317',listening:false,managed:false,peer:'synthetic-local',requests:[{id:'fixture-request',name:'MacBook Air',address:'100.64.0.8',fingerprint:'0123456789abcdef'.repeat(4),expiresAt:Math.floor(Date.now()/1000)+300}],sources:[{id:'synthetic-source-A',name:'Mac Studio',pairedAt:1}]};
 if(params.get('inbox')!=='pending')sharing.requests=[];
 if(params.get('sources')!=='yes')sharing.sources=[];
 if(params.get('sources')==='duplicates')sharing.sources=['12345678a','12345678b'].map(prefix=>({id:prefix+'0'.repeat(55),name:'fedora',pairedAt:1}));
@@ -113,6 +113,11 @@ export const Call={ByName:async(name,...args)=>{
  case 'InspectMachine':case 'RecoverBotWork':{if(window.fixtureInspectHold){window.fixtureInspectHold=false;await new Promise(resolve=>window.fixtureInspectRelease=resolve);throw Error('late private observation error')}if(window.fixtureInspectFailure)throw Error('private observation error');const v=remote.find(v=>v.id===args[0]);return structuredClone(v?{...v,issue:(params.get('machines')==='unsent'||window.fixtureUndispatched)?'pairing_request_not_dispatched':v.issue,checkedAt:Date.now()}:v)}
  case 'RemoveMachine':{const i=remote.findIndex(v=>v.id===args[0]);if(i>=0)remote.splice(i,1);return;}
  case 'DecideWorkerPairing':{if(window.fixturePairingError)throw Error(window.fixturePairingError);const request=sharing.requests.find(v=>v.id===args[0].id);if(request&&args[0].allow)sharing.sources.push({id:'source-for-'+request.id,name:request.name,pairedAt:Math.floor(Date.now()/1000)});sharing.requests=sharing.requests.filter(v=>v.id!==args[0].id);return;}
+ case 'SetWorkerReception':{
+  if(window.fixtureReceptionFailure)throw Error('fixture private details');
+  sharing.enabled=sharing.listening=args[0];
+  return structuredClone(sharing);
+ }
  case 'RefreshWorkerSharing':case 'WorkerSharing':return structuredClone(sharing);
  case 'RevokeWorkerPeer':sharing.sources=sharing.sources.filter(s=>s.id!==args[0]);return;
  case 'CopyText':window.fixtureCopied=args[0];return;

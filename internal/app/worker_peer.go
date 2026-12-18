@@ -29,6 +29,7 @@ type peerHost struct {
 	stateIssue       string
 	server           *workerpeer.Server
 	http             *http.Server
+	listener         net.Listener
 	address          string
 	mounted          bool
 	owners           map[string]workerpeer.Owner
@@ -211,9 +212,19 @@ func (a *Application) WorkerPeerHandler(next http.Handler, address string) http.
 	a.peer.mu.Unlock()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, workerpeer.Prefix) {
-			server := a.peer.serverSnapshot()
+			a.peer.mu.Lock()
+			server := a.peer.server
+			if a.peer.closed {
+				server = nil
+			}
+			enabled := a.peer.configuration.Enabled && a.peer.configurationErr == nil
+			a.peer.mu.Unlock()
 			if server == nil {
 				http.Error(w, "worker_peer_state_unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if !enabled {
+				http.NotFound(w, r)
 				return
 			}
 			server.ServeHTTP(w, r)
@@ -234,29 +245,14 @@ func (a *Application) startWorkerPeer() error {
 	if a.peer.server == nil {
 		return errors.New("worker_peer_state_unavailable")
 	}
-	if a.peer.http != nil {
+	p := a.peer
+	if p.configurationErr != nil {
+		return p.configurationErr
+	}
+	if p.http != nil || p.mounted || !p.configuration.Enabled {
 		return nil
 	}
-	if a.peer.mounted {
-		host, _, _ := net.SplitHostPort(a.peer.listen)
-		ip := net.ParseIP(host)
-		if host != "localhost" && (ip == nil || !ip.IsLoopback()) {
-			return nil
-		}
-	}
-
-	if a.peer.configurationErr != nil {
-		return a.peer.configurationErr
-	}
-	c := a.peer.configuration
-	if !c.Dedicated {
-		c = peerListenerConfig{Listen: "0.0.0.0:9317", Dedicated: true}
-	}
-	err := a.replacePeerListenerLocked(c)
-	if err != nil && err.Error() == "worker_listener_in_use" {
-		err = a.replacePeerListenerLocked(peerListenerConfig{Listen: "0.0.0.0:0", Dedicated: true})
-	}
-	return err
+	return a.replacePeerListenerLocked(p.configuration)
 }
 func (a *Application) WorkerSharing() api.WorkerSharing {
 	if a.peer == nil {
@@ -266,29 +262,28 @@ func (a *Application) WorkerSharing() api.WorkerSharing {
 	if server == nil {
 		a.peer.mu.Lock()
 		issue := a.peer.stateIssue
+		enabled := a.peer.configuration.Enabled
 		a.peer.mu.Unlock()
 		if issue == "" {
 			issue = "worker_peer_state_unavailable"
 		}
-		return api.WorkerSharing{Issue: issue, Requests: []api.WorkerPairingRequest{}, Sources: []api.WorkerPeerSource{}}
+		return api.WorkerSharing{Enabled: enabled, Issue: issue, Requests: []api.WorkerPairingRequest{}, Sources: []api.WorkerPeerSource{}}
 	}
 	v := server.Status()
-	a.peer.mu.Lock()
-	address := a.peer.address
-	if a.peer.configuration.Address != "" {
-		address = a.peer.configuration.Address
+	p := a.peer
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := api.WorkerSharing{Managed: p.mounted, Enabled: p.configuration.Enabled, Peer: v.Peer, Sources: v.Sources, Requests: v.Requests}
+	out.Listening = !p.closed && out.Enabled && p.configurationErr == nil && (p.http != nil || p.mounted)
+	if out.Listening {
+		out.Listen, out.Address = p.listen, p.address
+		if !p.mounted && p.configuration.Address != "" {
+			out.Address = p.configuration.Address
+		}
+	} else if p.configurationErr != nil || out.Enabled {
+		out.Issue = "worker_listener_unavailable"
 	}
-	listen := a.peer.listen
-	if listen == "" {
-		listen = a.peer.configuration.Listen
-	}
-	listening, managed := a.peer.http != nil || a.peer.mounted, a.peer.mounted && a.peer.http == nil
-	a.peer.mu.Unlock()
-	issue := ""
-	if !listening {
-		issue = "worker_listener_unavailable"
-	}
-	return api.WorkerSharing{Issue: issue, Address: address, Listen: listen, Listening: listening, Managed: managed, Peer: v.Peer, Sources: v.Sources, Requests: v.Requests}
+	return out
 }
 func (a *Application) DecideWorkerPairing(ctx context.Context, in api.WorkerPairingDecision) error {
 	server := a.peer.serverSnapshot()
@@ -318,12 +313,12 @@ func (a *Application) closeWorkerPeer() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	a.peer.mu.Lock()
-	server := a.peer.http
-	a.peer.http = nil
+	server, listener := a.peer.http, a.peer.listener
+	a.peer.http, a.peer.listener = nil, nil
 	a.peer.mu.Unlock()
 	var err error
 	if server != nil {
-		err = server.Close()
+		err = closePeerSocket(server, listener)
 	}
 	a.peer.mu.Lock()
 	owners := a.peer.owners
@@ -394,7 +389,7 @@ func (a *Application) RefreshWorkerSharing(ctx context.Context) api.WorkerSharin
 	}
 	// Re-read only failed listener preparation. No peer/network/native observation
 	// runs under this lock; ordinary local Worker and chat do not acquire it.
-	if p.http == nil {
+	if p.http == nil && (p.configurationErr != nil || p.configuration.Enabled && !p.mounted) {
 		p.configuration, p.configurationErr = readPeerListener(filepath.Join(a.root, "WorkerPeers", "listener.json"))
 	}
 	p.mu.Unlock()

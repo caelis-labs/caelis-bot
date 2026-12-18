@@ -766,6 +766,7 @@ export interface WorkerReadFile {
   path: string;
 }
 export interface WorkerSharing {
+  enabled: boolean;
   issue?: string;
   requests: Array<WorkerPairingRequest>;
   sources: Array<WorkerPeerSource>;

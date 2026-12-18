@@ -448,6 +448,20 @@ and ZIP are the distribution paths; MSIX is a development fixture only.
 Windows native checks and cross-builds do not prove interactive GUI behavior.
 See [Windows](release.md#windows) for channel, registration and shared-Host rules.
 
+Use the Windows build script for desktop launches. It applies
+`script/wails-windows.patch` to a temporary copy of the pinned module using
+`script/windows-go.py`. A plain Windows build without this patch refuses
+desktop startup. Revalidate the patch at each Wails upgrade. It preserves
+SmartScreen defaults, denies unnecessary renderer device access, isolates
+optional capture controllers and reports message-loop outcomes.
+For native verification test an extracted ZIP, a non-writable profile,
+duplicate launches and a tray exit on a disposable Windows account.
+
+To test reception locally, point `WORKER_PEER_PLAYWRIGHT_MODULE` to an installed
+Playwright index.mjs, then run `node script/worker-reception-ui.mjs` for a
+synthetic settings transport and `bash script/e2e-worker-peer.sh --reception`
+for two isolated Apps using the synthetic native catalog.
+
 ## Headless development
 
 Linux headless uses the shared application and Web UI; no display, Wails or GTK

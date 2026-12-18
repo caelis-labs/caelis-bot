@@ -48,6 +48,10 @@ func stagePortableArchive(target, archive, identity, version string) (string, er
 }
 
 func safeName(name string) bool {
+	first, _, _ := strings.Cut(name, "/")
+	if strings.EqualFold(first, "Data") {
+		return false
+	}
 	if name == "" || strings.ContainsAny(name, "\\:\x00") || strings.HasPrefix(name, "/") {
 		return false
 	}
@@ -80,6 +84,36 @@ func safeDirectory(path string) error {
 	}
 	return nil
 }
+
+// PortablePackage never treats a damaged or inaccessible marker as Setup.
+func PortablePackage(dir, identity string) (bool, error) {
+	marker := filepath.Join(dir, "portable.json")
+	info, err := os.Lstat(marker)
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > 2<<20 {
+		return false, errors.New("invalid portable marker")
+	}
+	if err = safeDirectory(dir); err != nil {
+		return false, err
+	}
+	p, err := readPortable(marker)
+	if err != nil {
+		return false, err
+	}
+	if p.Identity != identity {
+		return false, errors.New("portable identity mismatch")
+	}
+	if _, err = os.Lstat(filepath.Join(dir, "installation.ini")); !os.IsNotExist(err) {
+		return false, errors.New("ambiguous package ownership")
+	}
+	return true, nil
+}
+
 func readPortable(path string) (Portable, error) {
 	var p Portable
 	b, e := os.ReadFile(path)

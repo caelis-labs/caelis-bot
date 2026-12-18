@@ -18,13 +18,16 @@ import (
 )
 
 type peerListenerConfig struct {
+	// Dedicated and Address were automatically persisted before opt-in existed.
+	// Neither is evidence that the user enabled incoming work.
+	Enabled   bool   `json:"enabled"`
 	Listen    string `json:"listen"`
 	Address   string `json:"address,omitempty"`
 	Dedicated bool   `json:"dedicated,omitempty"`
 }
 
 func readPeerListener(path string) (peerListenerConfig, error) {
-	c := peerListenerConfig{Listen: "127.0.0.1:0"}
+	var c peerListenerConfig
 	b, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return c, nil
@@ -34,6 +37,9 @@ func readPeerListener(path string) (peerListenerConfig, error) {
 	}
 	if json.Unmarshal(b, &c) != nil {
 		return c, errors.New("worker_listener_invalid")
+	}
+	if !c.Dedicated {
+		return peerListenerConfig{Enabled: c.Enabled}, nil
 	}
 	return validatePeerListener(c)
 }
@@ -60,9 +66,79 @@ func validatePeerListener(c peerListenerConfig) (peerListenerConfig, error) {
 	return c, nil
 }
 
-// The App owns this one listener. A successful bind and durable address precede
-// replacing the old listener. Native Workers and their original routes survive.
+// A mounted web server keeps serving the browser. Only its authenticated
+// worker routes change admission. Native desktop owns a dedicated socket.
+func (a *Application) SetWorkerReception(enabled bool) error {
+	p := a.peer
+	if p == nil {
+		return errors.New("worker_peer_state_unavailable")
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.closed || enabled && p.server == nil {
+		return errors.New("worker_peer_state_unavailable")
+	}
+	c := p.configuration
+	if p.configurationErr != nil {
+		if enabled {
+			return errors.New("worker_listener_unavailable")
+		}
+		c = peerListenerConfig{}
+	}
+	c.Enabled = enabled
+	if enabled && !p.mounted {
+		if p.http != nil {
+			return nil
+		}
+		return a.replacePeerListenerLocked(c)
+	}
+	if err := a.savePeerListener(c); err != nil {
+		return err
+	}
+	p.configuration, p.configurationErr = c, nil
+	if !enabled && p.http != nil {
+		old, ln := p.http, p.listener
+		p.http, p.listener, p.listen, p.address = nil, nil, "", ""
+		return closePeerSocket(old, ln)
+	}
+	return nil
+}
+
+// Serve can still be waiting for its first timeslice at switch-off.
+func closePeerSocket(server *http.Server, ln net.Listener) error {
+	err := server.Close()
+	if ln != nil {
+		if e := ln.Close(); e != nil && !errors.Is(e, net.ErrClosed) {
+			return errors.Join(err, e)
+		}
+	}
+	return err
+}
+
+func (a *Application) savePeerListener(c peerListenerConfig) error {
+	path := filepath.Join(a.root, "WorkerPeers", "listener.json")
+	if err := localstate.WriteConfirmed(path, c); err != nil {
+		// Parent sync can fail after replace. Reconcile the published value
+		// before deciding whether to retain the previous live listener.
+		if w, ok := errors.AsType[*localstate.WriteError](err); ok && w.MayHavePublished {
+			if observed, e := readPeerListener(path); e == nil && observed == c {
+				return nil
+			}
+		}
+		return errors.New("worker_listener_save_failed")
+	}
+	return nil
+}
+
+// The caller holds peer.mu and has verified no dedicated server exists.
+// Begin serving only after the explicit preference and address are saved.
 func (a *Application) replacePeerListenerLocked(c peerListenerConfig) error {
+	if !c.Enabled {
+		return errors.New("worker_listener_disabled")
+	}
+	if !c.Dedicated {
+		c = peerListenerConfig{Listen: "0.0.0.0:9317", Dedicated: true, Enabled: true}
+	}
 	ln, err := net.Listen("tcp", c.Listen)
 	if err != nil {
 		if peerListenerAddressInUse(err) {
@@ -71,31 +147,30 @@ func (a *Application) replacePeerListenerLocked(c peerListenerConfig) error {
 		return errors.New("worker_listener_unavailable")
 	}
 	c.Listen = ln.Addr().String()
-	if c.Dedicated && c.Address == "" {
+	if c.Address == "" {
 		addresses := peerNetworkAddresses(c.Listen)
 		c.Address = addresses[0]
 	}
-	if err = localstate.Write(filepath.Join(a.root, "WorkerPeers", "listener.json"), c); err != nil {
-		ln.Close()
-		return err
+	if c != a.peer.configuration {
+		if err = a.savePeerListener(c); err != nil {
+			ln.Close()
+			return err
+		}
 	}
 	server := &http.Server{Handler: a.peer.server, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
-	old := a.peer.http
+	a.peer.listener = ln
 	a.peer.http, a.peer.listen, a.peer.address = server, c.Listen, "http://"+c.Listen
 	a.peer.configuration, a.peer.configurationErr = c, nil
 	go func() {
 		if err := server.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			a.peer.mu.Lock()
 			if a.peer.http == server {
-				a.peer.http = nil
+				a.peer.http, a.peer.listener = nil, nil
 				a.peer.configurationErr = errors.New("worker_listener_unavailable")
 			}
 			a.peer.mu.Unlock()
 		}
 	}()
-	if old != nil {
-		_ = old.Close()
-	}
 	return nil
 }
 
@@ -117,6 +192,6 @@ func peerNetworkAddresses(listen string) []string {
 	slices.Sort(addresses)
 	addresses = slices.Compact(addresses)
 	// No network interface: loopback still works with an externally prepared
-	// tunnel. The UI explicitly labels it; it is never claimed cross-machine.
+	// tunnel.
 	return append(addresses, "http://127.0.0.1:"+port)
 }

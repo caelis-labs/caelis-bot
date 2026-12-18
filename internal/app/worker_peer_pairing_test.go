@@ -18,7 +18,10 @@ import (
 func TestPeerOnlyListenerAcceptsRequestsWithoutOpeningWorkerExecution(t *testing.T) {
 	a, _ := fixtureApp(t, newTestEngine(), Host{})
 	a.peer.server.ConfigureReadiness(nil)
-	a.WorkerPeerHandler(http.NotFoundHandler(), "http://127.0.0.1:29317")
+	a.peer.configuration = peerListenerConfig{Listen: "127.0.0.1:0", Dedicated: true}
+	if err := a.SetWorkerReception(true); err != nil {
+		t.Fatal(err)
+	}
 	if err := a.startWorkerPeer(); err != nil {
 		t.Fatal(err)
 	}
@@ -55,6 +58,15 @@ func TestPeerOnlyListenerAcceptsRequestsWithoutOpeningWorkerExecution(t *testing
 	}
 	if len(a.WorkerSharing().Sources) != 1 {
 		t.Fatal("decision not persisted")
+	}
+	for _, on := range []bool{false, true} {
+		if err = a.SetWorkerReception(on); err != nil {
+			t.Fatal(err)
+		}
+		got := a.WorkerSharing()
+		if len(got.Sources) != 1 || got.Listening != on || got.Peer != v.Peer {
+			t.Fatal("lost original grant", got)
+		}
 	}
 }
 
@@ -102,6 +114,9 @@ func TestBrokenPeerRegistryLeavesLocalApplicationAvailable(t *testing.T) {
 func TestRefreshPeerRetriesListenerWithoutReplacingIdentityOrOpeningOwner(t *testing.T) {
 	a, _ := fixtureApp(t, newTestEngine(), Host{})
 	identity := a.WorkerSharing().Peer
+	if err := a.savePeerListener(peerListenerConfig{Listen: "127.0.0.1:0", Dedicated: true, Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
 	a.peer.mu.Lock()
 	a.peer.configurationErr = errors.New("temporary")
 	a.peer.mu.Unlock()
@@ -164,7 +179,7 @@ func TestUnsupportedRegistryIsNotMigratedAndRefreshCannotDiscardIt(t *testing.T)
 		t.Fatal(err)
 	}
 	got := a.RefreshWorkerSharing(t.Context())
-	if got.Peer != "restored-original" || !got.Listening || got.Issue != "" {
+	if got.Peer != "restored-original" || got.Listening || got.Issue != "" {
 		t.Fatal("restored original registry not reloaded", got)
 	}
 }
@@ -190,5 +205,92 @@ func TestClosedPeerRejectsCapturedHandlerAndLateFactory(t *testing.T) {
 	}
 	if len(a.peer.owners) != 0 {
 		t.Fatal("late native owner recreated")
+	}
+}
+
+func TestWorkerReceptionRequiresOptInAcrossRestarts(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	path := filepath.Join(a.root, "WorkerPeers", "listener.json")
+	if err := a.startWorkerPeer(); err != nil || a.peer.http != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(`{"dedicated":true,"listen":"127.0.0.1:0","address":"http://127.0.0.1:9317"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.closeWorkerPeer(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.configureWorkerPeer(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.startWorkerPeer(); err != nil {
+		t.Fatal(err)
+	}
+	initial := a.RefreshWorkerSharing(t.Context())
+	if initial.Enabled || initial.Listening || initial.Issue != "" || a.peer.http != nil {
+		t.Fatal(initial)
+	}
+	if err := a.SetWorkerReception(true); err != nil {
+		t.Fatal(err)
+	}
+	v := a.WorkerSharing()
+	if !v.Enabled || !v.Listening || v.Peer != initial.Peer {
+		t.Fatal(v)
+	}
+	if err := a.closeWorkerPeer(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.configureWorkerPeer(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.startWorkerPeer(); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.WorkerSharing(); !got.Listening || got.Peer != v.Peer {
+		t.Fatal(got)
+	}
+	if err := a.SetWorkerReception(false); err != nil {
+		t.Fatal(err)
+	}
+	if got := a.RefreshWorkerSharing(t.Context()); got.Enabled || got.Listening || got.Peer != v.Peer {
+		t.Fatal(got)
+	}
+	ln, err := net.Listen("tcp", v.Listen)
+	if err != nil {
+		t.Fatal("socket not released", err)
+	}
+	defer ln.Close()
+	if err = a.SetWorkerReception(true); err == nil || a.WorkerSharing().Enabled {
+		t.Fatal("failed bind committed")
+	}
+	if err = os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ln.Close()
+	if err = a.SetWorkerReception(true); err == nil || a.WorkerSharing().Listening {
+		t.Fatal("failed save exposed listener")
+	}
+}
+
+func TestMountedWorkerReceptionDoesNotBindOrBypassAuthentication(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	h := a.WorkerPeerHandler(http.NotFoundHandler(), "http://127.0.0.1:3344")
+	for i, on := range []bool{false, true, false} {
+		if i > 0 {
+			if err := a.SetWorkerReception(on); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if got := a.WorkerSharing(); got.Listening != on || a.peer.http != nil {
+			t.Fatal(got)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, httptest.NewRequest("POST", workerpeer.Prefix+"pair", nil))
+		if !on && w.Code != 404 || on && (w.Code == 404 || w.Code < 400) {
+			t.Fatal(on, w.Code)
+		}
 	}
 }

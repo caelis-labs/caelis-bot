@@ -43,7 +43,9 @@ func Installation(target, identity string) (string, error) {
 	if e := safeDirectory(target); e != nil {
 		return "", e
 	}
-	if p, e := readPortable(filepath.Join(target, "portable.json")); e == nil && p.Identity == identity {
+	if portable, err := PortablePackage(target, identity); err != nil {
+		return "", err
+	} else if portable {
 		return "zip", nil
 	}
 	data, e := os.ReadFile(filepath.Join(target, "installation.ini"))
@@ -380,7 +382,7 @@ func apply(p Plan, m Manifest, work string) error {
 		if e = ReplacePortable(p.Target, filepath.Join(localWork, "extracted"), filepath.Join(localWork, "backup"), p.Identity, m.Version); e != nil {
 			return e
 		}
-		// Successful replacement leaves the durable receipt in AppData. Keep
+		// Successful replacement leaves the durable receipt in the selected profile. Keep
 		// backups until post-install verification below has also succeeded.
 		work = localWork
 	}

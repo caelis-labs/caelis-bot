@@ -64,6 +64,9 @@ func Find(path string, loc ...i18n.Locale) (string, error) {
 		// A damaged app must not silently fall back to an unrelated global CLI.
 		return Find(p, l)
 	}
+	if runtime.GOOS == "windows" && os.Getenv("CAELIS_BOT_PORTABLE_ROOT") != "" {
+		return "", errors.New(text(l, "host.caelisNotFoundInstallOrSelect"))
+	}
 	if p, e := exec.LookPath("caelis"); e == nil {
 		return filepath.Abs(p)
 	}

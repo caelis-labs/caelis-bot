@@ -63,10 +63,20 @@ func TestPortableUpdatePreservesForeignFilesAndRefusesChangedOwnedFiles(t *testi
 	os.Mkdir(stage, 0700)
 	portableFixture(t, target, "1.0.0", map[string][]byte{"Resources/obsolete.txt": []byte("old")})
 	portableFixture(t, stage, "1.0.1", nil)
+	if err := os.Mkdir(filepath.Join(target, "Data"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	private := filepath.Join(target, "Data", "profile")
+	if err := os.WriteFile(private, []byte("preserve"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	canary := filepath.Join(target, "user-note.txt")
 	os.WriteFile(canary, []byte("keep"), 0600)
 	if e := ReplacePortable(target, stage, filepath.Join(base, "backup"), "dev.caelis.bot.preview", "1.0.1"); e != nil {
 		t.Fatal(e)
+	}
+	if b, err := os.ReadFile(private); err != nil || string(b) != "preserve" {
+		t.Fatal("Data changed", err)
 	}
 	if b, _ := os.ReadFile(canary); string(b) != "keep" {
 		t.Fatal("foreign data changed")
@@ -86,7 +96,7 @@ func TestPortableUpdatePreservesForeignFilesAndRefusesChangedOwnedFiles(t *testi
 	}
 }
 func TestZIPRejectsTraversalDevicesAndCaseAliases(t *testing.T) {
-	for _, name := range []string{"../canary", "/absolute", "C:/canary", "Resources\\foo", "Resources/CON.txt", "file. ", "nested/../escape"} {
+	for _, name := range []string{"DATA", "DaTa/Notebook/private", "../canary", "/absolute", "C:/canary", "Resources\\foo", "Resources/CON.txt", "file. ", "nested/../escape"} {
 		t.Run(name, func(t *testing.T) {
 			var b bytes.Buffer
 			z := zip.NewWriter(&b)
@@ -112,5 +122,31 @@ func TestZIPRejectsTraversalDevicesAndCaseAliases(t *testing.T) {
 	os.WriteFile(path, b.Bytes(), 0600)
 	if _, e := Unpack(path, filepath.Join(base, "out"), "dev.caelis.bot.preview", "1.0.1"); e == nil {
 		t.Fatal("case alias accepted")
+	}
+}
+
+func TestPortableOwnershipCannotFallThroughOrClaimData(t *testing.T) {
+	dir := portableTempDir(t)
+	const id = "dev.caelis.bot.preview"
+	if ok, err := PortablePackage(dir, id); ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	portableFixture(t, dir, "1.0.0", nil)
+	if ok, err := PortablePackage(dir, id); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if _, err := PortablePackage(dir, "dev.caelis.bot"); err == nil {
+		t.Fatal("accepted wrong channel")
+	}
+	if err := os.WriteFile(filepath.Join(dir, "installation.ini"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PortablePackage(dir, id); err == nil {
+		t.Fatal("accepted mixed package")
+	}
+	for _, name := range []string{"Data", "data/profile", "DaTa/Logs/file"} {
+		if safeName(name) {
+			t.Fatal("package claimed", name)
+		}
 	}
 }

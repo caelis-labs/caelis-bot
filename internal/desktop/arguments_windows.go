@@ -15,6 +15,11 @@ func customInstanceProfile(root string) bool {
 
 // Fixed protocol activation never interprets notification content as commands.
 func HandleNativeArguments(args []string) (bool, error) {
+	if len(args) > 0 && (args[0] == "--notification-chat" || args[0] == "--unregister-notifications") && !currentWindowsShellIntegration() {
+		// A stale protocol handler must not select an installation profile
+		// or modify the account's shell integration from a portable ZIP.
+		return true, os.ErrPermission
+	}
 	if root, handled, err := windowsnotifications.ParseActivation(args); handled {
 		if err != nil {
 			return true, err

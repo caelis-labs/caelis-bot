@@ -32,3 +32,17 @@ test('Windows entrypoint check links both apps and rejects compile errors in pac
   const check = readFileSync(new URL('./check-windows.ps1', import.meta.url), 'utf8');
   assert.match(check, /if \(\$NativeOnly\) \{\s+Invoke-BotCommand node script\/windows-check-build\.mjs\s+Invoke-BotCommand node script\/check-native-go\.mjs/);
 });
+
+test('neither Windows package may take ownership of a portable profile', async t => {
+  const {installerInventory} = await import('./windows-installer.mjs');
+  const dir = mkdtempSync(join(tmpdir(), 'bot-package-'));
+  t.after(() => rmSync(dir, {recursive: true, force: true}));
+  mkdirSync(join(dir, 'Resources'));
+  for (const file of ['caelis-bot.exe', 'build.json', 'Resources/LICENSE']) writeFileSync(join(dir, file), 'fixture');
+  assert.equal(installerInventory(dir).files.length, 3);
+  mkdirSync(join(dir, 'dAtA'));
+  assert.throws(() => installerInventory(dir), /Data is private/);
+  const result = spawnSync(process.execPath, ['script/windows-portable.mjs', dir, 'dev.caelis.bot', '0.37.1', join(dir, 'unexpected.zip')], {encoding: 'utf8'});
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, /Data is private/);
+});

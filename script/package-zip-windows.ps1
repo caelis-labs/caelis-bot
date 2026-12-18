@@ -2,6 +2,7 @@ param([switch]$SkipBuild,[switch]$ReplaceLocalDraft,[ValidateSet('development','
 . "$PSScriptRoot/windows-env.ps1"
 if(-not $SkipBuild){& "$PSScriptRoot/build-windows.ps1" -Channel $Channel -OutputDirectory $ApplicationDirectory}
 $taskApp=if($ApplicationDirectory){[IO.Path]::GetFullPath($ApplicationDirectory)}else{Join-Path $taskBotRoot "dist/windows-$Channel"}
+if(Get-ChildItem -LiteralPath $taskApp -Force | Where-Object { $_.Name -ieq 'Data' }){throw 'Refusing to stage private Data'}
 $taskBuild=Get-Content -Raw -LiteralPath (Join-Path $taskApp 'build.json')|ConvertFrom-Json
 if($taskBuild.channel -ne $Channel -or $taskBuild.platform -ne 'windows-amd64' -or (Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $taskApp 'caelis-bot.exe')).Hash.ToLowerInvariant() -ne $taskBuild.sha256){throw 'Build identity mismatch'}
 if($env:BOT_RELEASE_TAG -and ($taskBuild.dirty -or $taskBuild.version -ne $env:BOT_RELEASE_TAG.Substring(1))){throw 'Tagged packaging requires clean exact source'}

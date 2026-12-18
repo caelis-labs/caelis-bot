@@ -522,6 +522,7 @@ func TestWindowsCaptureSelectionOnlyAndReceiptGate(t *testing.T) {
 	if e := s.configureCapture(root); e != nil {
 		t.Fatal(e)
 	}
+	s.capture.preferences.Enabled = true
 	native := &windowsDriver{service: s}
 	native.capture = &windowsCapture{driver: native, drafts: map[string]*windowsCaptureDraft{}}
 	s.native = native
@@ -657,4 +658,23 @@ func TestWindowsCaptureIncludeBotControlsWindowHiding(t *testing.T) {
 	if !d.capture.shouldHideBotWindows() {
 		t.Fatal("includeBot=false should hide Bot presentation windows again")
 	}
+}
+
+func TestWindowsCaptureDisabledAndObsoleteWorkNeverDispatches(t *testing.T) {
+	d := &windowsDriver{}
+	c := &windowsCapture{driver: d}
+	d.capture = c
+	// No Wails app is installed. Disabled or obsolete work must return before dispatch.
+	c.schedulePrewarm()
+	c.prewarm(0)
+	c.enabled = true
+	first := c.generation
+	d.captureEnabled(false)
+	c.enabled = true
+	if c.admitWarmLocked(first) || !c.admitWarmLocked(c.generation) {
+		t.Fatal("stale renderer callback admitted")
+	}
+	c.prewarm(first)
+	c.driver.stopped.Store(true)
+	c.prewarm(c.generation)
 }

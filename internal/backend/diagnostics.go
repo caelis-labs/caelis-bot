@@ -48,7 +48,7 @@ func (s *Service) DiagnosticReport() ([]byte, error) {
 	}
 	if s.workerSharing != nil {
 		peer := s.workerSharing.WorkerSharing()
-		report["remoteReception"] = map[string]any{"listening": peer.Listening, "issue": diagnosticEnum(peer.Issue, "", "worker_peer_state_unavailable", "worker_peer_state_unsupported", "worker_peer_state_permission", "worker_listener_unavailable")}
+		report["remoteReception"] = map[string]any{"enabled": peer.Enabled, "listening": peer.Listening, "issue": diagnosticEnum(peer.Issue, "", "worker_peer_state_unavailable", "worker_peer_state_unsupported", "worker_peer_state_permission", "worker_listener_unavailable")}
 	}
 	if detail, ok := s.currentEngine().(api.DiagnosticSource); ok {
 		report["backend"] = detail.DiagnosticStatus()

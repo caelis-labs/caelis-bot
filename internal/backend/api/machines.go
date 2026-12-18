@@ -57,6 +57,7 @@ type WorkerPairingRequests interface {
 	DecideWorkerPairing(context.Context, WorkerPairingDecision) error
 }
 type WorkerSharing struct {
+	Enabled   bool                   `json:"enabled"`
 	Issue     string                 `json:"issue,omitempty"`
 	Requests  []WorkerPairingRequest `json:"requests"`
 	Sources   []WorkerPeerSource     `json:"sources"`
@@ -68,6 +69,7 @@ type WorkerSharing struct {
 }
 
 type WorkerSharingController interface {
+	SetWorkerReception(bool) error
 	WorkerSharing() WorkerSharing
 	RevokeWorkerPeer(string) error
 }

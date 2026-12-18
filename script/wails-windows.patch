@@ -1,0 +1,261 @@
+--- a/pkg/application/application_options.go
++++ b/pkg/application/application_options.go
+@@ -279,5 +279,13 @@
+
+ // WindowsOptions contains options for Windows applications.
++// ObserveWindowsHost installs diagnostics and marks disposable auxiliary renderers.
++func (o *WindowsOptions) ObserveWindowsHost(report func(string, int, error), optional func(string) bool) {
++	o.reportHost = report
++	o.optionalWindow = optional
++}
++
+ type WindowsOptions struct {
++	reportHost     func(string, int, error)
++	optionalWindow func(string) bool
+
+ 	// Window class name
+--- a/pkg/application/application_windows.go
++++ b/pkg/application/application_windows.go
+@@ -236,7 +236,5 @@
+ 	}
+
+-	_ = m.runMainLoop()
+-
+-	return nil
++	return m.runMainLoop()
+ }
+
+@@ -302,5 +300,6 @@
+ 	// Reprocess and cache screens when display settings change
+ 	if hwnd == m.mainThreadWindowHWND {
+-		if msg == w32.WM_ENDSESSION || msg == w32.WM_DESTROY || msg == w32.WM_CLOSE {
++		if (msg == w32.WM_ENDSESSION && wParam != 0) || msg == w32.WM_DESTROY || msg == w32.WM_CLOSE {
++			reportWindowsHost(map[uint32]string{w32.WM_ENDSESSION: "wm_endsession", w32.WM_DESTROY: "wm_destroy", w32.WM_CLOSE: "wm_close"}[msg], 0, nil)
+ 			globalApplication.Quit()
+ 		}
+@@ -538,2 +537,8 @@
+ 	return
+ }
++
++func reportWindowsHost(event string, code int, err error) {
++	if report := globalApplication.options.Windows.reportHost; report != nil {
++		report(event, code, err)
++	}
++}
+--- a/pkg/application/mainthread_windows.go
++++ b/pkg/application/mainthread_windows.go
+@@ -4,4 +4,6 @@
+
+ import (
++	"errors"
++	"golang.org/x/sys/windows"
+ 	"runtime"
+ 	"sort"
+@@ -50,5 +52,5 @@
+ }
+
+-func (m *windowsApp) runMainLoop() int {
++func (m *windowsApp) runMainLoop() error {
+ 	runtime.LockOSThread()
+ 	defer runtime.UnlockOSThread()
+@@ -57,13 +59,23 @@
+ 	}
+
+-	msg := (*w32.MSG)(unsafe.Pointer(w32.GlobalAlloc(0, uint32(unsafe.Sizeof(w32.MSG{})))))
+-	defer w32.GlobalFree(w32.HGLOBAL(unsafe.Pointer(msg)))
+-
+-	for w32.GetMessage(msg, 0, 0, 0) != 0 {
++	// Preserve both the signed BOOL and the thread's original last-error.
++	getMessage := windows.NewLazySystemDLL("user32.dll").NewProc("GetMessageW")
++	msg := new(w32.MSG)
++	for {
++		result, _, err := getMessage.Call(uintptr(unsafe.Pointer(msg)), 0, 0, 0)
++		switch int32(result) {
++		case -1:
++			reportWindowsHost("get_message", 1, err)
++			return err
++		case 0:
++			reportWindowsHost("wm_quit", int(msg.WParam), nil)
++			if msg.WParam != 0 {
++				return errors.New("nonzero WM_QUIT")
++			}
++			return nil
++		}
+ 		w32.TranslateMessage(msg)
+ 		w32.DispatchMessage(msg)
+ 	}
+-
+-	return int(msg.WParam)
+ }
+
+--- a/pkg/application/webview_window_windows.go
++++ b/pkg/application/webview_window_windows.go
+@@ -501,5 +501,27 @@
+ }
+
++func (w *windowsWebviewWindow) optionalRenderer() bool {
++	optional := globalApplication.options.Windows.optionalWindow
++	return optional != nil && optional(w.parent.options.Name)
++}
++
++func (w *windowsWebviewWindow) discardRenderer(err error) {
++	reportWindowsHost("auxiliary_renderer", 0, err)
++	w.destroy()
++	globalApplication.Window.Remove(w.parent.ID())
++}
++
+ func (w *windowsWebviewWindow) run() {
++	// The inner InvokeSync recovers before the calling goroutine can.
++	if w.optionalRenderer() {
++		defer func() {
++			if recover() != nil {
++				if w.chromium != nil {
++					w.chromium.Close()
++				}
++				w.discardRenderer(errors.New("auxiliary renderer startup panic"))
++			}
++		}()
++	}
+
+ 	options := w.parent.options
+@@ -601,4 +623,8 @@
+
+ 	if w.hwnd == 0 {
++		if w.optionalRenderer() {
++			w.discardRenderer(errors.New("create window"))
++			return
++		}
+ 		globalApplication.fatal("unable to create window")
+ 	}
+@@ -618,5 +644,9 @@
+ 	}
+
+-	if !w.setupChromium(false) {
++	if !w.setupChromium(w.optionalRenderer()) {
++		if w.optionalRenderer() {
++			w.discardRenderer(errors.New("controller unavailable"))
++			return
++		}
+ 		globalApplication.fatal("unable to initialise WebView2 for window %q", options.Title)
+ 		return
+@@ -2498,4 +2528,10 @@
+ 		err = reqHeaders.SetHeader(assetserver.HeaderUserAgent, useragent)
+ 		if err != nil {
++			if w.optionalRenderer() {
++				reqHeaders.Release()
++				reportWindowsHost("auxiliary_request", 0, err)
++				w.parent.Close()
++				return
++			}
+ 			globalApplication.fatal("error setting UserAgent header: %w", err)
+ 		}
+@@ -2505,4 +2541,10 @@
+ 		)
+ 		if err != nil {
++			if w.optionalRenderer() {
++				reqHeaders.Release()
++				reportWindowsHost("auxiliary_request", 0, err)
++				w.parent.Close()
++				return
++			}
+ 			globalApplication.fatal("error setting WindowId header: %w", err)
+ 		}
+@@ -2564,5 +2606,5 @@
+ 		return false
+ 	}
+-	globalApplication.error("webview2: controller recovery configuration failed: %v", err)
++	reportWindowsHost("renderer_config", 0, err)
+ 	return false
+ }
+@@ -2583,5 +2625,5 @@
+ 	)
+ 	if err != nil {
+-		globalApplication.error("error getting WebView2 version: %w", err)
++		reportWindowsHost("webview_version", 0, err)
+ 		return false
+ 	}
+@@ -2592,6 +2634,5 @@
+ 	appOpts := globalApplication.options.Windows
+
+-	// We disable this by default. Can be overridden with the `EnableFraudulentWebsiteWarnings` option
+-	disabledFeatures := append([]string{"msSmartScreenProtection"}, appOpts.DisabledFeatures...)
++	disabledFeatures := appOpts.DisabledFeatures
+
+ 	if len(disabledFeatures) > 0 {
+@@ -2616,5 +2657,9 @@
+ 	// Apply the cross-platform Permissions map first; the WebView2-specific
+ 	// Windows.Permissions map below can override individual kinds.
+-	hasPermissionPolicy := len(w.parent.options.Permissions) > 0 || len(opts.Permissions) > 0
++	// Bot uses native clipboard, capture and notifications. Renderers
++	// need no ambient access to the user's devices or clipboard.
++	for _, kind := range []PermissionType{PermissionMicrophone, PermissionCamera, PermissionGeolocation, PermissionNotifications, PermissionClipboardRead} {
++		chromium.SetPermission(crossPermissionToWebView2Kind(kind), edge.CoreWebView2PermissionStateDeny)
++	}
+ 	for permission, state := range w.parent.options.Permissions {
+ 		chromium.SetPermission(crossPermissionToWebView2Kind(permission),
+@@ -2639,10 +2684,9 @@
+ 	chromium.ProcessFailedCallback = w.processFailed
+
+-	if recovering {
+-		if err := chromium.EmbedWithError(w.hwnd); err != nil {
+-			globalApplication.error("webview2: controller recovery failed: %v", err)
+-			return false
+-		}
+-	} else if !chromium.Embed(w.hwnd) {
++	if err := chromium.EmbedWithError(w.hwnd); err != nil {
++		reportWindowsHost("renderer_embed", 0, err)
++		if !recovering {
++			globalApplication.handleFatalError(err)
++		}
+ 		return false
+ 	}
+@@ -2812,13 +2856,5 @@
+ 	}
+
+-	// WebView2's PermissionRequested handler checks the global permission
+-	// before the per-kind map, so the blanket "allow all" must only be set
+-	// when no per-kind policy is configured — otherwise it would override the
+-	// Permissions map and a configured PermissionDeny would be ignored. When a
+-	// policy is present, unset kinds fall through to PermissionDefault (the
+-	// platform's native prompt).
+-	if !hasPermissionPolicy {
+-		chromium.SetGlobalPermission(edge.CoreWebView2PermissionStateAllow)
+-	}
++	// Unlisted kinds retain WebView2 defaults. Never grant a blanket permission.
+ 	if err := chromium.AddWebResourceRequestedFilterWithError("*", edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL); err != nil {
+ 		return w.setupChromiumConfigError(recovering, err)
+@@ -2856,4 +2892,9 @@
+ 		startURL, err := assetserver.GetStartURL(w.parent.options.URL)
+ 		if err != nil {
++			if w.optionalRenderer() {
++				reportWindowsHost("auxiliary_navigation", 0, err)
++				w.parent.Close()
++				return
++			}
+ 			globalApplication.handleFatalError(err)
+ 		}
+@@ -2934,8 +2975,18 @@
+ 	err := w.chromium.Hide()
+ 	if err != nil {
++		if w.optionalRenderer() {
++			reportWindowsHost("auxiliary_visibility", 0, err)
++			w.parent.Close()
++			return
++		}
+ 		globalApplication.handleFatalError(err)
+ 	}
+ 	err = w.chromium.Show()
+ 	if err != nil {
++		if w.optionalRenderer() {
++			reportWindowsHost("auxiliary_visibility", 0, err)
++			w.parent.Close()
++			return
++		}
+ 		globalApplication.handleFatalError(err)
+ 	}
+@@ -3360,4 +3411,5 @@
+ 	}
+ 	kind, err := args.GetProcessFailedKind()
++	reportWindowsHost("webview_process_failed", int(kind), err)
+ 	if err != nil {
+ 		globalApplication.error("webview2: process failed and failure kind unavailable: %v", err)

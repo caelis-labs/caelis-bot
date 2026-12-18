@@ -8,6 +8,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ func TestCaptureNativeDeliveryCannotHoldProductState(t *testing.T) {
 			if err := s.configureCapture(filepath.Join(t.TempDir(), "Captures")); err != nil {
 				t.Fatal(err)
 			}
+			s.capture.preferences.Enabled = true
 			entered, release, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			d := &captureBoundaryProbe{notify: func() { close(entered); <-release }}
 			s.native = d
@@ -97,7 +99,15 @@ func captureFixture(t *testing.T) (*Service, *captureFake, string) {
 		t.Fatal(err)
 	}
 	d := &captureFake{fakeDriver: fakeDriver{displays: []Rect{{0, 0, 1440, 900}}}}
+	if s.capture.preferences.Enabled != (runtime.GOOS != "windows") {
+		t.Fatal("unexpected capture default")
+	}
 	s.start(d)
+	if !s.CapturePreferences().Enabled {
+		if _, err := s.SetCaptureEnabled(true); err != nil {
+			t.Fatal(err)
+		}
+	}
 	id := "capture-fixture-1"
 	dir := filepath.Join(root, id)
 	if err := os.Mkdir(dir, 0700); err != nil {
@@ -144,7 +154,7 @@ func TestCaptureDefaultsAndShortcutCollisions(t *testing.T) {
 func TestCaptureFeatureGatePersistsAndRetainsHistory(t *testing.T) {
 	s, d, id := captureFixture(t)
 	if !s.CapturePreferences().Enabled {
-		t.Fatal("new install should be enabled")
+		t.Fatal("fixture did not enable capture")
 	}
 	s.CaptureScreen()
 	s.PasteImage()
@@ -256,7 +266,7 @@ func TestCaptureLegacyPreferenceRetainsEnablement(t *testing.T) {
 	if err := restored.configureCapture(s.capture.root); err != nil {
 		t.Fatal(err)
 	}
-	if !restored.CapturePreferences().Enabled || restored.CapturePreferences().IncludeBot {
+	if restored.CapturePreferences().Enabled != (runtime.GOOS != "windows") || restored.CapturePreferences().IncludeBot {
 		t.Fatal("legacy preference changed", restored.CapturePreferences())
 	}
 }
@@ -596,7 +606,7 @@ func TestCaptureIgnoresRetiredPreferencesAndFailsClosed(t *testing.T) {
 			t.Fatal(err)
 		}
 		preferences := restored.CapturePreferences()
-		if preferences.Enabled == strings.Contains(old, `"enabled":false`) {
+		if preferences.Enabled != (runtime.GOOS != "windows" && !strings.Contains(old, `"enabled":false`)) {
 			t.Fatal("feature gate changed", preferences)
 		}
 		data, _ := json.Marshal(preferences)
