@@ -39,6 +39,31 @@ if ($PinnedHost) {
     $pin = Get-Content -Raw -LiteralPath (Join-Path $bundle.FullName 'Resources/Caelis-Runtime.json') | ConvertFrom-Json
     Write-Host "Verified Windows Core $($pin.version) at $($pin.commit)"
     $env:CAELIS_BOT_TEST_BINARY = Join-Path $bundle.FullName 'Helpers/caelis.exe'
+    # A development contract has no corresponding release binary yet. Keep
+    # the verified release intact and run the same cases on its pinned peer.
+    Invoke-BotCommand node script/check-caelis-protocol.mjs
+    $contract = Get-Content -Raw -LiteralPath 'protocol/caelis/manifest.json' | ConvertFrom-Json
+    if ($contract.source) {
+      $commit = $contract.source.commit
+      $source = Join-Path $bundle.FullName 'source'
+      $env:CAELIS_BOT_TEST_BINARY = Join-Path $bundle.FullName 'caelis-dev.exe'
+      Invoke-BotCommand git init --quiet $source
+      Push-Location -LiteralPath $source
+      try {
+        Invoke-BotCommand git fetch --no-tags --depth=1 https://github.com/caelis-labs/caelis.git $commit
+        Invoke-BotCommand git -c core.autocrlf=false -c core.longpaths=true checkout --detach FETCH_HEAD
+        if ((git rev-parse HEAD) -cne $commit) { throw 'Unexpected Core source revision' }
+        if ((Get-FileHash -Algorithm SHA256 -LiteralPath 'api/control/v1/openapi.json').Hash -ne $contract.source.schemaSha256) {
+          throw 'Windows Core source does not match the development contract'
+        }
+        Invoke-BotCommand python scripts/prepare_builtin_dtw.py
+        Invoke-BotCommand python scripts/prepare_builtin_mxc.py
+        Invoke-BotCommand go build -o $env:CAELIS_BOT_TEST_BINARY ./cmd/caelis
+        Write-Host "Built Windows development Core at $commit"
+      } finally {
+        Pop-Location
+      }
+    }
     Invoke-RequiredGoTests -Packages './internal/backend/caelis' -Tests 'TestNativeIdleResidentRenewal' -Subtests @(
       'TestNativeIdleResidentRenewal/desktop'
       'TestNativeIdleResidentRenewal/telegram'

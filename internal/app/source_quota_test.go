@@ -168,15 +168,22 @@ func TestModelsListIncludesStructuredQuotaAndDoesNotBlockOrBreakSelection(t *tes
 	defer a.Close()
 
 	var codexQuotaCalls, agyQuotaCalls atomic.Int32
-	codexAccountType := "chatgpt"
+	// Resident restoration reads the adapter map concurrently after Start.
+	// Install the adapter once and switch only the simulated provider state.
+	var codexAccountType atomic.Value
+	codexAccountType.Store("chatgpt")
+	var codexQuotaFailure atomic.Bool
 	codexAdapter := a.setup.catalogAdapters["codex"]
 	codexAdapter.inspect = func(context.Context, api.RuntimeSettings) (api.SetupState, error) {
 		m := api.ModelOption{Model: "gpt-5.4", Name: "GPT-5.4", Default: true}
-		return api.SetupState{State: "ready", AccountType: codexAccountType, Models: []api.SetupChoice{{Value: m.Model, Label: m.Name, Parameters: &m}}}, nil
+		return api.SetupState{State: "ready", AccountType: codexAccountType.Load().(string), Models: []api.SetupChoice{{Value: m.Model, Label: m.Name, Parameters: &m}}}, nil
 	}
-	codexAdapter.quotaIdentity = func(api.RuntimeSettings) string { return "codex-acct-1:" + codexAccountType }
+	codexAdapter.quotaIdentity = func(api.RuntimeSettings) string { return "codex-acct-1:" + codexAccountType.Load().(string) }
 	codexAdapter.quota = func(context.Context, api.RuntimeSettings) (*api.ModelSourceQuota, error) {
 		codexQuotaCalls.Add(1)
+		if codexQuotaFailure.Load() {
+			return nil, errors.New("quota endpoint exploded")
+		}
 		return &api.ModelSourceQuota{
 			Source:     "codex",
 			Credits:    &api.QuotaCredits{Balance: "0"},
@@ -309,7 +316,7 @@ func TestModelsListIncludesStructuredQuotaAndDoesNotBlockOrBreakSelection(t *tes
 	}
 
 	// Switching Codex to apiKey omits quota and invalidates prior ChatGPT quota without affecting model listing or selection.
-	codexAccountType = "apiKey"
+	codexAccountType.Store("apiKey")
 	apiKeyList := a.companion.CallTool(t.Context(), "models", json.RawMessage(`{"request":{"type":"list","source":"codex"}}`))
 	if apiKeyList.IsError {
 		t.Fatalf("codex apiKey models list failed: %+v", apiKeyList)
@@ -321,10 +328,7 @@ func TestModelsListIncludesStructuredQuotaAndDoesNotBlockOrBreakSelection(t *tes
 	}
 
 	// Model selection still works cleanly even if quota probe errors.
-	codexAdapter.quota = func(context.Context, api.RuntimeSettings) (*api.ModelSourceQuota, error) {
-		return nil, errors.New("quota endpoint exploded")
-	}
-	a.setup.catalogAdapters["codex"] = codexAdapter
+	codexQuotaFailure.Store(true)
 	a.setup.quotas.Invalidate("codex")
 	models, err := a.Backend.SetupModels(t.Context(), "codex")
 	if err != nil || len(models) != 1 || models[0].Model != "gpt-5.4" {

@@ -411,7 +411,11 @@ tests without npm installation. Native Windows explicitly skips only the Web
 case that needs the Unix service. The built license check needs the full build.
 
 In GitHub Actions the native check also stages and verifies the pinned Windows
-Core release with `script/caelis-runtime.py`. For a manual run use a disposable
+Core release with `script/caelis-runtime.py`. When the protocol manifest has a
+development source, the check also builds that exact public Core commit in a
+temporary directory, verifies its schema and uses the resulting CLI for both
+renewal cases. A release contract uses the verified release CLI directly.
+For a manual run use a disposable
 Windows profile. The restricted-token backend can keep sandbox receipts in
 the Windows LocalAppData known folder even when the fixture sets `LOCALAPPDATA`.
 
