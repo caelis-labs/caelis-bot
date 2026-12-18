@@ -70,8 +70,8 @@ func (m *Manager) WorkerStartOutcome(id string) string {
 		if state.Task.ID != id || state.Task.Machine != machine || state.Runtime != runtime {
 			continue
 		}
-		for _, op := range []*api.WorkOperation{state.StartReceipt, state.InputReceipt} {
-			if op != nil && op.WorkOperationQuery == q {
+		for _, op := range state.InputReceiptList() {
+			if op.WorkOperationQuery == q {
 				if op.Pending {
 					return "pending"
 				}
@@ -168,9 +168,17 @@ func (m *Manager) ObserveTask(ctx context.Context, id string) (api.WorkObservati
 		m.mu.Lock()
 		r := m.state.Records[id]
 		if m.ownsExecution(r, v.State) {
-			if op := v.State.InputReceipt; op != nil && op.TaskID == id {
-				if rollback := r.applyInputReceipt(*op); rollback != nil {
-					if err := m.write(); err != nil {
+			var rollbacks []func()
+			for _, op := range v.State.InputReceiptList() {
+				if op.TaskID == id {
+					if rollback := r.applyInputReceipt(op); rollback != nil {
+						rollbacks = append(rollbacks, rollback)
+					}
+				}
+			}
+			if len(rollbacks) > 0 {
+				if err := m.write(); err != nil {
+					for _, rollback := range slices.Backward(rollbacks) {
 						rollback()
 					}
 				}

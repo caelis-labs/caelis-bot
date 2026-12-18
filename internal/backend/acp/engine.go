@@ -33,6 +33,7 @@ type operation struct {
 	Kind, Fingerprint, Outcome string
 	Source                     api.SystemSource
 	Turn, Terminal             string
+	V1Steer                    bool         `json:",omitempty"`
 	WorkspaceRules             bool         `json:",omitempty"`
 	MessageID                  v2.MessageId `json:",omitempty"`
 	Rejection                  string       `json:",omitempty"`
@@ -78,6 +79,8 @@ type turn struct {
 	id, request, source string
 	assistantSegment    int
 	stableFirstPrompt   bool
+	activityObserved    bool
+	v1Prompts           []*v1TurnPrompt
 	origins             []string
 	user                api.Item
 	done                chan struct{}
@@ -121,6 +124,7 @@ type connection struct {
 	config             []wire.SessionConfigOption
 
 	freshStableSession bool // consumed at the first prompt dispatch under engine.mu
+	v1SteerSupported   bool
 }
 
 type Engine struct {
@@ -223,8 +227,15 @@ func readSession(path string) (*session, error) {
 		s.lost = true
 		if s.Task.ID != "" {
 			s.Task.Status = "unknown"
-			if request := s.LastReceipt.ID; s.LastReceipt.Outcome == "unknown" && (s.Operations[request].Kind == "send" || s.Operations[request].Kind == "start") {
-				s.finishUnconfirmedInput(s.Operations[request].Turn, request, "unknown")
+			request := s.LastReceipt.ID
+			op := s.Operations[request]
+			if op.V1Steer {
+				if !s.turnHasAcceptedOperation(op.Turn) {
+					s.discardUnconfirmedOutput(op.Turn)
+				}
+				s.markUnresolvedRows(op.Turn)
+			} else if s.LastReceipt.Outcome == "unknown" && (op.Kind == "send" || op.Kind == "start") {
+				s.finishUnconfirmedInput(op.Turn, request, "unknown")
 			}
 		}
 	}
@@ -418,8 +429,17 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 				s.markRecoveringInput(id)
 			}
 		}
-		if !c.usingV2() && s.LastReceipt.Outcome == "unknown" {
-			s.markRecoveringInput(s.LastReceipt.ID)
+		if !c.usingV2() {
+			if s.LastReceipt.Outcome == "unknown" && s.LastReceipt.ID != "" {
+				s.markRecoveringInput(s.LastReceipt.ID)
+			}
+			if s.active != nil {
+				for _, p := range s.active.v1Prompts {
+					if s.Operations[p.request].Outcome == "unknown" {
+						s.markRecoveringInput(p.request)
+					}
+				}
+			}
 		}
 	}
 	if !resident && c.usingV2() && (workerInProgress || recoverWorker) {

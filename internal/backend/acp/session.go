@@ -29,13 +29,14 @@ type Agent struct {
 	AccountIdentity   func() string // Nonsecret identity for discovery observations.
 	// Workspace rules and project Skills are native to the official agy CLI.
 	nativeWorkspaceDiscovery bool
+	v1WorkerSteering         bool // opt in only for the registered AGY launcher, subject to handshake checks
 }
 
 func AntigravityAgent(binary string) Agent {
 	if binary == "" {
 		binary = "agy"
 	}
-	return Agent{ID: Antigravity, Name: "Antigravity", Command: binary, Args: []string{"acp"}, AccountIdentity: antigravityAccountIdentity, nativeWorkspaceDiscovery: true}
+	return Agent{ID: Antigravity, Name: "Antigravity", Command: binary, Args: []string{"acp"}, AccountIdentity: antigravityAccountIdentity, nativeWorkspaceDiscovery: true, v1WorkerSteering: true}
 }
 
 func (a Agent) binary() (string, error) {

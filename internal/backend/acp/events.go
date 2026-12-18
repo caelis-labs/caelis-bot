@@ -62,6 +62,7 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 	default:
 		return nil
 	}
+	t.activityObserved = true
 	// V1 updates identify a session, not a prompt. A fresh session has no
 	// earlier turn whose output can race its first prompt. On a reused or
 	// loaded session, only this prompt's RPC response can prove acceptance.
@@ -214,6 +215,10 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 			delete(s.approvals, i.card.ID)
 			s.retainPermissionResult(i.card, i.selected, written, accepted)
 			e.signal()
+		} else if c.v1SteerSupported {
+			// Elicitation remains a steering barrier through the response write.
+			delete(s.approvals, i.card.ID)
+			e.signal()
 		}
 		e.mu.Unlock()
 		i.written <- accepted
@@ -223,6 +228,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	}
 	answer := i.answer
 	s.approvals[i.card.ID] = i
+	i.turn.activityObserved = true
 	if i.turn.stableFirstPrompt {
 		_ = e.confirm(s, i.turn)
 	}
@@ -231,7 +237,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	defer func() {
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		if i.recordCard {
+		if i.recordCard || c.v1SteerSupported {
 			// The writer owns the terminal projection. The handler has returned,
 			// so the original option is no longer actionable even on cancellation.
 			i.answer = nil

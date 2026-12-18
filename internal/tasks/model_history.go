@@ -262,8 +262,8 @@ func (r *record) matchesConversation(current api.Task, v api.WorkState) bool {
 		return false
 	}
 	// Leave new or conflicting receipts to the normal reconciliation path.
-	for _, op := range []*api.WorkOperation{v.StartReceipt, v.InputReceipt} {
-		if op != nil && (r.RequestOutcomes[op.RequestID] != op.Outcome || r.RequestRejections[op.RequestID] != op.Rejection) {
+	for _, op := range v.InputReceiptList() {
+		if r.RequestOutcomes[op.RequestID] != op.Outcome || r.RequestRejections[op.RequestID] != op.Rejection {
 			return false
 		}
 	}

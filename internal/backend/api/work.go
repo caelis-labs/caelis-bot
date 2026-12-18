@@ -97,6 +97,8 @@ type WorkState struct {
 	// InputReceipt identifies the original prompt independently of execution status.
 	InputReceipt *WorkOperation `json:",omitempty"`
 	StartReceipt *WorkOperation `json:",omitempty"`
+	// InputReceipts holds additional input operations sharing this execution.
+	InputReceipts []WorkOperation `json:",omitempty"`
 	// LastActivityAt is Unix milliseconds from native activity or its live
 	// durable receipt. An owner without time evidence leaves it zero.
 	LastActivityAt int64 `json:",omitempty"`
@@ -150,11 +152,33 @@ type WorkState struct {
 // CurrentSteerToken is the common live gate for display and submission.
 // A cached execution identifier by itself never grants busy input.
 func (s WorkState) CurrentSteerToken() string {
-	if s.Activity != "active" || s.ExecutionKey == "" || s.Task.Status != "working" || s.Task.InputPending ||
-		s.StopRequested || s.StopPending || s.StopAcknowledged || s.InputReceipt != nil && s.InputReceipt.Outcome == "unknown" {
+	if s.Activity != "active" || s.ExecutionKey == "" || s.StopRequested || s.StopPending || s.StopAcknowledged {
+		return ""
+	}
+	// A session that also supports overlapping prompts can bind a new
+	// input while the previous RPC is live. Lost receipts never qualify.
+	concurrent := s.Task.CanPromptWhileActive && s.Task.Status == "running"
+	if !concurrent && (s.Task.Status != "working" || s.Task.InputPending) {
+		return ""
+	}
+	if op := s.InputReceipt; op != nil && op.Outcome == "unknown" && !(concurrent && op.Pending) {
 		return ""
 	}
 	return s.SteerToken
+}
+
+// InputReceiptList returns all input receipts carried by this observation,
+// including earlier prompts sharing the current execution.
+func (s WorkState) InputReceiptList() []WorkOperation {
+	out := make([]WorkOperation, 0, 2+len(s.InputReceipts))
+	if s.StartReceipt != nil {
+		out = append(out, *s.StartReceipt)
+	}
+	if s.InputReceipt != nil && (s.StartReceipt == nil || *s.StartReceipt != *s.InputReceipt) {
+		out = append(out, *s.InputReceipt)
+	}
+	out = append(out, s.InputReceipts...)
+	return out
 }
 
 // WorkTerminalProvider exposes an owned native target to the host, never a shell

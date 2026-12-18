@@ -251,6 +251,11 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	}()
 	prev, wasLost := s.savedSession, s.lost
 	t := &turn{id: string(c.id) + "/" + id, request: id, source: string(source), origins: origins, user: item, done: make(chan struct{}), cancelPermission: make(chan struct{}), draftDone: make(chan struct{})}
+	var initialV1 *v1TurnPrompt
+	if c.worker && c.v1SteerSupported {
+		initialV1 = &v1TurnPrompt{request: id, initial: true, inflight: true}
+		t.v1Prompts = []*v1TurnPrompt{initialV1}
+	}
 	t.seed = seed
 	t.tools = c.tools
 	s.active = t
@@ -313,24 +318,31 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 	err = req.Dispatch(dispatchCtx, wire.DispatchOptions{Abort: func(error) error { return c.close() }})
 	if err != nil {
 		preWrite := req.Abandon() == wire.RequestSubmissionNotStarted
-		e.settle(s, t, "", err, preWrite)
+		if initialV1 != nil {
+			e.settleV1Prompt(s, t, initialV1, "", err, preWrite)
+		} else {
+			e.settle(s, t, "", err, preWrite)
+		}
 		e.mu.Lock()
-		out := s.LastReceipt
+		out := api.Receipt{ID: id, Outcome: s.Operations[id].Outcome}
 		e.mu.Unlock()
 		return out, err
 	}
 	finishSettlement := e.trackPromptSettlement()
 	go func() {
 		reason, err := req.wait(e.life, c, t)
-		e.settle(s, t, reason, err, false)
+		if initialV1 != nil {
+			e.settleV1Prompt(s, t, initialV1, reason, err, false)
+		} else {
+			e.settle(s, t, reason, err, false)
+		}
 		finishSettlement()
 		if kind == "start" || kind == "send" {
 			e.trimAfterWorkerTurn()
 		}
 	}()
 	e.mu.Lock()
-	out := s.LastReceipt
-	out.Pending = s.receiptPendingLocked(id)
+	out := api.Receipt{ID: id, Outcome: s.Operations[id].Outcome, Pending: s.receiptPendingLocked(id)}
 	e.mu.Unlock()
 	return out, nil
 }
@@ -347,8 +359,12 @@ func (s *session) receiptPendingLocked(id string) bool {
 	if _, pending := s.draftPrompts[id]; pending {
 		return true
 	}
-	if s.active == nil || s.connection == nil || s.connection.rpc == nil || s.active.request != id ||
-		s.LastReceipt.ID != id || s.LastReceipt.Outcome != "unknown" {
+	if s.active == nil || s.connection == nil || s.connection.rpc == nil {
+		return false
+	}
+	matched := s.active.hasPendingV1Prompt(id) ||
+		s.active.request == id && s.LastReceipt.ID == id && s.LastReceipt.Outcome == "unknown"
+	if !matched {
 		return false
 	}
 	select {
@@ -371,10 +387,13 @@ func (e *Engine) ReadSubmissionReceipt(id string) api.Receipt {
 }
 
 func (e *Engine) accept(s *session, t *turn) {
-	if s.LastReceipt.Outcome == "accepted" {
+	if s.Operations[t.request].Outcome == "accepted" {
 		return
 	}
-	s.LastReceipt.Outcome = "accepted"
+	t.stableFirstPrompt = false
+	if s.LastReceipt.ID == t.request {
+		s.LastReceipt.Outcome = "accepted"
+	}
 	if t.seed.HandoffDigest != "" {
 		s.PendingSeed = &t.seed
 	}
@@ -416,14 +435,15 @@ func (e *Engine) accept(s *session, t *turn) {
 
 // Keep a receipt unconfirmed if the native acceptance cannot be persisted.
 func (e *Engine) confirm(s *session, t *turn) error {
-	if s.LastReceipt.Outcome == "accepted" {
+	if s.Operations[t.request].Outcome == "accepted" {
 		return nil
 	}
-	previous, operation := s.savedSession, s.Operations[t.request]
+	previous, operation, prevFirst := s.savedSession, s.Operations[t.request], t.stableFirstPrompt
 	e.accept(s, t)
 	if err := s.save(); err != nil {
 		s.savedSession = previous
 		s.Operations[t.request] = operation
+		t.stableFirstPrompt = prevFirst
 		return err
 	}
 	return nil
@@ -435,6 +455,11 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 		e.mu.Unlock()
 		return
 	}
+	e.settleLocked(s, t, reason, err, preWrite)
+}
+
+// Caller holds engine.mu. Releases it before finishing the tool connection.
+func (e *Engine) settleLocked(s *session, t *turn, reason wire.StopReason, err error, preWrite bool) {
 	defer close(t.done)
 	// A cancellation can be confirmed before the agent emitted any evidence
 	// that it inserted the user message.
@@ -473,13 +498,40 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 		s.finishUnconfirmedInput(t.id, t.request, s.LastReceipt.Outcome)
 		s.Task.Result = ""
 	}
+	e.finishTurnLocked(s, t, reason, err, s.LastReceipt.Outcome)
+	op := s.Operations[t.request]
+	op.Terminal = s.Phase
+	s.Operations[t.request] = op
+	if saveErr := s.save(); saveErr != nil {
+		s.LastReceipt.Outcome = priorOutcome
+		op.Outcome, op.Rejection, op.Terminal = priorOutcome, "", ""
+		s.Operations[t.request] = op
+		s.Phase = "unknown"
+		s.lost = true
+		if s.Task.ID != "" {
+			s.Task.Status, s.Task.Outcome = "unknown", priorOutcome
+		}
+		if priorOutcome == "unknown" {
+			s.finishUnconfirmedInput(t.id, t.request, priorOutcome)
+		}
+	}
+	e.signal()
+	tools := t.tools
+	e.mu.Unlock()
+	e.consumeSeed(s, tools)
+	if tools != nil && tools.FinishTurn != nil {
+		tools.FinishTurn()
+	}
+}
+
+// Caller holds engine.mu. The task outcome can differ from the last input.
+func (e *Engine) finishTurnLocked(s *session, t *turn, reason wire.StopReason, err error, outcome string) {
 	for i := range s.Items {
 		if s.Items[i].TurnKey == t.id && s.Items[i].Status == "running" {
 			s.Items[i].Status = s.Phase
-
 		}
 	}
-	if s.Task.ID != "" && s.Phase == "completed" && s.LastReceipt.Outcome == "accepted" {
+	if s.Task.ID != "" && s.Phase == "completed" && outcome == "accepted" {
 		markWorkerAnswer(s.Items, t.id)
 	}
 	for i := range s.Reports {
@@ -517,36 +569,13 @@ func (e *Engine) settle(s *session, t *turn, reason wire.StopReason, err error, 
 		}
 	}
 	if s.Task.ID != "" {
-		s.Task.Status, s.Task.Outcome = s.Phase, s.LastReceipt.Outcome
+		s.Task.Status, s.Task.Outcome = s.Phase, outcome
 		if s.Phase != "unknown" {
 			s.LastActivityAt = max(s.LastActivityAt, time.Now().UnixMilli())
 		}
 		if s.Phase == "failed" && reason != "" {
 			s.Task.Failure = &api.TaskFailure{Code: string(reason)}
 		}
-	}
-	op := s.Operations[t.request]
-	op.Terminal = s.Phase
-	s.Operations[t.request] = op
-	if saveErr := s.save(); saveErr != nil {
-		s.LastReceipt.Outcome = priorOutcome
-		op.Outcome, op.Rejection, op.Terminal = priorOutcome, "", ""
-		s.Operations[t.request] = op
-		s.Phase = "unknown"
-		s.lost = true
-		if s.Task.ID != "" {
-			s.Task.Status, s.Task.Outcome = "unknown", priorOutcome
-		}
-		if priorOutcome == "unknown" {
-			s.finishUnconfirmedInput(t.id, t.request, priorOutcome)
-		}
-	}
-	e.signal()
-	tools := t.tools
-	e.mu.Unlock()
-	e.consumeSeed(s, tools)
-	if tools != nil && tools.FinishTurn != nil {
-		tools.FinishTurn()
 	}
 }
 
@@ -617,10 +646,17 @@ func (e *Engine) interrupt(ctx context.Context, s *session, key string) error {
 
 // Only a confirmed end_turn closes the contiguous answer after the last
 // input or tool boundary. Never search past a tool for an earlier progress line.
+// A proven rejection does not create a new input boundary.
 func markWorkerAnswer(items []api.Item, turn string) {
 	for i := len(items) - 1; i >= 0; i-- {
 		item := &items[i]
-		if item.TurnKey != turn || item.Kind != "assistant" || item.Status != "completed" || item.AsyncCallID != "" {
+		if item.TurnKey != turn {
+			return
+		}
+		if item.Kind == "user" && item.Status == "rejected" {
+			continue
+		}
+		if item.Kind != "assistant" || item.Status != "completed" || item.AsyncCallID != "" {
 			return
 		}
 		if item.Text != "" || len(item.Artifacts) > 0 {

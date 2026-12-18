@@ -200,19 +200,36 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		task.Outcome = "rejected"
 		return task, rejectWork("native_rejected", "The original ACP Worker is active or its last result is uncertain. Read its original receipt.")
 	}
-	workspace, want := s.Workspace, s.Execution
-	e.mu.Unlock()
-	if err := e.open(ctx, s, workspace, want, false); err != nil {
-		task.Outcome = "rejected"
-		if errors.Is(err, errSessionNotRestorable) {
-			return task, &api.WorkMessageRejection{Code: "owner_unavailable", Cause: err}
-		}
-		return task, err
+	var target *turn
+	if s.active != nil && s.connection.v1SteerSupported {
+		target = s.active
 	}
-	defer e.trimIdleWorkers()
-	e.mu.Lock()
-	c := s.connection
+	if in.SteerToken != "" && (target == nil || in.SteerToken != s.v1SteerToken()) {
+		e.mu.Unlock()
+		task.Outcome = "rejected"
+		return task, rejectWork("worker_turn_changed", "The original ACP Worker turn is no longer active.")
+	}
+	workspace, want, c := s.Workspace, s.Execution, s.connection
 	e.mu.Unlock()
+	if target != nil {
+		// An active insertion must never launch or reload another child.
+		if err := api.ValidateTaskWorkspace(workspace); err != nil {
+			task.Outcome = "rejected"
+			return task, rejectWork("workspace_unavailable", "The original ACP Worker workspace is unavailable.")
+		}
+	} else {
+		if err := e.open(ctx, s, workspace, want, false); err != nil {
+			task.Outcome = "rejected"
+			if errors.Is(err, errSessionNotRestorable) {
+				return task, &api.WorkMessageRejection{Code: "owner_unavailable", Cause: err}
+			}
+			return task, err
+		}
+		defer e.trimIdleWorkers()
+		e.mu.Lock()
+		c = s.connection
+		e.mu.Unlock()
+	}
 	if c == nil {
 		task.Outcome = "rejected"
 		return task, rejectWork("native_rejected", "Original ACP Worker disconnected before input.")
@@ -227,7 +244,12 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		task.Outcome = "rejected"
 		return task, err
 	}
-	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks, api.ContextSeed{})
+	item := api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}
+	if target != nil {
+		receipt, err := e.dispatchV1WorkerSteer(ctx, s, c, target, fp, item, blocks)
+		return e.workerDispatchResult(s, receipt, err)
+	}
+	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, item, blocks, api.ContextSeed{})
 	return e.workerDispatchResult(s, receipt, err)
 }
 
@@ -281,15 +303,19 @@ func (s *session) unknownDraftWorkerState() bool {
 // Caller holds engine.mu.
 func (s *session) canPromptWhileActive() bool {
 	c := s.connection
-	if c == nil || !c.usingV2() || s.recovering || s.lost || s.unknownDraftWorkerState() || s.active != nil && s.active.stopSent {
+	if c == nil || c.rpc == nil || s.recovering || s.lost || s.unknownDraftWorkerState() ||
+		s.active != nil && s.active.stopSent {
 		return false
 	}
 	select {
 	case <-c.rpc.Done():
 		return false
 	default:
+	}
+	if c.usingV2() {
 		return true
 	}
+	return s.canSteerV1ActiveLocked()
 }
 
 func (e *Engine) workerState(s *session) api.WorkState {
@@ -305,6 +331,9 @@ func (e *Engine) workerState(s *session) api.WorkState {
 	v := api.WorkState{Runtime: e.options.Agent.ID, Task: s.Task, LastActivityAt: s.LastActivityAt, OriginalPrompt: s.Prompt, TurnKey: s.Turn, ExecutionKey: s.Turn, StopExecutionKey: s.workerStopKey(), Activity: activity, StopRequested: s.active != nil && s.active.stopSent, StopPending: s.active != nil && s.active.stopSent, StopResolution: s.StopResolution, StopAcknowledged: s.StopConfirmed}
 	v.UnboundStart = s.Session == "" && s.StartRequest != ""
 	v.Task.CanPromptWhileActive = canPromptWhileActive
+	if canPromptWhileActive && s.connection.v1SteerSupported {
+		v.SteerToken = s.v1SteerToken()
+	}
 	for _, p := range s.approvals {
 		card := p.card
 		if s.canDecide(p) && card.TaskID == s.Task.ID && card.TurnKey == s.Turn &&
@@ -325,6 +354,19 @@ func (e *Engine) workerState(s *session) api.WorkState {
 	if id := s.StartRequest; id != "" {
 		op := s.Operations[id]
 		v.StartReceipt = new(workerOperation(s, api.WorkOperationQuery{TaskID: s.Task.ID, RequestID: id, Kind: op.Kind, Fingerprint: op.Fingerprint}, op))
+	}
+	if s.Turn != "" && s.Operations[s.LastReceipt.ID].V1Steer {
+		var extra []api.WorkOperation
+		for id, op := range s.Operations {
+			if id == "" || id == s.StartRequest || id == s.LastReceipt.ID || op.Turn != s.Turn || (op.Kind != "send" && op.Kind != "start") {
+				continue
+			}
+			extra = append(extra, workerOperation(s, api.WorkOperationQuery{TaskID: s.Task.ID, RequestID: id, Kind: op.Kind, Fingerprint: op.Fingerprint}, op))
+		}
+		if len(extra) > 0 {
+			slices.SortFunc(extra, func(a, b api.WorkOperation) int { return strings.Compare(a.RequestID, b.RequestID) })
+			v.InputReceipts = extra
+		}
 	}
 	return v
 }

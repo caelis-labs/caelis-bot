@@ -167,9 +167,13 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	if err != nil {
 		return out, err
 	}
-	if receipt := v.State.InputReceipt; out.FollowupReceipt == nil && out.PendingFollowup != "" && receipt != nil &&
-		receipt.TaskID == id && receipt.RequestID == out.PendingFollowup && receipt.Kind == "send" && receipt.Outcome == "unknown" {
-		out.FollowupReceipt = &api.Receipt{ID: receipt.RequestID, Outcome: "unknown", Pending: receipt.Pending}
+	if out.FollowupReceipt == nil && out.PendingFollowup != "" {
+		for _, receipt := range v.State.InputReceiptList() {
+			if receipt.TaskID == id && receipt.RequestID == out.PendingFollowup && receipt.Kind == "send" && receipt.Outcome == "unknown" {
+				out.FollowupReceipt = &api.Receipt{ID: receipt.RequestID, Outcome: "unknown", Pending: receipt.Pending}
+				break
+			}
+		}
 	}
 	if out.FollowupReceipt == nil && out.PendingFollowup != "" {
 		out.FollowupReceipt = new(workerTaskReceipt(ctx, controls, id, out.PendingFollowup))
@@ -190,11 +194,11 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	idle := v.State.Activity == "idle" &&
 		!slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
 	ready := v.Owner.Observe && !v.State.StopPending && !hasPendingWorkerQuestion(out.Questions)
-	if ready && v.Owner.Reconcile && out.PendingFollowup == "" && v.State.Task.StatusCurrent &&
+	if ready && v.Owner.Reconcile && (out.PendingFollowup == "" || out.Task.CanPromptWhileActive) && v.State.Task.StatusCurrent &&
 		!slices.ContainsFunc(out.Approvals, blocksWorkerSteer) {
 		out.SteerToken = v.State.CurrentSteerToken()
 	}
-	out.CanContinue = ready && (out.Task.CanPromptWhileActive || out.PendingFollowup == "" && idle || out.SteerToken != "")
+	out.CanContinue = ready && (out.Task.CanPromptWhileActive && v.State.SteerToken == "" || out.PendingFollowup == "" && idle || out.SteerToken != "")
 	if v.Owner.Reconcile {
 		out.StopToken = api.WorkerStopToken(v.State)
 	}

@@ -144,7 +144,7 @@ func (m *Manager) needsDockAttention(r *record, v *api.WorkState) bool {
 		return true
 	}
 	return v.Activity == "active" || v.StopPending || v.Task.InputPending || v.Task.AwaitingInput ||
-		v.InputReceipt != nil && v.InputReceipt.Pending || v.StartReceipt != nil && v.StartReceipt.Pending ||
+		slices.ContainsFunc(v.InputReceiptList(), func(op api.WorkOperation) bool { return op.Pending }) ||
 		v.PendingUserApprovals > 0 || r.waitingForExecution(*v)
 }
 
