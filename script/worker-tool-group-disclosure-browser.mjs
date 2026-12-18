@@ -1,14 +1,14 @@
 // Playwright UI regression for Worker tool-group auto-disclosure:
 // per-group running auto-expand, settled (completed/failed/cancelled) auto-collapse,
 // concurrent tool stability, manual toggle preservation across same-status streaming,
-// nested detail inspection pinning, no flicker, and scroll anchor stability.
+// nested details, successive command runs, incremental updates, no flicker, and scroll anchor stability.
 // Run against script/input-menu-preview.mjs via Playwright.
 async page=>{
  const base=new URL(page.url()).origin,errors=[];
  const check=(ok,message)=>{if(!ok)throw Error(message)};
  page.on('pageerror',error=>errors.push(error.message));
 
- const row=(id,turnKey,kind,text,extra={})=>({id,historyId:id,turnKey,kind,text,status:'completed',artifacts:[],...extra});
+ const row=(id,turnKey,kind,text,extra={})=>({id:'row-'+id,historyId:id,turnKey,kind,text,status:'completed',artifacts:[],...extra});
  const reply=(id,turn,text,workerPhase='commentary',extra={})=>row(id,turn,'assistant',text,{workerPhase,...extra});
  const tool=(id,turn,kind,title,output,status='completed',extra={})=>row(id,turn,'tool',output,{
   status,
@@ -16,8 +16,8 @@ async page=>{
   ...extra,
  });
  const cmd=(id,turn,command,output,status='completed')=>row(id,turn,'activity',output,{
-  status,
-  workerTool:{kind:'execute',title:command,command,output,exitCode:status==='completed'?0:status==='failed'?1:undefined},
+  status,activity:{kind:'execute'},
+  workerTool:{kind:'execute',title:command,command,exitCode:status==='completed'?0:status==='failed'?1:undefined},
  });
  const filler=Array.from({length:40},(_,i)=>`第 ${i+1} 段核对记录：用于验证上方工具组自动折叠时，当前阅读锚点保持稳定不发生滚动跳动。`).join('\n\n');
 
@@ -90,14 +90,13 @@ async page=>{
   tool('e-o1','turn-2','other','mcp__slow','cancelled','cancelled',{activity:{kind:'tool',target:'mcp__slow'}}),
  ];
 
- const groupFRunning=[
-  reply('t2-pF','turn-2','阶段 F：验证展开内部工具详情后完成不收起。'),
-  cmd('f-e1','turn-2','echo first-command','first output line','completed'),
-  cmd('f-e2','turn-2','echo second-command','running','inProgress'),
- ];
- const groupFDone=[
-  ...groupFRunning.slice(0,2),
-  cmd('f-e2','turn-2','echo second-command','second output line','completed'),
+ // The native turn stays active while adjacent commands settle and more arrive.
+ const commands=(count,running)=>[
+  reply('t2-pF','turn-2','阶段 F：连续追加命令。'),
+  ...Array.from({length:count},(_,i)=>{
+   const active=running&&i===count-1;
+   return cmd('f-e'+(i+1),'turn-2','echo '+(i+1),active?'running':'done',active?'inProgress':'completed');
+  }),
  ];
 
  const tallGroupRunning=[
@@ -117,7 +116,8 @@ async page=>{
  ];
 
  const baseTurn2=[row('t2-in','turn-2','user','执行完整工具组验证。'),...groupA];
- const throughF=[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed,...groupECancelled,...groupFDone];
+ const throughE=[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed,...groupECancelled];
+ const throughF=[...throughE,...commands(6,false)];
  const stageDefs=[
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBRunning]},
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBPartial]},
@@ -129,8 +129,10 @@ async page=>{
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed]},
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed,...groupERunning]},
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed,...groupECancelled]},
-  {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed,...groupECancelled,...groupFRunning]},
-  {status:'running',active:'turn-2',items:throughF},
+  {status:'running',active:'turn-2',items:[...throughE,...commands(1,false)]},
+  ...[2,3,4,5,6].flatMap(count=>[true,false].map(running=>({
+   status:'running',active:'turn-2',items:[...throughE,...commands(count,running)],
+  }))),
   {status:'running',active:'turn-2',items:[...throughF,...tallGroupRunning,belowAnchor]},
   {status:'running',active:'turn-2',items:[...throughF,...tallGroupDone,belowAnchor]},
   {status:'cancelled',active:undefined,items:[...throughF,...tallGroupDone,belowAnchor,...groupStaleRunning]},
@@ -142,9 +144,9 @@ async page=>{
   const observation={task,items:def.items.filter(item=>item.turnKey==='turn-2'),revision:'stg-'+index,activeTurnKey:def.active,canContinue:def.status!=='running'};
   return {
    WorkerTasks:[task],
-   WorkerTaskConversation:{status:def.status,history:{items:def.items,turnStatuses,elapsedMs:{'turn-1':4200}},messages:def.items.filter(i=>i.kind==='user'||i.kind==='assistant').map(i=>({id:i.id,role:i.kind,text:i.text,artifacts:[]}))},
+   WorkerTaskConversation:{status:def.status,history:{paged:true,items:def.items,turnStatuses,elapsedMs:{'turn-1':4200}},messages:def.items.filter(i=>i.kind==='user'||i.kind==='assistant').map(i=>({id:i.historyId,role:i.kind,text:i.text,artifacts:[]}))},
    WorkerTaskObservation:observation,
-   WorkerTaskUpdates:{observation,rows:observation.items.map(r=>({id:r.id,revision:index+':'+r.id+':'+r.status}))},
+   WorkerTaskUpdates:{observation,rows:observation.items.map(r=>({id:r.id,revision:JSON.stringify(r)}))},
   };
  });
 
@@ -154,9 +156,16 @@ async page=>{
   body:source.replace('switch(method){',`switch(method){
    case 'LanguagePreferences':return {preference:'zh-CN',locale:'zh-CN',revision:1};
    case 'WorkerTasks':return stages[Number(sessionStorage.getItem('tg-stage')||0)].WorkerTasks;
-   case 'WorkerTaskHistory':case 'WorkerTaskConversation':case 'WorkerTaskObservation':case 'WorkerTaskUpdates':{
+   case 'WorkerTaskHistory':case 'WorkerTaskConversation':case 'WorkerTaskObservation':{
     const key=method==='WorkerTaskHistory'?'WorkerTaskConversation':method;
     return stages[Number(sessionStorage.getItem('tg-stage')||0)][key];
+   }
+   case 'WorkerTaskUpdates':{
+    const stage=Number(sessionStorage.getItem('tg-stage')||0);
+    const {rows,observation}=stages[stage].WorkerTaskUpdates;
+    const items=observation.items.filter((item,i)=>args[1]?.[item.id]!==rows[i].revision);
+    if(items.length)(window.changedRows??={})[stage]=items.map(item=>item.historyId);
+    return {rows,observation:{...observation,items}};
    }
    case 'UpdateWorkerTaskWindowTitle':return;`)+`\nconst stages=${JSON.stringify(stages)};`,
  }));
@@ -240,56 +249,106 @@ async page=>{
  await groupAt(4).locator('.worker-group-label').getByText('已运行命令 · 工具',{exact:true}).waitFor();
  await expectExpanded(triggerAt(4),'false','cancelled group E did not auto-collapse');
 
- // Stage 10 -> 11: inspecting nested command inside running group F pins it open through completion.
+ // The first command's detail survives promotion to a group, but never controls it.
+ const detail=id=>turn2El.locator('[data-worker-message="f-e'+id+'"] > button');
+ const advanceCommands=async(count,running,open)=>{
+  const stage=11+(count-2)*2+Number(!running);
+  await setStage(stage);
+  await groupAt(5).locator('.worker-group-label').getByText(running?'正在运行命令':'已运行命令',{exact:true}).waitFor();
+  const changed=await page.evaluate(n=>window.changedRows?.[n],stage);
+  check(changed?.length===1&&changed[0]==='f-e'+count,'expected one changed command at '+stage+': '+JSON.stringify(changed));
+  check(await triggerAt(5).getAttribute('aria-expanded')===String(open),'unexpected group state at stage '+stage);
+ };
  await setStage(10);
- await groupAt(5).waitFor();
- await expectExpanded(triggerAt(5),'true','running group F did not auto-expand');
- await turn2El.locator('[data-worker-message="f-e1"] > button').click();
- await turn2El.locator('[data-worker-message="f-e1"] .worker-command-original').waitFor({state:'visible'});
- await setStage(11);
- await groupAt(5).locator('.worker-group-label').getByText('已运行命令',{exact:true}).waitFor();
- check(await triggerAt(5).getAttribute('aria-expanded')==='true','completion closed group F while user inspected nested command');
- check(await turn2El.locator('[data-worker-message="f-e1"] .worker-command-original').isVisible(),'nested command detail disappeared on completion');
- await triggerAt(5).click();
- check(await triggerAt(5).getAttribute('aria-expanded')==='false','manual close failed after pinned inspection');
+ await detail(1).click();
+ await advanceCommands(2,true,true);
+ check(await detail(1).getAttribute('aria-expanded')==='true','first detail lost on append');
+ await detail(2).click();
+ await turn2El.locator('[data-worker-message="f-e2"] .worker-command-original').waitFor({state:'visible'});
+ await advanceCommands(2,false,false);
+ check(!await detail(2).isVisible(),'open detail kept completed group visible');
 
- // Stage 12 -> 13: tall running group G above the user's reading anchor auto-collapses without scroll jump.
- await setStage(12);
- const belowEl=turn2El.locator('[data-worker-message="t2-below-anchor"]');
- await belowEl.waitFor({state:'visible'});
- await expectExpanded(triggerAt(6),'true','tall running group G did not auto-expand');
- const scrollEl=page.locator('.worker-chat-scroll');
- if(await scrollEl.evaluate(el=>el.hasAttribute('data-following'))){
-  await scrollEl.hover();
-  await page.mouse.wheel(0,-120);
-  await page.waitForFunction(()=>!document.querySelector('.worker-chat-scroll')?.hasAttribute('data-following'));
+ // Inspect and close a child before completion, including a non-first row.
+ await advanceCommands(3,true,true);
+ for(const id of [1,2,3]){
+  if(await detail(id).getAttribute('aria-expanded')==='false')await detail(id).click();
+  await detail(id).click();
+  check(await detail(id).getAttribute('aria-expanded')==='false','detail did not close');
  }
- await belowEl.evaluate(el=>{
-  const scroller=document.querySelector('.worker-chat-scroll');
-  scroller.scrollTop+=el.getBoundingClientRect().top-scroller.getBoundingClientRect().top+2;
- });
- await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
- const {topBefore,scrollerTop,groupBottom}=await belowEl.evaluate(el=>{
-  const scroller=document.querySelector('.worker-chat-scroll');
-  const g=document.querySelectorAll('.worker-turn')[1].querySelectorAll('.worker-tool-group')[6];
-  return {topBefore:el.getBoundingClientRect().top,scrollerTop:scroller.getBoundingClientRect().top,groupBottom:g.getBoundingClientRect().bottom};
- });
- check(groupBottom<=scrollerTop,'tall group G was not scrolled above viewport: '+JSON.stringify({groupBottom,scrollerTop,topBefore}));
- check(Math.abs(topBefore-(scrollerTop-2))<30,'below-anchor was not positioned at reading top: '+JSON.stringify({topBefore,scrollerTop}));
- await setStage(13);
- await expectExpanded(triggerAt(6),'false','tall group G did not auto-collapse');
- await page.waitForTimeout(80);
- const topAfter=await belowEl.evaluate(el=>el.getBoundingClientRect().top);
- check(Math.abs(topAfter-topBefore)<=2,`scroll jumped when group G above auto-collapsed: before=${topBefore}, after=${topAfter}`);
- check(await scrollEl.evaluate(el=>!el.hasAttribute('data-following')),'auto-collapse re-enabled bottom follow while reading');
+ await advanceCommands(3,false,false);
 
- // Stage 14: cancelled turn settles stale inProgress row, and reload defaults all historic groups collapsed.
- await setStage(14);
+ // Closed while running -> settled -> running. Open while settled -> running -> settled.
+ await advanceCommands(4,true,true);
+ await triggerAt(5).click();
+ check(await triggerAt(5).getAttribute('aria-expanded')==='false','manual collapse failed');
+ await advanceCommands(4,false,false);
+ await advanceCommands(5,true,true);
+ await triggerAt(5).click();
+ await triggerAt(5).click();
+ check(await triggerAt(5).getAttribute('aria-expanded')==='true','manual reopen during execution failed');
+ await advanceCommands(5,false,false);
+ await triggerAt(5).click();
+ check(await triggerAt(5).getAttribute('aria-expanded')==='true','manual expand failed');
+ await advanceCommands(6,true,true);
+ await advanceCommands(6,false,false);
+
+ // Use fresh readers for the same transition so completed IDs never go live again.
+ const scrollEl=page.locator('.worker-chat-scroll');
+ const belowEl=turn2El.locator('[data-worker-message="t2-below-anchor"]');
+ const painted=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
+ const measure=()=>belowEl.evaluate(el=>{
+  const scroller=document.querySelector('.worker-chat-scroll');
+  const group=el.previousElementSibling;
+  const top=scroller.getBoundingClientRect().top;
+  return {text:el.getBoundingClientRect().top-top,bottom:group.getBoundingClientRect().bottom-top,
+   following:scroller.hasAttribute('data-following'),gap:scroller.scrollHeight-scroller.clientHeight-scroller.scrollTop};
+ });
+ const scrollDeltas={},groupBottoms={};
+ for(const [mode,offset] of [['partial',32],['above',-2],['following',null]]){
+  await setStage(21);
+  await page.reload();
+  await belowEl.waitFor({state:'visible'});
+  await expectExpanded(triggerAt(6),'true','running tall group did not expand');
+  await painted();
+  if(offset!==null){
+   await scrollEl.hover();
+   await page.mouse.wheel(0,-120);
+   await page.waitForFunction(()=>!document.querySelector('.worker-chat-scroll')?.hasAttribute('data-following'));
+   await belowEl.evaluate((el,y)=>{
+    const scroller=document.querySelector('.worker-chat-scroll');
+    scroller.scrollTop+=el.getBoundingClientRect().top-scroller.getBoundingClientRect().top-y;
+   },offset);
+   await painted();
+  }
+  const before=await measure();
+  groupBottoms[mode]=before.bottom;
+  if(offset!==null){
+   check(!before.following&&Math.abs(before.text-offset)<=2,'reading position not established '+JSON.stringify(before));
+   check(mode==='partial'?before.bottom>0&&before.bottom<32:before.bottom<=0,'wrong group visibility '+JSON.stringify(before));
+  }else check(before.following&&Math.abs(before.gap)<=2,'not following before collapse');
+  await setStage(22);
+  await expectExpanded(triggerAt(6),'false','tall group did not collapse');
+  await painted();
+  const after=await measure();
+  check(before.following===after.following,'collapse changed follow mode');
+  scrollDeltas[mode]=offset===null?Math.abs(after.gap):Math.abs(after.text-before.text);
+  check(scrollDeltas[mode]<=2,mode+' scroll jumped '+JSON.stringify({before,after}));
+ }
+
+ // A cancelled turn settles stale active rows. History remains manually controllable.
+ await setStage(23);
  await turn2El.locator('.worker-turn-terminal[data-state="cancelled"]').waitFor();
  await expectExpanded(triggerAt(7),'false','cancelled turn did not collapse stale active tool group');
 
  await page.reload();
  await turn2El.locator('.worker-turn-terminal[data-state="cancelled"]').waitFor();
+ // Leave tail follow through real input before clicking off-screen history.
+ await scrollEl.hover();
+ await page.mouse.wheel(0,-5000);
+ await page.waitForFunction(()=>{
+  const el=document.querySelector('.worker-chat-scroll');
+  return !el.hasAttribute('data-following')&&el.scrollTop<1;
+ });
  check(await turn1El.locator(':scope > .worker-turn-process > button').getAttribute('aria-expanded')==='false','historic turn 1 did not default collapsed');
  await turn1El.locator(':scope > .worker-turn-process > button').click();
  const historicGroup=turn1El.locator('.worker-tool-group > button').first();
@@ -297,10 +356,12 @@ async page=>{
  await historicGroup.click();
  check(await historicGroup.getAttribute('aria-expanded')==='true','historic tool group did not manually expand');
  await turn1El.locator('[data-worker-message="h-r1"]').waitFor({state:'visible'});
+ await historicGroup.click();
+ check(await historicGroup.getAttribute('aria-expanded')==='false','historic tool group did not manually close');
  check(await triggerAt(0).getAttribute('aria-expanded')==='false','reopened group A did not default collapsed');
  check(await triggerAt(1).getAttribute('aria-expanded')==='false','reopened group B did not default collapsed');
  check(await triggerAt(7).getAttribute('aria-expanded')==='false','reopened cancelled group H did not default collapsed');
 
  check(!errors.length,'page errors: '+errors.join('; '));
- return {passed:true,scrollDelta:Math.abs(topAfter-topBefore),errors:errors.length};
+ return {passed:true,groupBottoms,scrollDeltas,errors:errors.length};
 }

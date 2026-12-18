@@ -156,12 +156,6 @@ function completedActions(kinds:WorkerToolActionKind[],t:WorkerTranslator) {
  return text.charAt(0).toUpperCase()+text.slice(1);
 }
 
-export type WorkerToolGroupDisclosure = {
- open: boolean;
- forRunning: boolean;
- pinned?: boolean;
-};
-
 export function workerToolGroupRunning(
  rows: readonly Pick<WorkerMessage, 'status' | 'tool'>[],
  options?: {turnRunning?: boolean; historic?: boolean},
@@ -170,13 +164,19 @@ export function workerToolGroupRunning(
  return rows.some(row => workerItemActive(row.status || row.tool?.status));
 }
 
-export function resolveWorkerToolGroupOpen(
- running: boolean,
- manual?: WorkerToolGroupDisclosure,
-): boolean {
- if (manual?.pinned) return true;
- if (manual && manual.forRunning === running) return manual.open;
- return running;
+// Only the opposite of the current default is a manual override. Once the
+// default catches up, discard it so it cannot reappear in a later run.
+export function retainWorkerToolGroupOverrides(
+ overrides: Record<string, boolean>,
+ running: ReadonlySet<string>,
+): Record<string, boolean> {
+ let next = overrides;
+ for (const [id, open] of Object.entries(overrides)) {
+  if (open !== running.has(id)) continue;
+  if (next === overrides) next = {...overrides};
+  delete next[id];
+ }
+ return next;
 }
 
 export function workerToolGroupActionKinds(rows:readonly ToolRow[],runtime?:string) {

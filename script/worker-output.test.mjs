@@ -1105,7 +1105,7 @@ test('Worker command details use supplied commands, keeping display-only and tru
 });
 
 test('Worker tool groups auto-expand while executing, auto-collapse when settled, and preserve manual state',async()=>{
- const {workerToolGroupRunning,resolveWorkerToolGroupOpen}=await import('../frontend/src/worker-turn-presentation.ts');
+ const {workerToolGroupRunning}=await import('../frontend/src/worker-turn-presentation.ts');
  const item=status=>({status,tool:{status}});
 
  // Active group detection across concurrent tool rows and turn boundaries.
@@ -1120,30 +1120,22 @@ test('Worker tool groups auto-expand while executing, auto-collapse when settled
  assert.equal(workerToolGroupRunning([item('inProgress')],{turnRunning:false}),false,'non-running turn settles stale active rows');
  assert.equal(workerToolGroupRunning([item('inProgress')],{historic:true}),false,'historic page defaults collapsed');
 
- // Default automatic behavior without manual intervention.
- assert.equal(resolveWorkerToolGroupOpen(true),true,'running group auto-expands');
- assert.equal(resolveWorkerToolGroupOpen(false),false,'settled or historic group defaults collapsed');
+});
 
- // Manual collapse while running stays collapsed across same-status updates and completion.
- const manualClosedRunning={open:false,forRunning:true};
- assert.equal(resolveWorkerToolGroupOpen(true,manualClosedRunning),false);
- assert.equal(resolveWorkerToolGroupOpen(false,manualClosedRunning),false);
-
- // Manual close then re-open while running stays open in same state, then auto-collapses when settled.
- const manualReopenedRunning={open:true,forRunning:true};
- assert.equal(resolveWorkerToolGroupOpen(true,manualReopenedRunning),true);
- assert.equal(resolveWorkerToolGroupOpen(false,manualReopenedRunning),false);
-
- // Manual expand on a settled/historic group survives same-status refreshes and manual re-collapse.
- const manualOpenedSettled={open:true,forRunning:false};
- assert.equal(resolveWorkerToolGroupOpen(false,manualOpenedSettled),true);
- assert.equal(resolveWorkerToolGroupOpen(true,manualOpenedSettled),true);
- assert.equal(resolveWorkerToolGroupOpen(false,{open:false,forRunning:false}),false);
-
- // Inspecting a nested tool output pins the group open through completion until manually closed.
- const pinned={open:true,forRunning:true,pinned:true};
- assert.equal(resolveWorkerToolGroupOpen(true,pinned),true);
- assert.equal(resolveWorkerToolGroupOpen(false,pinned),true);
+test('Worker tool group overrides expire at the first phase boundary, including repeated runs',async()=>{
+ const {retainWorkerToolGroupOverrides}=await import('../frontend/src/worker-turn-presentation.ts');
+ const manual={running:false,settled:true,historic:true};
+ const initial=new Set(['running']);
+ const reversed=new Set(['settled']);
+ // Streaming or concurrent rows do not change the phase of either group.
+ assert.equal(retainWorkerToolGroupOverrides(manual,initial),manual);
+ const changed=retainWorkerToolGroupOverrides(manual,reversed);
+ assert.deepEqual(changed,{historic:true});
+ assert.deepEqual(manual,{running:false,settled:true,historic:true});
+ // A new command after settlement must not inherit a previous manual close.
+ // A new settlement must not restore a previous manual open.
+ assert.deepEqual(retainWorkerToolGroupOverrides(changed,initial),{historic:true});
+ assert.deepEqual(retainWorkerToolGroupOverrides({running:true,settled:false},initial),{});
 });
 
 test('WorkerChat renders executing tool groups expanded and settled or historic groups collapsed',async t=>{

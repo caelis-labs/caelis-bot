@@ -171,8 +171,10 @@ async page=>{
  await at('schema').locator('> button').click();
  await step(1);
  await group.waitFor();
+ check(await group.getAttribute('aria-expanded')==='false','inspected command kept a settled group open');
+ await group.click();
  await at('schema').locator('.worker-command-original').waitFor();
- check(await group.getAttribute('aria-expanded')==='true','a second command hid inspected output');
+ check(await group.getAttribute('aria-expanded')==='true','could not reopen settled command group');
  await step(2);
  await at('answer').locator('.worker-message-actions').waitFor();
  check(await process.getAttribute('aria-expanded')==='true','completion closed inspected process');
