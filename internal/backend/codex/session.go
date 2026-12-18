@@ -152,6 +152,7 @@ type Session struct {
 	forceNewOwner          bool
 	bound                  bool
 	epoch                  uint64
+	accountEpoch           uint64
 	reconnectSeq           uint64
 	reconnectActive        bool
 	reconnectWake          chan struct{}

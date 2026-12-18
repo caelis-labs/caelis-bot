@@ -67,6 +67,7 @@ func (s *Session) CancelLogin(ctx context.Context) error {
 
 // Called under mu, for both an early notification and the normal event path.
 func (s *Session) loginCompleted(success bool) {
+	s.accountEpoch++
 	s.loginID = ""
 	s.state.LoginPending = false
 	if success {

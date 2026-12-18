@@ -63,6 +63,7 @@ test('task list and original task deep links round trip separately',()=>{
 test('setup probe deadline outlives ordinary reads; caller cancellation and timeout have different causes',async t=>{
  t.mock.timers.enable({apis:['setTimeout']});
  assert.equal(webReadDeadline('backend.SetupOverview'),8000);
+ assert.equal(webReadDeadline('backend.ModelSourceQuota'),25000);
  assert.equal(webReadDeadline('backend.InspectSavedSetup'),45000);
  const wait=signal=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
  const timeout=assert.rejects(withinWebDeadline(wait,45000),{name:'TimeoutError'});

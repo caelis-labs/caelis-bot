@@ -26,10 +26,13 @@ const (
 // An adapter with a discovery identity creates temporary sessions to enumerate
 // its models. All such adapters use the same on-demand snapshot policy.
 type catalogAdapter struct {
-	name     string
-	inspect  func(context.Context, api.RuntimeSettings) (api.SetupState, error)
-	identity func(api.RuntimeSettings) string
-	validate func(context.Context, api.RuntimeSettings, api.WorkExecutionSettings) error
+	name          string
+	inspect       func(context.Context, api.RuntimeSettings) (api.SetupState, error)
+	identity      func(api.RuntimeSettings) string
+	validate      func(context.Context, api.RuntimeSettings, api.WorkExecutionSettings) error
+	quotaTimeout  time.Duration
+	quotaIdentity func(api.RuntimeSettings) string
+	quota         func(context.Context, api.RuntimeSettings) (*api.ModelSourceQuota, error)
 }
 
 func (s *runtimeSetup) modelCatalogAdapters() map[string]catalogAdapter {
@@ -37,21 +40,100 @@ func (s *runtimeSetup) modelCatalogAdapters() map[string]catalogAdapter {
 		"caelis": {name: "Caelis", inspect: func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
 			return s.inspectNative(ctx, p, false)
 		}},
-		"codex": {name: "Codex", inspect: func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
-			return s.inspectNative(ctx, p, true)
-		}},
+		"codex": {
+			name: "Codex",
+			inspect: func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
+				return s.inspectNative(ctx, p, true)
+			},
+			quotaTimeout:  codexQuotaTimeout,
+			quotaIdentity: s.codexQuotaIdentity,
+			quota:         s.readCodexQuota,
+		},
 		acp.Antigravity: s.acpCatalogAdapter("Antigravity", acp.AntigravityAgent),
 	}
 }
 
 func (s *runtimeSetup) acpCatalogAdapter(name string, agent func(string) acp.Agent) catalogAdapter {
-	return catalogAdapter{name: name, identity: func(p api.RuntimeSettings) string {
+	adapter := catalogAdapter{name: name, identity: func(p api.RuntimeSettings) string {
 		return agent(p.CLIPath).CatalogIdentity()
 	}, inspect: func(ctx context.Context, p api.RuntimeSettings) (api.SetupState, error) {
 		return acp.Inspect(ctx, agent(p.CLIPath), filepath.Join(s.app.root, "providers", p.Runtime, "discovery"))
 	}, validate: func(ctx context.Context, p api.RuntimeSettings, work api.WorkExecutionSettings) error {
 		return acp.ValidateExecution(ctx, agent(p.CLIPath), filepath.Join(s.app.root, "providers", p.Runtime, "discovery"), work)
 	}}
+	if acp.SupportsQuota(agent("")) {
+		adapter.quotaTimeout = antigravityQuotaTimeout
+		adapter.quotaIdentity = func(p api.RuntimeSettings) string {
+			return agent(p.CLIPath).CatalogIdentity()
+		}
+		adapter.quota = func(ctx context.Context, p api.RuntimeSettings) (*api.ModelSourceQuota, error) {
+			return acp.ReadAntigravityQuota(ctx, agent(p.CLIPath))
+		}
+	}
+	return adapter
+}
+
+type codexResidentQuota interface {
+	Quota(context.Context) (*api.ModelSourceQuota, bool)
+	QuotaIdentity() (string, bool)
+}
+
+func (s *runtimeSetup) activeCodexResident(p api.RuntimeSettings) codexResidentQuota {
+	active := s.app.Backend.RuntimeSettings()
+	if active.Runtime != "codex" || active.CLIPath != p.CLIPath {
+		return nil
+	}
+	resident, ok := s.app.currentEngine().(codexResidentQuota)
+	if !ok {
+		return nil
+	}
+	return resident
+}
+
+func (s *runtimeSetup) codexQuotaIdentity(p api.RuntimeSettings) string {
+	if resident := s.activeCodexResident(p); resident != nil {
+		if id, ok := resident.QuotaIdentity(); ok {
+			return id
+		}
+	}
+	if s.codex == nil {
+		return ""
+	}
+	return s.codex.QuotaIdentity(p.CLIPath)
+}
+
+func (s *runtimeSetup) readCodexQuota(ctx context.Context, p api.RuntimeSettings) (*api.ModelSourceQuota, error) {
+	if resident := s.activeCodexResident(p); resident != nil {
+		if quota, handled := resident.Quota(ctx); handled {
+			return quota, nil
+		}
+	}
+	if s.codex == nil {
+		return nil, nil
+	}
+	return s.codex.ReadQuota(ctx, p.CLIPath)
+}
+
+func (s *runtimeSetup) listQuotaWait() time.Duration {
+	if s.listQuotaBudget > 0 {
+		return s.listQuotaBudget
+	}
+	return defaultListQuotaBudget
+}
+
+func (s *runtimeSetup) readSourceQuota(ctx context.Context, p api.RuntimeSettings, adapter catalogAdapter, waitBudget time.Duration, force bool) *api.ModelSourceQuota {
+	if s.quotas == nil || adapter.quota == nil || adapter.quotaIdentity == nil {
+		return nil
+	}
+	timeout := adapter.quotaTimeout
+	if timeout <= 0 {
+		timeout = codexQuotaTimeout
+	}
+	return s.quotas.Read(ctx, p.Runtime, func() string {
+		return adapter.quotaIdentity(p)
+	}, timeout, waitBudget, force, func(fetchCtx context.Context) (*api.ModelSourceQuota, error) {
+		return adapter.quota(fetchCtx, p)
+	})
 }
 
 func (a catalogAdapter) key(p api.RuntimeSettings) string {

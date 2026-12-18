@@ -145,6 +145,14 @@ observation for each source and account. Failed refreshes retain that snapshot.
 An all-source query reads native adapters in parallel and adds ACP snapshots
 or unloaded states. No timer discovers models in the background.
 
+Codex and Antigravity optionally supply structured remaining quota groups and
+windows through the same source-scoped boundary, with timeouts, identity-scoped
+caching and singleflight coalescing. Codex reads ChatGPT buckets through App
+Server `account/rateLimits/read`; Antigravity parses structured `agy usage --json`
+output without reading prose. Quota reads never block Settings or model
+selection, omit expired, unknown or failed snapshots, and remain advisory in
+`models list` without changing defaults or adding hardcoded routing.
+
 A new Worker starts from the saved or explicit selector. Its actual execution
 session confirms the requested model and parameters before sending the prompt.
 

@@ -25,6 +25,10 @@ type Setup struct {
 	completed          map[string]bool
 	closed             bool
 	epoch, deviceEpoch uint64
+	accountEpoch       uint64
+	authKnown          bool
+	authNotified       bool
+	lastAuthMode       string
 	workers            sync.WaitGroup
 	start              func(context.Context, Options) (*Client, error)
 }
@@ -59,12 +63,32 @@ func (s *Setup) clientFor(ctx context.Context, path string) (*Client, error) {
 	s.client, s.binary, s.socket = c, path, socket
 	s.mu.Lock()
 	s.epoch++
+	s.authNotified = false
 	epoch := s.epoch
 	s.mu.Unlock()
 	s.workers.Add(1)
 	go func() {
 		defer s.workers.Done()
 		for n := range c.Notifications() {
+			if n.Method == "account/updated" {
+				var v struct {
+					AuthMode string `json:"authMode"`
+				}
+				_ = json.Unmarshal(n.Params, &v)
+				s.mu.Lock()
+				if s.epoch == epoch {
+					if s.authNotified || (s.authKnown && v.AuthMode != s.lastAuthMode) {
+						s.accountEpoch++
+					}
+					s.authNotified = true
+					if v.AuthMode != "" || s.authKnown {
+						s.authKnown = true
+						s.lastAuthMode = v.AuthMode
+					}
+				}
+				s.mu.Unlock()
+				continue
+			}
 			if n.Method != "account/login/completed" {
 				continue
 			}
@@ -77,6 +101,7 @@ func (s *Setup) clientFor(ctx context.Context, path string) (*Client, error) {
 			}
 			s.mu.Lock()
 			if s.epoch == epoch {
+				s.accountEpoch++
 				s.deviceCompletedLocked(v.LoginID, v.Success)
 			}
 			s.mu.Unlock()
@@ -126,6 +151,7 @@ func (s *Setup) Inspect(ctx context.Context, path string) (api.SetupState, error
 	if e != nil {
 		return v, errors.New("无法读取 Codex 登录状态，请重新检测")
 	}
+	s.recordAuthMode(auth.AccountType)
 	v.ServiceState = "running"
 	s.mu.Lock()
 	if auth.AccountPresent && s.device != nil && (s.device.State == "pending" && s.epoch != s.deviceEpoch || s.device.State == "unknown") {
@@ -191,6 +217,9 @@ func (s *Setup) Apply(ctx context.Context, path, action, key string, attempt ...
 		if e = callDecode(ctx, c, "account/login/start", map[string]string{"type": "apiKey", "apiKey": key}, nil); e != nil {
 			return "", errors.New("登录结果未确认，请重新检测；密钥未保存在 Bot 中")
 		}
+		s.mu.Lock()
+		s.accountEpoch++
+		s.mu.Unlock()
 	case "logout":
 		if s.deviceActive() {
 			return "", errors.New("请先取消当前登录")
@@ -198,6 +227,9 @@ func (s *Setup) Apply(ctx context.Context, path, action, key string, attempt ...
 		if e = callDecode(ctx, c, "account/logout", nil, nil); e != nil {
 			return "", errors.New("退出登录结果未确认，请重新检测")
 		}
+		s.mu.Lock()
+		s.accountEpoch++
+		s.mu.Unlock()
 	default:
 		return "", errors.New("不支持的登录操作")
 	}

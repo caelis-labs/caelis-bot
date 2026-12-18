@@ -119,14 +119,15 @@ type DelegateDefault struct {
 }
 
 type ModelProfileSource struct {
-	DelegateDefault *DelegateDefault `json:"delegateDefault,omitempty"`
-	Source          string           `json:"source"`
-	Name            string           `json:"name"`
-	Status          string           `json:"status"`
-	UpdatedAt       string           `json:"updatedAt,omitempty"`
-	Stale           bool             `json:"stale,omitempty"`
-	Refreshing      bool             `json:"refreshing,omitempty"`
-	Count           int              `json:"count"`
+	DelegateDefault *DelegateDefault  `json:"delegateDefault,omitempty"`
+	Quota           *ModelSourceQuota `json:"quota,omitempty"`
+	Source          string            `json:"source"`
+	Name            string            `json:"name"`
+	Status          string            `json:"status"`
+	UpdatedAt       string            `json:"updatedAt,omitempty"`
+	Stale           bool              `json:"stale,omitempty"`
+	Refreshing      bool              `json:"refreshing,omitempty"`
+	Count           int               `json:"count"`
 }
 
 type ModelProfileListing struct {

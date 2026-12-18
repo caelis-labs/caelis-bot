@@ -138,8 +138,20 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 			p, err := s.Profile(id)
 			var profiles []api.ModelProfile
 			if err == nil {
-				state, err := s.modelCatalog(ctx, p, intent)
-				if err == nil {
+				var asyncQuota *api.ModelSourceQuota
+				var quotaDone chan struct{}
+				if adapter.identity != nil && adapter.quota != nil {
+					quotaDone = make(chan struct{})
+					go func() {
+						defer close(quotaDone)
+						asyncQuota = s.readSourceQuota(ctx, p, adapter, s.listQuotaWait(), q.Refresh)
+					}()
+				}
+				state, catalogErr := s.modelCatalog(ctx, p, intent)
+				if quotaDone != nil {
+					<-quotaDone
+				}
+				if catalogErr == nil {
 					source.Status, source.UpdatedAt = state.State, state.CatalogUpdatedAt
 					source.Stale, source.Refreshing = state.CatalogStale, state.CatalogRefreshing
 					if state.State == "catalog_pending" && !state.CatalogRefreshing {
@@ -148,6 +160,23 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 					if state.State == "ready" {
 						models, _ := setupModelOptions(state.Models)
 						profiles = profilesFor(id, adapter.name, models)
+					}
+					if adapter.quota != nil {
+						if adapter.identity != nil {
+							if state.State != "missing" && state.State != "login" && state.State != "incompatible" {
+								source.Quota = asyncQuota
+							} else {
+								s.quotas.Invalidate(id)
+							}
+						} else if id == "codex" {
+							if state.State == "ready" && state.AccountType == "chatgpt" {
+								source.Quota = s.readSourceQuota(ctx, p, adapter, s.listQuotaWait(), q.Refresh)
+							} else if state.State == "missing" || state.State == "login" || (state.AccountType != "" && state.AccountType != "chatgpt") {
+								s.quotas.Invalidate(id)
+							}
+						} else if state.State == "ready" {
+							source.Quota = s.readSourceQuota(ctx, p, adapter, s.listQuotaWait(), q.Refresh)
+						}
 					}
 				}
 			}

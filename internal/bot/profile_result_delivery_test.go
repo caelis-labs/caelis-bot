@@ -104,9 +104,26 @@ func (f scopedProfileFixture) QueryWorkerModelProfiles(_ context.Context, machin
 	if q.Source != "codex" {
 		return api.ModelProfileListing{}, fmt.Errorf("unexpected source %q", q.Source)
 	}
-	source := api.ModelProfileSource{Source: q.Source, Count: len(f.profiles), Status: "ready"}
+	source := api.ModelProfileSource{
+		Source: q.Source,
+		Count:  len(f.profiles),
+		Status: "ready",
+		Quota: &api.ModelSourceQuota{
+			Source:     "codex",
+			ObservedAt: "2026-12-18T01:00:00Z",
+			Groups: []api.QuotaGroup{{
+				ID:   "codex",
+				Name: "Codex",
+				Windows: []api.QuotaWindow{{
+					ID: "codex:primary", Window: "5h", WindowMinutes: 300, RemainingPercent: 72, ResetAt: "2026-12-18T06:00:00Z",
+				}},
+			}},
+		},
+	}
 	if machine == "" {
 		source.DelegateDefault = &api.DelegateDefault{Status: "resolved", Profile: f.profiles[0].ID, Model: f.profiles[0].Model.Model, Effort: "xhigh"}
+	} else {
+		source.Quota.Groups[0].Windows[0].RemainingPercent = 41
 	}
 	return api.ModelProfileListing{Profiles: f.profiles, Sources: []api.ModelProfileSource{source}}, nil
 }
@@ -141,6 +158,14 @@ func TestModelsListDelegateDefaultAcrossPagesAndEnvironments(t *testing.T) {
 			d := result.Sources[0].DelegateDefault
 			if env == "local" && (d == nil || d.Profile != id || d.Effort != "xhigh") || env == "remote" && d != nil {
 				t.Fatal(env, d)
+			}
+			qout := result.Sources[0].Quota
+			wantPct := 72
+			if env == "remote" {
+				wantPct = 41
+			}
+			if qout == nil || len(qout.Groups) != 1 || qout.Groups[0].Windows[0].RemainingPercent != wantPct {
+				t.Fatalf("env=%s quota=%+v", env, qout)
 			}
 			joined.WriteString(result.Data.JSON)
 			if result.Data.Complete {

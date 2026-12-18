@@ -98,6 +98,10 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/connections/setup-models",
   "read": true
  },
+ "backend.ModelSourceQuota": {
+  "path": "/api/v1/connections/model-source-quota",
+  "read": true
+ },
  "backend.ProfileConfiguration": {
   "path": "/api/v1/connections/profile-configuration",
   "read": true

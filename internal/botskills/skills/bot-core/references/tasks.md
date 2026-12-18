@@ -67,6 +67,15 @@ ACP source in its model picker before the caller lists that target again. The ta
 the selected model and its parameters when it starts. If it rejects a profile,
 check that source or report that the requested model is unavailable.
 
+When a source includes `sources[].quota`, use its `groups` (`name` and `windows`
+with `window`, `windowMinutes`, `remainingPercent`, and optional `resetAt`) and
+`observedAt` as advisory headroom context for allocating new work across
+available models. Models in the same group share that group's windows (for
+example, Antigravity groups such as Gemini Models versus Claude and GPT models,
+or Codex metered buckets). Respect the user's explicit model choice and saved
+defaults; never treat missing `quota` as exhausted or unlimited, and do not
+follow fixed fallback rules.
+
 Each `delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and
 receipt. A submission with outcome `pending` is still being observed. Describe

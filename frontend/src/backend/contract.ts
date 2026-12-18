@@ -210,6 +210,11 @@ export interface ModelOption {
   serviceTiers: Array<ServiceTier>;
   defaultServiceTier?: string;
 }
+export interface ModelSourceQuota {
+  source?: string;
+  observedAt?: string;
+  groups: Array<QuotaGroup>;
+}
 export interface ProviderInfo {
   id: string;
   name: string;
@@ -247,6 +252,18 @@ export interface QuestionReply {
   title: string;
   answer: string;
   outcome: string;
+}
+export interface QuotaGroup {
+  id?: string;
+  name: string;
+  windows: Array<QuotaWindow>;
+}
+export interface QuotaWindow {
+  id?: string;
+  window: string;
+  windowMinutes?: number;
+  remainingPercent: number;
+  resetAt?: string;
 }
 export interface QuotedMessage {
   hostId?: string;

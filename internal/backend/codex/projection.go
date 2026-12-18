@@ -788,6 +788,7 @@ func (s *Session) applyEvent(event Notification) {
 		s.state.Phase = "unknown"
 		s.state.Message = "对话已关闭，请重新连接"
 	case "account/updated":
+		s.accountEpoch++
 		if s.state.Connection == "login" {
 			s.state.Message = "账户状态已更新，请重新连接"
 		}
