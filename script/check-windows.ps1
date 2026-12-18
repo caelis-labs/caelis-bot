@@ -66,6 +66,7 @@ try {
       # path during concurrent tests. Run them a package at a time with the same
       # test cases, durability checks and timeout.
       $taskStatePackages = @(
+        'github.com/caelis-labs/caelis-bot/internal/app'
         'github.com/caelis-labs/caelis-bot/internal/textchannel'
         'github.com/caelis-labs/caelis-bot/internal/weixin'
         'github.com/caelis-labs/caelis-bot/internal/windowsupdate'

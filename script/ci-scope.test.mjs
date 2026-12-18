@@ -153,7 +153,7 @@ test('CLI fetches an older event base missing from a shallow PR checkout', () =>
 });
 
 test('PR workflow has only scoped product jobs; publishing owns package creation', () => {
-  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8');
+  const workflow = readFileSync('.github/workflows/ci.yml', 'utf8').replaceAll('\r\n', '\n');
   assert.doesNotMatch(workflow, /^  (?:macos|windows)-preview:/m);
   assert.doesNotMatch(workflow, /inputs\.preview|windowsPreview|CI_PREVIEW/);
   assert.match(workflow, /needs: \[scope, shared-product, shared-race, linux-upgrade, macos-product, windows-product\][\s\S]*?if: always\(\)/);

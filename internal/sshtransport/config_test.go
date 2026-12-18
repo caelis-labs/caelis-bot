@@ -2,17 +2,24 @@ package sshtransport
 
 import (
 	"context"
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 func fixtureTransport(t *testing.T) *Transport {
 	t.Helper()
 	root := t.TempDir()
+	// These synthetic user and system configs must pass OpenSSH's normal
+	// permissions checks even when the host's TEMP directory is shared.
+	if err := localstate.ProtectDirectory(root); err != nil {
+		t.Fatal(err)
+	}
 	v := New(filepath.Join(root, "Bot Data", "SSH"))
 	v.home = filepath.Join(root, "home")
 	v.system = filepath.Join(root, "system", "ssh_config")

@@ -51,7 +51,13 @@ func readWorkerInputs(files []api.InputFile) ([]workerInput, error) {
 		if err != nil || len(data) > 8<<20 {
 			return nil, errors.New("attachment is unavailable or exceeds 8 MB")
 		}
-		media := mime.TypeByExtension(strings.ToLower(filepath.Ext(f.Name)))
+		ext := strings.ToLower(filepath.Ext(f.Name))
+		// A registered spreadsheet application can associate .csv with a
+		// binary Excel type on Windows. Keep the wire type stable across hosts.
+		media := "text/csv"
+		if ext != ".csv" {
+			media = mime.TypeByExtension(ext)
+		}
 		if media == "" {
 			media = "application/octet-stream"
 		}

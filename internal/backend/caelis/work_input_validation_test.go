@@ -56,6 +56,18 @@ func TestValidateWorkFilesReadsPreparedInputsWithoutNativeWork(t *testing.T) {
 	}
 }
 
+func TestCSVWorkerMediaUsesOriginalNameAndPreservesBytes(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "staged.bin")
+	data := []byte("item,value\r\nexample,1\r\n")
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, err := readWorkerInputs([]api.InputFile{{Name: "report.CsV", Path: path}})
+	if err != nil || len(files) != 1 || files[0].Media != "text/csv" || !reflect.DeepEqual(files[0].Data, data) {
+		t.Fatal("CSV media or bytes changed", err)
+	}
+}
+
 func TestValidateWorkFilesEnforcesCaelisBoundariesBeforeDispatch(t *testing.T) {
 	s := &Session{}
 	dir := t.TempDir()

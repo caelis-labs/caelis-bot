@@ -19,6 +19,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 const maxConfig = 128 << 10
@@ -247,6 +248,11 @@ func quote(path string) string {
 // file with explicit layers. Mirroring system Includes retains /etc/ssh-relative
 // resolution even though the outer -F file has user-config semantics.
 func (t *Transport) compose(dir string, preview bool, private string) (string, error) {
+	// Only the invocation directory belongs to us. Its generated Include
+	// files must not inherit a shared Windows TEMP directory's grants.
+	if err := localstate.ProtectDirectory(dir); err != nil {
+		return "", err
+	}
 	g := graph{home: t.home}
 	var visit func(string, string, int) (string, error)
 	visit = func(path, base string, depth int) (string, error) {
