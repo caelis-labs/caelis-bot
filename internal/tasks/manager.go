@@ -371,9 +371,9 @@ func (m *Manager) applyObservations(states []api.WorkState, currentStatuses map[
 		}
 		// The original input receipt is fenced by owner and operation identity,
 		// independently of whether the execution sample is current.
-		for _, receipt := range []*api.WorkOperation{v.StartReceipt, v.InputReceipt} {
-			if receipt != nil && receipt.TaskID == v.Task.ID {
-				if rollback := r.applyInputReceipt(*receipt); rollback != nil {
+		for _, receipt := range v.InputReceiptList() {
+			if receipt.TaskID == v.Task.ID {
+				if rollback := r.applyInputReceipt(receipt); rollback != nil {
 					receiptRollbacks = append(receiptRollbacks, rollback)
 				}
 			}
@@ -1280,7 +1280,7 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 	// duplicate always reads its original receipt, even after the Turn ends.
 	if in.SteerToken != "" {
 		if !isFollowup || runtime != live.Runtime || retiredExecution(current, live) ||
-			live.CurrentSteerToken() != in.SteerToken || current.unsettledFollowup() != "" {
+			live.CurrentSteerToken() != in.SteerToken || !allowLiveFollowup && current.unsettledFollowup() != "" {
 			m.mu.Unlock()
 			return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{
 				Code: "worker_turn_changed", Cause: errors.New("original Worker is no longer available for steering"),
@@ -1315,6 +1315,12 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 			r.RequestFingerprints = map[string]string{}
 		}
 		r.RequestFingerprints[in.RequestID] = messageFingerprint(in)
+		// Bind a session-scoped follow-up (including delegate) to the
+		// observed execution before persisting the native operation. The
+		// caller fingerprint remains stable for later receipt lookup.
+		if allowLiveFollowup && in.SteerToken == "" {
+			in.SteerToken = live.CurrentSteerToken()
+		}
 		if r.Operations == nil {
 			r.Operations = map[string]api.WorkOperationQuery{}
 		}

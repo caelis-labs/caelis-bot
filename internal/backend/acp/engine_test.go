@@ -33,6 +33,10 @@ func TestMain(m *testing.M) {
 		runDraftFixture()
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == "--acp-agy-v1-steer-fixture" {
+		runAGYV1SteerFixture()
+		os.Exit(0)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "--acp-fixture" {
 		if dir := os.Getenv("BOT_TEST_ACP_LAUNCH_LOG"); dir != "" {
 			cwd, _ := os.Getwd()

@@ -95,7 +95,9 @@ continue verification directly without waiting for another notice.
 
 If the original Worker supports new input during active work, you can send an
 authorized continuation to that same task. Its agent decides when to insert the
-message. Existing approvals and questions keep their original choices and targets.
+message. An earlier reply ending does not confirm the new input was read.
+Keep each request ID separate. Never stop and restart work to insert a
+message. Resolve pending approvals and questions on their original cards.
 
 ## Verify and report
 

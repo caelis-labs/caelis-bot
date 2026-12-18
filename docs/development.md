@@ -546,6 +546,13 @@ With an isolated agy launcher, `TestLiveACPReminderAndLocalCallback` exercises
 calendar reminder and legacy callback wake delivery over the real ACP
 receipt path.
 
+`GOWORK=off go test -race -count=1 -run 'Test(AntigravityV1Steer|AGYV1WorkerSteer)' ./internal/backend/acp`
+uses a controlled stdio peer for Worker steering, without an account or model.
+It covers 1.5.27 without message IDs and the step IDs observed on 1.6.0.
+The separate `TestLiveAntigravityV1WorkerSteer` requires both an isolated
+`CAELIS_BOT_TEST_AGY` launcher and `CAELIS_BOT_LIVE_AGY_STEER=1`. It consumes
+model quota through both the workbench service and Bot `delegate`.
+
 ### Private Caelis Host fixtures
 
 Run the focused macOS lifecycle checks with a released CLI that includes Desktop World.
