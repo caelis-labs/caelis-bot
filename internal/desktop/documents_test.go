@@ -39,8 +39,9 @@ func TestDocumentReader(t *testing.T) {
 	preview := func(name string, b []byte, kind string) ArtifactPreview {
 		t.Helper()
 		path = file(name, b)
-		if err := s.ShowArtifactPreview("owned"); err != nil {
-			t.Fatal(name, err)
+		wantReader := kind != "html"
+		if err := s.ShowArtifactPreview("owned"); (err == nil) != wantReader {
+			t.Fatalf("%s: want desktop reader %t, got %v", name, wantReader, err)
 		}
 		got, err := s.PreviewArtifact("owned")
 		if err != nil || got.Kind != kind || opened != "" || got.Size != int64(len(b)) {
@@ -86,18 +87,18 @@ func TestDocumentReader(t *testing.T) {
 		t.Fatal("lost tail of multi-MB report")
 	}
 	if s.OpenArtifact("owned") == nil || opened != "" {
-		t.Fatal("HTML went to external browser")
+		t.Fatal("HTML reached the generic file association")
 	}
 	real, err := filepath.EvalSymlinks(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Run("worker read retains the entire report and stays native", func(t *testing.T) {
+	t.Run("worker read retains bytes without opening the reader", func(t *testing.T) {
 		task := api.Task{ID: "review", Workspace: filepath.Dir(real)}
 		host := &Service{workerTasks: func() []api.Task { return []api.Task{task} }, openArtifactPreview: func() {}}
 		file := host.registerWorkerRead(task, api.Item{ID: "read", TurnKey: "report", WorkerReadLocation: "REPORT.html"})
-		if file == nil || host.ShowArtifactPreview(file.ID) != nil || host.artifactPreview.ID != file.ID {
-			t.Fatal("worker selection lost")
+		if file == nil || host.ShowArtifactPreview(file.ID) == nil || host.artifactPreview.ID != "" {
+			t.Fatal("unexpected Worker HTML reader selection")
 		}
 		if p, err := host.PreviewWorkerRead(file.ID); err != nil || p.Kind != "html" || p.Truncated || p.Text != report {
 			t.Fatal("incomplete worker report", err)
@@ -112,8 +113,8 @@ func TestDocumentReader(t *testing.T) {
 	}
 	const local = "local-chat-file:report"
 	s.localChat.files = map[string]localChatFile{local: ref}
-	if err := s.ShowArtifactPreview(local); err != nil {
-		t.Fatal(err)
+	if err := s.ShowArtifactPreview(local); err == nil {
+		t.Fatal("local HTML opened in reader")
 	}
 	if p, err := s.PreviewLocalDocument(local); err != nil || p.Text != report {
 		t.Fatal("local file not readable")

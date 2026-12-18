@@ -181,6 +181,7 @@ func runWindows(assets fs.FS, showError func(string)) (result error) {
 	}
 	// Remote SSH transport remains explicitly unsupported. Machine setup does
 	// not borrow a local task's runtime endpoint when a remote route is absent.
+	s.openHTMLFile = windowsOpenHTMLFile
 	s.openArtifactFile = windowsOpenURL
 	s.openReleasePage = func() error { return windowsOpenURL(updates.ReleasePage) }
 	appName, _ := applicationIdentity()

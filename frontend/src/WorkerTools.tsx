@@ -17,6 +17,7 @@ import {CopyText} from './MessageContent';
 import {commandSummary,workerCommandText} from './worker-command';
 import {desktop} from './desktop';
 import {isWebSurface} from './transport';
+import {documentAction} from './document-format';
 import {ArtifactLink} from './ArtifactLink';
 import {workerInvocationKind,workerItemActive,type WorkerMessage} from './worker-messages';
 import {targetedActions,isTargetedAction,workerActionState,workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
@@ -185,7 +186,8 @@ function ActivityRow({row,kind,command,observing,report,onInteract,open,onToggle
   <Icon size={15} aria-hidden="true"/>
   {summary&&verb&&<span className="worker-tool-action">{t(verb)}</span>}
   {file?<button type="button" className="worker-tool-title worker-read-link" title={file.path}
-   onClick={()=>{onInteract();void desktop('ShowArtifactPreview',file.id).catch(()=>report(t('chat.artifactUnavailable')));}}>
+   onClick={()=>{onInteract();const method=documentAction(file.name,false);
+    void desktop(method,file.id).catch(()=>report(t(method==='OpenHTMLDocument'?'chat.browserOpenFailed':'chat.artifactUnavailable')));}}>
    {file.name}
   </button>:<span className="worker-tool-title">{summary||workerToolGroupSummary([row],t)}</span>}
   {observing&&workerItemActive(row.status)&&!state.failed&&<WorkerSpinner/>}

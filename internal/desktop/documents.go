@@ -34,9 +34,8 @@ func documentKind(path string) string {
 	return ""
 }
 
-// This path is only called by the native window manager. Local chat file
-// handles are never accepted by the shared Web preview action.
-func (s *Service) previewSelection(id string) (api.TaskFileCopy, error) {
+// Only native document actions accept desktop-local and Worker read handles.
+func (s *Service) documentSelection(id string) (api.TaskFileCopy, error) {
 	if !strings.HasPrefix(id, localChatFilePrefix) {
 		return s.artifactPreviewCopy(id)
 	}
@@ -45,6 +44,19 @@ func (s *Service) previewSelection(id string) (api.TaskFileCopy, error) {
 		return api.TaskFileCopy{}, errLocalChatFile
 	}
 	return api.TaskFileCopy{Path: path, Name: filepath.Base(path)}, err
+}
+
+// OpenHTMLDocument is an explicit desktop action. Reading a preview or an
+// attachment excerpt must never launch an application.
+func (s *Service) OpenHTMLDocument(id string) error {
+	file, err := s.documentSelection(id)
+	if err != nil || documentKind(file.Path) != "html" || !safeDocumentFile(file.Path) {
+		return errLocalChatFile
+	}
+	if s.openHTMLFile == nil || s.openHTMLFile(file.Path) != nil {
+		return errLocalChatFile
+	}
+	return nil
 }
 
 func (s *Service) PreviewLocalDocument(id string) (ArtifactPreview, error) {
@@ -100,9 +112,10 @@ func previewMedia(f *os.File, kind string, size int64) (ArtifactPreview, error) 
 // The renderer can only request an already owned ID. Do not hand scripts,
 // shortcuts, applications or executable content to the default handler.
 func ordinaryDocument(path string) bool {
-	if !ordinaryName(path) {
-		return false
-	}
+	return ordinaryName(path) && safeDocumentFile(path)
+}
+
+func safeDocumentFile(path string) bool {
 	if !filepath.IsAbs(path) || strings.ContainsAny(strings.TrimPrefix(path, filepath.VolumeName(path)), ":\r\n\x00") {
 		return false
 	}

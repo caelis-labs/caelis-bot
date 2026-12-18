@@ -15,13 +15,18 @@ import (
 type previewWorkerCopyFixture struct {
 	files   *workerfiles.Outputs
 	offline atomic.Bool
+	name    string
 }
 
 func (f *previewWorkerCopyFixture) ReadTaskFile(context.Context, string, string) (api.WorkFileContent, error) {
 	if f.offline.Load() {
 		return api.WorkFileContent{}, errors.New("fixture original owner offline")
 	}
-	return api.WorkFileContent{Name: "销售明细.csv", Data: []byte("name,value\n甲,7\n")}, nil
+	name := f.name
+	if name == "" {
+		name = "销售明细.csv"
+	}
+	return api.WorkFileContent{Name: name, Data: []byte("name,value\n甲,7\n")}, nil
 }
 func (f *previewWorkerCopyFixture) MaterializeTaskFile(ctx context.Context, task, ref string, refresh bool) (api.TaskFileCopy, error) {
 	if task != "owned-task" || ref != "native-file" {
@@ -59,5 +64,22 @@ func TestArtifactPreviewUsesVerifiedWorkerNameWithoutRenamingCache(t *testing.T)
 	}
 	if err := s.ShowArtifactPreview(api.TaskArtifactID("another-task", "native-file")); err == nil || legacyCalls != 1 || opened != 1 {
 		t.Fatal("metadata refusal fell back to a different artifact owner")
+	}
+}
+
+func TestWorkerHTMLUsesVerifiedLocalCopy(t *testing.T) {
+	f := &previewWorkerCopyFixture{files: workerfiles.OpenOutputs(t.TempDir()), name: "销售 明细 #1.HtMl"}
+	b := backend.NewService(nil, nil, nil, nil, nil)
+	b.ConfigureWorkerFiles(t.TempDir(), f)
+	id := api.TaskArtifactID("owned-task", "native-file")
+	s := &Service{resolveArtifactCopy: func(id string) (api.TaskFileCopy, error) { return backend.ResolveRemoteArtifactCopy(b, id) }}
+	var opened string
+	s.openHTMLFile = func(path string) error { opened = path; return nil }
+	if err := s.OpenHTMLDocument(id); err != nil || filepath.Base(opened) != "content.HtMl" {
+		t.Fatal("missing verified Worker copy", err)
+	}
+	opened = ""
+	if s.OpenHTMLDocument(api.TaskArtifactID("another-task", "native-file")) == nil || opened != "" {
+		t.Fatal("wrong Worker owner")
 	}
 }

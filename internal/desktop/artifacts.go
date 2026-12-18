@@ -46,7 +46,7 @@ func (s *Service) ShowArtifactPreview(id string) error {
 	s.artifactPreviewRequest++
 	request := s.artifactPreviewRequest
 	s.mu.Unlock()
-	copy, err := s.previewSelection(id)
+	copy, err := s.documentSelection(id)
 	s.mu.Lock()
 	stale := request != s.artifactPreviewRequest
 	s.mu.Unlock()
@@ -56,7 +56,7 @@ func (s *Service) ShowArtifactPreview(id string) error {
 	if err != nil {
 		return err
 	}
-	if documentKind(copy.Path) == "" {
+	if kind := documentKind(copy.Path); kind == "" || kind == "html" {
 		return errors.New("此文件类型不支持预览")
 	}
 	selection := ArtifactPreviewSelection{ID: id, Name: artifactDisplayName(copy.Name)}

@@ -616,7 +616,9 @@ remain in the message. The host retains linked images per message and opens
 websites in the platform browser on request. Desktop-only absolute links
 outside this scope use the current local file identity and need an exact
 pin for interactive cards. Their handles stay out of shared IM, Web routes
-and Worker transfers.
+and Worker transfers. On desktop, a click on an HTML file uses the verified
+local document path and the system HTTPS handler. File associations and the
+Web reader are unchanged. Fetching an excerpt or preview never launches an app.
 
 For a published Caelis resource outside the loaded view, the host checks the
 completed tool result in private IM under the original Store, principal and

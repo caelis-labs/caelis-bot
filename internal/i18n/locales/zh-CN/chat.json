@@ -159,6 +159,7 @@
   "approvalSent": "已提交，等待确认",
   "approvalUnknown": "连接或结果待确认，请重新连接核对",
   "revealInFinder": "在访达中显示",
+  "browserOpenFailed": "无法在默认浏览器中打开此文件。",
   "artifactUnavailable": "文件已不可用",
   "readerPreview": "预览",
   "readerSource": "源码",
