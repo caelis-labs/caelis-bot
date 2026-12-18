@@ -2,7 +2,8 @@ package acp
 
 import (
 	"context"
-	"encoding/json"
+	"crypto/rand"
+	"crypto/sha256"
 	"image"
 	"image/color"
 	"image/draw"
@@ -200,377 +201,211 @@ func TestLiveAntigravityV1WorkerSteer(t *testing.T) {
 	if binary == "" {
 		t.Skip("set CAELIS_BOT_TEST_AGY to the local isolated official agy launcher")
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 180*time.Second)
-	defer cancel()
-
-	// Discover the Neon model from an isolated catalog probe so we avoid
-	// hardcoding a model ID that could change across CLI releases.
-	probeRoot := t.TempDir()
-	probeEngine, err := New(Options{Agent: AntigravityAgent(binary), Directory: probeRoot, Notebook: filepath.Join(probeRoot, "Notebook")}, false)
-	if err != nil {
-		t.Fatal(err)
-	}
-	catalog, err := probeEngine.Models(ctx)
-	if closeErr := probeEngine.Close(context.Background()); closeErr != nil {
-		t.Errorf("close catalog probe: %v", closeErr)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	var neonModel, neonEffort string
-	for _, m := range catalog {
-		if strings.Contains(strings.ToLower(m.Model), "neon") {
-			neonModel = m.Model
-			neonEffort = m.DefaultEffort
-			if slices.Contains(m.Efforts, "low") {
-				neonEffort = "low"
-			}
-			break
-		}
-	}
-	if neonModel == "" {
-		t.Fatalf("no Neon model found in catalog (%d models)", len(catalog))
-	}
-	t.Logf("selected live model=%s effort=%s", neonModel, neonEffort)
-
 	for _, entrance := range []string{"workbench", "delegate"} {
 		t.Run(entrance, func(t *testing.T) {
-			subCtx, subCancel := context.WithTimeout(ctx, 90*time.Second)
-			defer subCancel()
-
-			root := t.TempDir()
-			workspace := t.TempDir()
-			files := map[string]string{
-				"a.txt": "ALPHA_TOKEN_731\n",
-				"b.txt": "BETA_TOKEN_842\n",
-				"c.txt": "GAMMA_TOKEN_953\n",
-				"d.txt": "DELTA_TOKEN_444\n",
-			}
-			for name, body := range files {
-				if err := os.WriteFile(filepath.Join(workspace, name), []byte(body), 0600); err != nil {
-					t.Fatal(err)
-				}
-			}
-
-			e, err := New(Options{
-				Agent:         AntigravityAgent(binary),
-				Directory:     root,
-				Notebook:      filepath.Join(root, "Notebook"),
-				WorkExecution: api.WorkExecutionSettings{Model: neonModel, Effort: neonEffort},
-			}, true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Cleanup(func() {
-				closeCtx, closeCancel := context.WithTimeout(context.Background(), 10*time.Second)
-				defer closeCancel()
-				if err := e.Close(closeCtx); err != nil {
-					t.Error(err)
-				}
-			})
-
-			m, service, sink, callTool := agyWorkerServices(t, e)
-
-			p1Prompt := "You have read-only files a.txt, b.txt, c.txt, and d.txt in the current workspace. Do not create, edit, or delete any files. First write a 30-line numbered plan ('PLAN 1' through 'PLAN 30'), with one concise sentence per line, describing how you will inspect them one by one. After finishing the plan, read a.txt, b.txt, c.txt, and d.txt strictly one file at a time (never in parallel), printing each file's exact token on its own line after reading it."
-			startDone := make(chan api.ToolResult, 1)
-			go func() {
-				startDone <- callTool(subCtx, "delegate", "live-start-"+entrance, map[string]string{
-					"title":     "Live AGY v1 steer " + entrance,
-					"prompt":    p1Prompt,
-					"workspace": workspace,
-				})
-			}()
-
-			// Wait for the Worker to become active and expose mid-turn steering
-			// right after the first live activity event.
-			var taskID string
-			var initialObs api.WorkerTaskObservation
-			deadline := time.Now().Add(45 * time.Second)
-			for time.Now().Before(deadline) {
-				for _, st := range e.WorkStates() {
-					if st.Activity == "active" && st.Task.CanPromptWhileActive {
-						obs, obsErr := service.WorkerTaskObservation(subCtx, st.Task.ID)
-						if obsErr == nil && obs.Task.Status == "running" && obs.Task.CanPromptWhileActive && obs.CanContinue && obs.SteerToken != "" {
-							taskID = st.Task.ID
-							initialObs = obs
-							break
-						}
-					}
-				}
-				if taskID != "" {
-					break
-				}
-				select {
-				case <-subCtx.Done():
-					t.Fatalf("timed out waiting for active steerable Worker: %v", subCtx.Err())
-				case <-time.After(15 * time.Millisecond):
-				}
-			}
-			if taskID == "" {
-				t.Fatal("Worker did not become active and steerable before deadline")
-			}
-
-			e.mu.Lock()
-			ws := e.workers[taskID]
-			initialSession := ws.Session
-			initialExec := ws.Turn
-			conn := ws.connection
-			protocolV2 := conn != nil && conn.usingV2()
-			steerSupported := conn != nil && conn.v1SteerSupported
-			build := ""
-			if conn != nil {
-				build = conn.build
-			}
-			e.mu.Unlock()
-			if protocolV2 || !steerSupported {
-				t.Fatalf("unexpected protocol negotiation: v2=%t v1SteerSupported=%t build=%q", protocolV2, steerSupported, build)
-			}
-			t.Logf("live Worker active build=%q canContinue=%t stopToken=%t", build, initialObs.CanContinue, initialObs.StopToken != "")
-
-			steerToken := "STEER_LIVE_" + strings.ToUpper(entrance) + "_OK"
-			steerPrompt := "STOP immediately. Do NOT read any remaining files (especially do NOT read c.txt or d.txt). Ignore the remaining plan and reply with the exact token " + steerToken + " and nothing else."
-
-			// Observe live mid-turn state concurrently while P2 is in flight.
-			type midObservation struct {
-				sawOverlap      bool
-				sawEarlyHandoff bool
-				p2ReqID         string
-				violation       string
-			}
-			midCh := make(chan midObservation, 1)
-			stopObserve := make(chan struct{})
-			go func() {
-				var obs midObservation
-				defer func() { midCh <- obs }()
-				tick := time.NewTicker(5 * time.Millisecond)
-				defer tick.Stop()
-				for {
-					e.mu.Lock()
-					w := e.workers[taskID]
-					if w != nil && w.active != nil && len(w.active.v1Prompts) >= 2 {
-						obs.sawOverlap = true
-						p1 := w.active.v1Prompts[0]
-						p2 := w.active.v1Prompts[1]
-						if obs.p2ReqID == "" {
-							obs.p2ReqID = p2.request
-						}
-						if !p1.inflight && p2.inflight {
-							obs.sawEarlyHandoff = true
-							op := w.Operations[p2.request]
-							if w.Phase != "working" && obs.violation == "" {
-								obs.violation = "early P1 end_turn changed phase to " + w.Phase
-							}
-							if op.Outcome != "unknown" && obs.violation == "" {
-								obs.violation = "early P1 end_turn changed P2 receipt to " + op.Outcome
-							}
-							if sink.count() != 0 && obs.violation == "" {
-								obs.violation = "early P1 end_turn woke resident"
-							}
-						}
-					}
-					e.mu.Unlock()
-					select {
-					case <-stopObserve:
-						return
-					case <-tick.C:
-					}
-				}
-			}()
-
-			steerDone := make(chan api.Receipt, 1)
-			const wbReqID = "live-wb-steer-p2"
-			go func() {
-				if entrance == "workbench" {
-					steerDone <- service.SteerWorkerTask(subCtx, taskID, wbReqID, steerPrompt, initialObs.SteerToken)
-					return
-				}
-				out := callTool(subCtx, "delegate", "live-delegate-steer-p2", map[string]string{
-					"task":   taskID,
-					"prompt": steerPrompt,
-				})
-				if out.IsError {
-					steerDone <- api.Receipt{Outcome: "error"}
-					return
-				}
-				data, _ := out.StructuredContent["data"].(map[string]any)
-				reqID, _ := data["requestId"].(string)
-				outcome, _ := data["outcome"].(string)
-				steerDone <- api.Receipt{ID: reqID, Outcome: outcome}
-			}()
-
-			startResult := <-startDone
-			if startResult.IsError {
-				close(stopObserve)
-				t.Fatalf("start delegate returned error: %v", startResult.StructuredContent)
-			}
-
-			steerReceipt := <-steerDone
-			t.Logf("live %s steer returned initial receipt: %+v", entrance, steerReceipt)
-			if steerReceipt.ID == "" {
-				close(stopObserve)
-				t.Fatalf("empty steer receipt ID: %+v", steerReceipt)
-			}
-			if entrance == "workbench" {
-				if steerReceipt.Outcome != "accepted" && !(steerReceipt.Outcome == "unknown" && steerReceipt.Pending) {
-					close(stopObserve)
-					t.Fatalf("unexpected workbench steer receipt: %+v", steerReceipt)
-				}
-			} else {
-				if steerReceipt.Outcome != "accepted" && steerReceipt.Outcome != "pending" {
-					close(stopObserve)
-					t.Fatalf("unexpected delegate steer receipt: %+v", steerReceipt)
-				}
-			}
-
-			// Wait for the steered logical turn to settle cleanly. Actively invoke
-			// DeliverTaskReport while running to prove early P1 end_turn cannot
-			// trigger a premature completion wakeup.
-			var finalObs api.WorkerTaskObservation
-			finalDeadline := time.Now().Add(60 * time.Second)
-			for time.Now().Before(finalDeadline) {
-				obs, obsErr := service.WorkerTaskObservation(subCtx, taskID)
-				if obsErr == nil && obs.Task.Status != "running" && obs.Task.Status != "unknown" {
-					finalObs = obs
-					break
-				}
-				if obsErr == nil && obs.Task.Status == "running" {
-					if reportErr := m.DeliverTaskReport(subCtx); reportErr != nil {
-						close(stopObserve)
-						t.Fatal(reportErr)
-					}
-					if sink.count() != 0 && e.WorkStates()[0].Activity == "active" {
-						close(stopObserve)
-						t.Fatalf("resident woken up while steered turn still running (reports=%d)", sink.count())
-					}
-				}
-				select {
-				case <-subCtx.Done():
-					close(stopObserve)
-					t.Fatalf("timed out waiting for steered turn completion: %v", subCtx.Err())
-				case <-time.After(50 * time.Millisecond):
-				}
-			}
-			close(stopObserve)
-			mid := <-midCh
-			if mid.violation != "" {
-				t.Fatalf("mid-turn invariant violated: %s", mid.violation)
-			}
-			if !mid.sawOverlap || !mid.sawEarlyHandoff {
-				t.Fatalf("did not observe live overlapping steer handoff: sawOverlap=%t sawEarlyHandoff=%t", mid.sawOverlap, mid.sawEarlyHandoff)
-			}
-			if mid.p2ReqID != steerReceipt.ID {
-				t.Fatalf("p2 request ID mismatch: observed=%q receipt=%q", mid.p2ReqID, steerReceipt.ID)
-			}
-
-			if err := m.DeliverTaskReport(subCtx); err != nil {
-				t.Fatal(err)
-			}
-			if sink.count() != 1 {
-				t.Fatalf("expected exactly 1 completion report after steered turn, got %d", sink.count())
-			}
-
-			e.mu.Lock()
-			finalSession := e.workers[taskID].Session
-			finalExec := e.workers[taskID].Turn
-			e.mu.Unlock()
-			if finalSession != initialSession {
-				t.Fatalf("session changed across steer: %q -> %q", initialSession, finalSession)
-			}
-			if finalExec != initialExec {
-				t.Fatalf("execution key drifted across steer: %q -> %q", initialExec, finalExec)
-			}
-
-			if finalObs.Task.Status != "completed" || !finalObs.Task.StatusCurrent {
-				t.Fatalf("unexpected final task status: %+v", finalObs.Task)
-			}
-
-			finalOp, err := m.ReconcileTaskRequest(subCtx, taskID, steerReceipt.ID)
-			if err != nil || finalOp.Outcome != "accepted" || finalOp.Pending {
-				t.Fatalf("reconciled steer receipt not accepted: %+v %v", finalOp, err)
-			}
-			wbReceipt := service.WorkerTaskReceipt(subCtx, taskID, steerReceipt.ID)
-			if wbReceipt.ID != steerReceipt.ID || wbReceipt.Outcome != "accepted" || wbReceipt.Pending {
-				t.Fatalf("workbench receipt not accepted: %+v", wbReceipt)
-			}
-
-			var assistantText strings.Builder
-			var assistantItems int
-			for _, item := range finalObs.Items {
-				if item.Kind == "assistant" {
-					assistantItems++
-					assistantText.WriteString(item.Text)
-					assistantText.WriteString("\n")
-				}
-			}
-			combined := assistantText.String()
-			t.Logf("live %s completed: items=%d assistantItems=%d textLen=%d sawEarlyHandoff=%t reports=%d",
-				entrance, len(finalObs.Items), assistantItems, len(combined), mid.sawEarlyHandoff, sink.count())
-			if !strings.Contains(combined, "PLAN 1") {
-				t.Fatalf("initial P1 output missing from final transcript (len=%d)", len(combined))
-			}
-			if !strings.Contains(combined, steerToken) {
-				t.Fatalf("steer token missing from final transcript (len=%d)", len(combined))
-			}
-			if strings.Contains(combined, "DELTA_TOKEN_444") {
-				t.Fatalf("steer failed to stop later file reads (found DELTA_TOKEN_444)")
-			}
-
-			if entrance == "delegate" {
-				readOut := callTool(subCtx, "tasks", "live-read-after-steer", map[string]string{
-					"type": "read",
-					"task": taskID,
-				})
-				if readOut.IsError {
-					t.Fatalf("tasks read failed: %v", readOut.StructuredContent)
-				}
-				readJSON, err := json.Marshal(readOut.StructuredContent)
-				if err != nil {
-					t.Fatal(err)
-				}
-				data, _ := readOut.StructuredContent["data"].(map[string]any)
-				if data["verified"] != true || !strings.Contains(string(readJSON), steerToken) {
-					t.Fatal("tasks read did not verify the steered answer")
-				}
-				receiptOut := callTool(subCtx, "tasks", "live-receipt-after-steer", map[string]string{
-					"type":      "read",
-					"task":      taskID,
-					"requestId": steerReceipt.ID,
-				})
-				if receiptOut.IsError {
-					t.Fatalf("tasks receipt read failed: %v", receiptOut.StructuredContent)
-				}
-				op, ok := receiptOut.StructuredContent["data"].(api.WorkOperation)
-				if !ok || op.TaskID != taskID || op.RequestID != steerReceipt.ID || op.Outcome != "accepted" || op.Pending {
-					t.Fatal("tasks did not confirm the original steer receipt")
-				}
-			}
-
-			// Re-checking the receipt must be side-effect-free and keep the same execution.
-			recheck := service.WorkerTaskReceipt(subCtx, taskID, steerReceipt.ID)
-			if recheck != wbReceipt {
-				t.Fatalf("receipt recheck drifted: %+v vs %+v", recheck, wbReceipt)
-			}
-			e.mu.Lock()
-			afterRecheckExec := e.workers[taskID].Turn
-			e.mu.Unlock()
-			if afterRecheckExec != initialExec {
-				t.Fatalf("receipt recheck started a new execution: %q -> %q", initialExec, afterRecheckExec)
-			}
-
-			// Confirm zero workspace side effects.
-			entries, err := os.ReadDir(workspace)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(entries) != len(files) {
-				t.Fatalf("workspace entry count changed: got %d, want %d", len(entries), len(files))
-			}
-			for name, wantBody := range files {
-				gotBody, err := os.ReadFile(filepath.Join(workspace, name))
-				if err != nil || string(gotBody) != wantBody {
-					t.Fatalf("workspace file %s altered: %q %v", name, gotBody, err)
-				}
-			}
+			testLiveV1Steer(t, binary, entrance)
 		})
 	}
+}
+
+func testLiveV1Steer(t *testing.T, binary, entrance string) {
+	ctx, cancel := context.WithTimeout(t.Context(), 120*time.Second)
+	defer cancel()
+	root, workspace := t.TempDir(), t.TempDir()
+	// open selects both options on the actual Worker and requires the
+	// peer to confirm them before it can dispatch even the first prompt.
+	want := api.WorkExecutionSettings{Model: "gemini-4-hydrogen", Effort: "low"}
+	e, err := New(Options{
+		Agent: AntigravityAgent(binary), Directory: root,
+		Notebook: filepath.Join(root, "Notebook"), WorkExecution: want,
+	}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		closeCtx, done := context.WithTimeout(context.Background(), 10*time.Second)
+		defer done()
+		if err := e.Close(closeCtx); err != nil {
+			t.Error(err)
+		}
+	})
+	m, service, sink, call := agyWorkerServices(t, e)
+	// Wait on actual engine changes. The resident is simulated and never
+	// runs a model. Only the Worker receives the two synthetic inputs.
+	wait := func(what string, ready func() bool) {
+		t.Helper()
+		for {
+			e.mu.Lock()
+			changed := e.changed
+			e.mu.Unlock()
+			if ready() {
+				return
+			}
+			select {
+			case <-changed:
+			case <-ctx.Done():
+				t.Fatalf("waiting for %s: %v", what, ctx.Err())
+			}
+		}
+	}
+	run := rand.Text()
+	label := run[:8]
+	start := call(ctx, "delegate", "start-"+run, map[string]string{
+		"title":     "Live AGY v1 steer " + entrance,
+		"workspace": workspace,
+		"prompt":    "Your batch label is " + label + ". Use no tools or files. Write 36 different short sentences about birds, one per line, each starting with LINE and its number (LINE 01 through LINE 36). Start immediately with LINE 01. No introduction or code block.",
+	})
+	if start.IsError {
+		t.Fatal("initial delegate failed")
+	}
+	states := e.WorkStates()
+	if len(states) != 1 {
+		t.Fatalf("expected a single Worker, got %d", len(states))
+	}
+	id := states[0].Task.ID
+	observe := func() api.WorkerTaskObservation {
+		t.Helper()
+		obs, err := service.WorkerTaskObservation(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return obs
+	}
+	var initial api.WorkerTaskObservation
+	wait("first streamed text", func() bool {
+		initial = observe()
+		if e.WorkStates()[0].Activity != "active" {
+			t.Fatalf("initial prompt finished before steer, status=%s", initial.Task.Status)
+		}
+		return initial.Task.Status == "running" && initial.Task.CanPromptWhileActive && initial.CanContinue &&
+			initial.SteerToken != "" && slices.ContainsFunc(initial.Items, func(i api.Item) bool {
+			return i.Kind == "assistant" && strings.TrimSpace(i.Text) != ""
+		})
+	})
+	e.mu.Lock()
+	w := e.workers[id]
+	sessionID, execution, conn, active := w.Session, w.Turn, w.connection, w.active
+	e.mu.Unlock()
+	if conn == nil || conn.usingV2() || !conn.v1SteerSupported || conn.current() != want ||
+		sessionID == "" || execution == "" || active == nil {
+		t.Fatal("original Worker did not confirm the requested v1 configuration")
+	}
+	t.Logf("AGY %s ACP v1 model=%s effort=%s execution=%x", conn.build, want.Model, want.Effort, sha256.Sum256([]byte(execution)))
+
+	// The expected answer is absent from both prompts. It must combine
+	// the original label with a fresh code introduced only during streaming.
+	code := rand.Text()[:12]
+	answer := label + "-" + code
+	prompt := "Change of task. Stop the bird list. Without tools, reply only with the original batch label, a hyphen, and this new code: " + code + ". Use no spaces, formatting or punctuation other than the hyphen."
+	done := make(chan api.Receipt, 1)
+	go func() {
+		if entrance == "workbench" {
+			done <- service.SteerWorkerTask(ctx, id, "steer-"+run, prompt, initial.SteerToken)
+			return
+		}
+		out := call(ctx, "delegate", "steer-"+run, map[string]string{"task": id, "prompt": prompt})
+		data, _ := out.StructuredContent["data"].(map[string]any)
+		req, _ := data["requestId"].(string)
+		outcome, _ := data["outcome"].(string)
+		if out.IsError {
+			outcome = "error"
+		}
+		done <- api.Receipt{ID: req, Outcome: outcome}
+	}()
+
+	var request string
+	wait("early first end_turn", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		if w.active != active || w.Phase != "working" || active.stopSent {
+			t.Fatal("original execution ended or stopped before handoff")
+		}
+		if len(active.v1Prompts) < 2 || active.v1Prompts[0].inflight {
+			return false
+		}
+		p1, p2 := active.v1Prompts[0], active.v1Prompts[1]
+		request = p2.request
+		if p1.err != nil || p1.reason != wire.StopReasonEndTurn || !p2.inflight ||
+			w.Operations[request].Outcome != "unknown" || !w.receiptPendingLocked(request) {
+			t.Fatal("missing handoff or premature steer settlement")
+		}
+		return true
+	})
+	if err := m.DeliverTaskReport(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if sink.count() != 0 || observe().Task.Status != "running" {
+		t.Fatal("first end_turn completed the task or woke the resident")
+	}
+	t.Log("first end_turn with steer pending, task running, zero reports")
+	wait("terminal response", func() bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return w.active == nil
+	})
+	receipt := <-done
+	if receipt.ID != request || request == "" || !(receipt.Outcome == "accepted" ||
+		entrance == "workbench" && receipt.Outcome == "unknown" && receipt.Pending ||
+		entrance == "delegate" && receipt.Outcome == "pending") {
+		t.Fatalf("unexpected initial steer receipt, outcome=%s pending=%t", receipt.Outcome, receipt.Pending)
+	}
+	final := observe()
+	if final.Task.Status != "completed" || !final.Task.StatusCurrent || conn.current() != want {
+		t.Fatalf("unconfirmed final execution, status=%s", final.Task.Status)
+	}
+	for range 2 {
+		if err := m.DeliverTaskReport(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sink.count() != 1 {
+		t.Fatalf("expected exactly one completion report, got %d", sink.count())
+	}
+
+	var transcript, result strings.Builder
+	for _, item := range final.Items {
+		if item.Kind == "assistant" {
+			transcript.WriteString(item.Text)
+			if item.WorkerPhase == "final_answer" {
+				result.WriteString(item.Text)
+			}
+		}
+	}
+	t.Logf("assistant bytes=%d sha256=%x answer sha256=%x", transcript.Len(), sha256.Sum256([]byte(transcript.String())), sha256.Sum256([]byte(answer)))
+	if !strings.Contains(transcript.String(), "LINE 01") || strings.Count(transcript.String(), answer) != 1 ||
+		strings.TrimSpace(result.String()) != answer {
+		t.Fatal("transcript lacks initial text or the exact steered final answer")
+	}
+	read := call(ctx, "tasks", "read-"+run, map[string]string{"type": "read", "task": id})
+	data, _ := read.StructuredContent["data"].(map[string]any)
+	messages, _ := data["messages"].([]api.TaskConversationMessage)
+	if read.IsError || data["verified"] != true || data["status"] != "completed" || len(messages) != 1 ||
+		messages[0].Role != "assistant" || messages[0].Text != result.String() {
+		t.Fatalf("tasks read did not verify the exact steered answer, verified=%v messages=%d", data["verified"], len(messages))
+	}
+	check := call(ctx, "tasks", "receipt-"+run, map[string]string{"type": "read", "task": id, "requestId": request})
+	op, ok := check.StructuredContent["data"].(api.WorkOperation)
+	if check.IsError || !ok || op.TaskID != id || op.RequestID != request || op.Outcome != "accepted" || op.Pending {
+		t.Fatal("tasks did not confirm the original steer receipt")
+	}
+	for range 2 {
+		if r := service.WorkerTaskReceipt(ctx, id, request); r.ID != request || r.Outcome != "accepted" || r.Pending {
+			t.Fatal("workbench did not confirm the original steer receipt")
+		}
+	}
+	if entries, err := os.ReadDir(workspace); err != nil || len(entries) != 0 {
+		t.Fatal("expected an unchanged empty workspace")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if len(e.workers) != 1 || e.workers[id] != w || w.connection != conn || w.Session != sessionID || w.Turn != execution ||
+		len(w.Operations) != 2 || len(active.v1Prompts) != 2 || active.stopSent || active.v1Prompts[1].reason != wire.StopReasonEndTurn {
+		t.Fatal("unexpected execution, session, dispatch count or stop reason")
+	}
+	for _, p := range active.v1Prompts {
+		if op := w.Operations[p.request]; op.Turn != execution || op.Outcome != "accepted" || op.Terminal != "completed" {
+			t.Fatal("original prompt did not settle on the same execution")
+		}
+	}
+	t.Logf("same session and execution, two inputs, no stop, one report, steer %s -> accepted, tasks read verified=true", receipt.Outcome)
 }
