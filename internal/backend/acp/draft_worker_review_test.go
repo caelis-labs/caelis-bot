@@ -45,9 +45,10 @@ func TestACPWorkerLateSampleSettlesOriginalInputWithoutReopeningTurn(t *testing.
 	}
 	m := open()
 	task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "original-start", Prompt: "worker-bridge:start-running", Workspace: workspace})
-	if err != nil || task.Outcome != "accepted" {
+	if err != nil || task.Outcome != "accepted" && !task.InputPending {
 		t.Fatalf("start: %+v, %v", task, err)
 	}
+	waitWorkerInput(t, e, m, task.ID, "original-start", "accepted")
 	var initial api.WorkState
 	waitFor(t, e, func(api.Snapshot) bool {
 		initial = e.WorkStates()[0]
@@ -130,16 +131,18 @@ func TestACPWorkerLateSampleSettlesOriginalInputWithoutReopeningTurn(t *testing.
 	}
 }
 
-func TestACPV2WorkerUnknownForegroundBlocksNewInput(t *testing.T) {
+func TestACPV2WorkerUnknownForegroundAndMissingResumeSnapshot(t *testing.T) {
 	for _, scenario := range []string{"explicit-unknown", "lost-after-resume"} {
 		t.Run(scenario, func(t *testing.T) {
-			e, _, service, callTool := draftWorkerHarness(t)
+			e, m, service, callTool := draftWorkerHarness(t)
 			workspace := t.TempDir()
 			first := callTool(t.Context(), "delegate", "start", map[string]string{"prompt": "worker-bridge:start-running", "workspace": workspace})
 			if first.IsError {
 				t.Fatal(first.StructuredContent)
 			}
 			id := first.StructuredContent["data"].(map[string]any)["id"].(string)
+			session, request := bridgeMarker(t, workspace, "start-running")
+			waitWorkerInput(t, e, m, id, request, "accepted")
 			if scenario == "explicit-unknown" {
 				set := callTool(t.Context(), "delegate", "simulate-unknown", map[string]string{"task": id, "prompt": "worker-bridge:set-unknown"})
 				if set.IsError {
@@ -164,7 +167,24 @@ func TestACPV2WorkerUnknownForegroundBlocksNewInput(t *testing.T) {
 				return s.connection != nil && s.Task.Status == "unknown" && !s.recovering
 			})
 			view, err := service.WorkerTaskObservation(t.Context(), id)
-			if err != nil || view.CanContinue || view.Task.CanPromptWhileActive {
+			if err != nil || view.StopToken != "" || view.Task.StatusCurrent {
+				t.Fatalf("invented foreground: %+v %v", view, err)
+			}
+			if scenario == "explicit-unknown" {
+				if !view.CanContinue || !view.Task.CanPromptWhileActive {
+					t.Fatal("healthy v2 connection blocked prompts in an unknown foreground")
+				}
+				got := service.ContinueWorkerTask(t.Context(), id, "custom-state", "worker-bridge:immediate")
+				if got.Outcome != "accepted" && !got.Pending {
+					t.Fatal(got)
+				}
+				if next, req := bridgeMarker(t, workspace, "immediate"); next != session || req != "custom-state" {
+					t.Fatal(next, req)
+				}
+				waitWorkerInput(t, e, m, id, "custom-state", "accepted")
+				return
+			}
+			if view.CanContinue || view.Task.CanPromptWhileActive {
 				t.Fatalf("unknown foreground shown as actionable: %+v %v", view, err)
 			}
 			workbench := service.ContinueWorkerTask(t.Context(), id, "workbench-blocked", "worker-bridge:unexpected-workbench")

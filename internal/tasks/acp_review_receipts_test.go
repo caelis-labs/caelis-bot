@@ -23,7 +23,7 @@ func (f *reviewReceiptRuntime) StartWork(ctx context.Context, in api.WorkStart) 
 	if f.rejectStart {
 		task.Status, task.Outcome = "failed", "rejected"
 		delete(f.states, task.ID)
-		return task, originalInputRejection(fixtureAuthRejection, nil)
+		return task, &api.WorkMessageRejection{Code: fixtureAuthRejection, Cause: errors.New("fixture refusal")}
 	}
 	return task, err
 }
@@ -68,7 +68,7 @@ func TestOriginalWorkerRejectionSurvivesSynchronousPathAndRestart(t *testing.T) 
 						f.states[key] = state
 					}
 					f.result = api.Task{ID: id, Status: "completed", Outcome: "rejected"}
-					f.err = originalInputRejection(fixtureAuthRejection, nil)
+					f.err = &api.WorkMessageRejection{Code: fixtureAuthRejection, Cause: errors.New("fixture refusal")}
 					task, err = m.SendTask(ctx, in)
 				} else {
 					f.err = errors.New("lost the original response")

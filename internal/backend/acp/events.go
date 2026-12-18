@@ -61,9 +61,7 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 		return nil
 	}
 	t.activityObserved = true
-	// V1 updates identify a session, not a prompt. A fresh session has no
-	// earlier turn whose output can race its first prompt. On a reused or
-	// loaded session, only this prompt's RPC response can prove acceptance.
+	// Only the resident uses the fresh-session shortcut.
 	if t.stableFirstPrompt {
 		if err := e.confirm(s, t); err != nil {
 			return err
@@ -251,7 +249,7 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 		return api.Decision{}, false
 	case <-i.turn.done:
 		return api.Decision{}, false
-	case <-i.turn.cancelPermission:
+	case <-i.turn.cancelWritten:
 		return api.Decision{}, false
 	case d := <-answer:
 		e.mu.Lock()

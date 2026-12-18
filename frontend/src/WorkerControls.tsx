@@ -23,12 +23,17 @@ async function checkDelivery(id:string,request:string){
  return result;
 }
 
-function deliveryResult(receipt:Receipt){
- if(receipt.outcome==='accepted')return 'chat.workbenchDeliveryConfirmed';
- if(receipt.outcome==='rejected'||receipt.outcome==='conflicted')return 'chat.workbenchInputRejected';
+function checkIssue(receipt:Receipt){
  if(receipt.checkIssue==='failed')return 'chat.workbenchCheckFailed';
  if(receipt.checkIssue==='unavailable')return 'chat.workbenchCheckUnavailable';
- return receipt.pending?'chat.workbenchDeliveryPending':'chat.workbenchStillUnconfirmed';
+ return 'chat.workbenchStillUnconfirmed';
+}
+
+function refusalKey(reason?:string){
+ return reason==='worker_auth_required'?'chat.workbenchInputSignIn':
+   reason==='owner_unavailable'?'chat.workbenchInputOwnerUnavailable':
+   reason==='worker_turn_changed'?'chat.workbenchInputTurnChanged':
+   reason==='worker_send_cancelled'?'chat.workbenchInputCancelled':'chat.workbenchInputRejected';
 }
 
 type Feedback='sending'|'checking'|'pending'|'accepted'|'rejected'|'unknown';
@@ -48,26 +53,27 @@ export const WorkerDelivery=createContext<{
 
 // The composer owns the receipt for its own draft. A message sent by the
 // resident has no local draft, including when the user reopens the task.
-export function WorkerInputDelivery({request,delivered}:{request:string;delivered:boolean}){
+export function WorkerInputDelivery({request,rejected}:{request:string;rejected:boolean}){
  const {t}=useI18n();
  const {id,receipt,outstanding,refresh,canEdit}=useContext(WorkerDelivery)!;
  const [checking,setChecking]=useState(false);
  const [checked,setChecked]=useState<Receipt>();
+ // The composer owns the single check action for an outstanding local input.
+ if(outstanding===request)return null;
  const proof=receipt?.id===request&&receipt.outcome!=='unknown'?receipt:checked;
- const accepted=proof?.outcome==='accepted';
- const rejected=proof?.outcome==='rejected'||proof?.outcome==='conflicted';
- if(delivered&&!accepted||accepted&&!checked&&!checking)return null;
+ if(proof?.outcome==='accepted'||proof?.pending)return null;
+ const refused=rejected||proof?.outcome==='rejected'||proof?.outcome==='conflicted';
  const check=async()=>{
   setChecking(true);
   setChecked(await checkDelivery(id,request));
   setChecking(false);
   refresh();
  };
- const key=accepted?'chat.workbenchDeliveryConfirmed':rejected?'chat.workbenchInputRejected':
-  checking?'chat.workbenchCheckingReceipt':checked?deliveryResult(checked):'chat.workbenchInputUnconfirmed';
- return <p className="worker-input-status" data-state={accepted?'accepted':rejected?'rejected':'unknown'} role="status">
+ const key=refused?refusalKey(proof?.rejection):
+  checking?'chat.workbenchCheckingReceipt':checked?checkIssue(checked):'chat.workbenchInputUnconfirmed';
+ return <p className="worker-input-status" data-state={refused?'rejected':'unknown'} role="status">
   {t(key)}{' '}
-  {!accepted&&!rejected&&outstanding!==request&&<button type="button" className="worker-receipt-check" disabled={!canEdit||checking} onClick={check}>
+  {!refused&&<button type="button" className="worker-receipt-check" disabled={!canEdit||checking} onClick={check}>
    <ArrowClockwiseIcon size={14} aria-hidden="true"/>{t('chat.workbenchCheckReceipt')}
   </button>}
  </p>;
@@ -91,6 +97,9 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
  const token=value?.stopToken??'';
  const stopState=stop?.token===token?stop.outcome:undefined;
  const pending=feedback==='sending'||feedback==='checking';
+ // A live receipt can span an entire turn. Keep the submitted edit for
+ // recovery, but leave the editor available for a new draft or guarded stop.
+ const text=feedback==='pending'&&draft.request===requestID?'':draft.text;
  const canSendNewInput=value?.task.canPromptWhileActive&&!draft.request;
  const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(!stopState||stopState==='rejected')&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending');
  const outstanding=value?.pendingFollowup;
@@ -114,7 +123,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
   applyOutcome(original,readback.outcome,readback.pending,readback.rejection);
  },[applyOutcome,draft.request,feedback,id,outstanding,readback,requestID]);
  const send=async(check:boolean)=>{
-  if(!canEdit||composing.current===id||busy.current.has(id)||(!check&&(!canContinue||!draft.text.trim())))return;
+  if(!canEdit||composing.current===id||busy.current.has(id)||(!check&&(!canContinue||!text.trim())))return;
   const request=check?requestID:crypto.randomUUID();
   if(!request)return;
   busy.current.add(id);
@@ -122,18 +131,18 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
   const settle=(receipt:Receipt)=>applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',
    receipt?.id===request&&receipt.pending,receipt?.id===request?receipt.rejection:undefined);
   try{
-   const text=draft.text.trim();
+   const prompt=text.trim();
    if(check){
     const receipt=await checkDelivery(id,request);
     applyOutcome(request,receipt.outcome,receipt.pending,receipt.rejection,receipt);
-   }else if(value?.steerToken)settle(await backend<Receipt>('SteerWorkerTask',id,request,text,value.steerToken));
-   else settle(await backend<Receipt>('ContinueWorkerTask',id,request,text));
+   }else if(value?.steerToken)settle(await backend<Receipt>('SteerWorkerTask',id,request,prompt,value.steerToken));
+   else settle(await backend<Receipt>('ContinueWorkerTask',id,request,prompt));
   }catch{
    settle(await readDelivery(id,request));
   }finally{busy.current.delete(id);refresh();}
  };
  const interrupt=async()=>{
-  if(!canEdit||busy.current.has(id)||draft.text||!token||unavailable||stopState&&stopState!=='rejected')return;
+  if(!canEdit||busy.current.has(id)||text||!token||unavailable||stopState&&stopState!=='rejected')return;
   busy.current.add(id);
   const settle=(outcome:string)=>update(old=>({...old,stop:{token,outcome}}));
   settle('sending');
@@ -141,21 +150,17 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
   catch{settle('unknown');}
   finally{busy.current.delete(id);refresh();}
  };
- const refusal=rejection==='worker_auth_required'?'chat.workbenchInputSignIn':
-   rejection==='owner_unavailable'?'chat.workbenchInputOwnerUnavailable':
-   rejection==='worker_turn_changed'?'chat.workbenchInputTurnChanged':
-   rejection==='worker_send_cancelled'?'chat.workbenchInputCancelled':'chat.workbenchInputRejected';
- // A draft always keeps the send action, even if its target disappears.
- const action=draft.text||!token?'send':'stop';
- const showEditor=!!(draft.text||value?.canContinue||token||hasInteractions);
- const blocked=draft.text.trim()&&!canContinue&&canEdit?
-   unavailable?'chat.workbenchInputOwnerUnavailable':hasInteractions?'chat.workbenchResolveFirst':'chat.workbenchWaitForRun':undefined;
- const status=feedback==='checking'?'chat.workbenchCheckingReceipt':feedback==='rejected'?refusal:
-   checked?deliveryResult(checked):feedback==='sending'||feedback==='pending'?'chat.statusSending':
-   feedback==='unknown'?'chat.workbenchInputUnconfirmed':blocked;
+ const action=text||!token?'send':'stop';
+ const showEditor=!!(text||value?.canContinue||token||hasInteractions);
+ const blocked=text.trim()&&!canContinue&&canEdit&&!pending&&!unavailable?
+   hasInteractions?'chat.workbenchResolveFirst':'chat.workbenchWaitForRun':undefined;
+ const rejectedRow=feedback==='rejected'&&value?.items.some(item=>item.kind==='user'&&item.id===requestID&&item.requestId===requestID&&item.turnKey&&item.status==='rejected');
+ const status=feedback==='checking'?'chat.workbenchCheckingReceipt':
+   feedback==='rejected'?rejectedRow?undefined:refusalKey(rejection):
+   feedback==='unknown'?checked?checkIssue(checked):'chat.workbenchInputUnconfirmed':blocked;
  const recipient=t('chat.splitWorkerRecipient',{title});
- const canSend=!!canContinue&&!!draft.text.trim();
- const canStop=canEdit&&!draft.text&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
+ const canSend=!!canContinue&&!!text.trim();
+ const canStop=canEdit&&!text&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  const enabled=action==='stop'?canStop:canSend;
  // A press belongs to one enabled action, execution and edit. Invalidate it
  // on every transition, even if the text or target later changes back.
@@ -172,7 +177,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
     {requests}
     {showEditor&&<div className="compose-area worker-compose" inert={!canEdit}>
      <div className="composer-scroll">
-      <textarea className="composer-editor" rows={1} value={draft.text} aria-label={recipient} spellCheck={false} autoCorrect="off"
+      <textarea className="composer-editor" rows={1} value={text} aria-label={recipient} spellCheck={false} autoCorrect="off"
        onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}
        onCompositionStart={()=>{composing.current=id;}}
        onCompositionEnd={event=>{composing.current=undefined;updateDraft(event.currentTarget.value);}}

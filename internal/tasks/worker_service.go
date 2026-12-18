@@ -3,6 +3,7 @@ package tasks
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/workerfiles"
 	"path/filepath"
@@ -326,7 +327,13 @@ func (m *Manager) ReconcileTaskOperation(ctx context.Context, in api.WorkOperati
 }
 
 func (m *Manager) ReconcileTaskRequest(ctx context.Context, id, request string) (api.WorkOperation, error) {
-	return m.reconcileTaskRequest(ctx, id, request, true)
+	op, err := m.reconcileTaskRequest(ctx, id, request, true)
+	// A rejected lookup does not reject the original submission.
+	var refusal *api.WorkMessageRejection
+	if errors.As(err, &refusal) {
+		return api.WorkOperation{}, fmt.Errorf("original Worker receipt read failed: %v", err)
+	}
+	return op, err
 }
 
 func (m *Manager) reconcileTaskRequest(ctx context.Context, id, request string, notify bool) (api.WorkOperation, error) {

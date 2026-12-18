@@ -307,6 +307,16 @@ func TestWorkerReceiptReadIssuesPreserveUnknownDelivery(t *testing.T) {
 	}
 	s.ConfigureWorkerTaskView(workerReadFixture{op: api.WorkOperation{WorkOperationQuery: q, Outcome: "unknown"}})
 	check("")
+	start := q
+	start.Kind = "start"
+	owner := workerReadFixture{op: api.WorkOperation{WorkOperationQuery: start, Outcome: "accepted"}}
+	s.ConfigureWorkerTaskView(owner)
+	if got := s.WorkerTaskReceipt(t.Context(), q.TaskID, q.RequestID); got.Outcome != "accepted" {
+		t.Fatal(got)
+	}
+	if got := workerTaskReceipt(t.Context(), owner, q.TaskID, q.RequestID, true); got.CheckIssue != "unavailable" {
+		t.Fatal("start confirmed a follow-up", got)
+	}
 	for _, field := range []string{"task", "request", "kind"} {
 		wrong := q
 		switch field {

@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -203,7 +204,7 @@ func (a *fixtureAgent) Prompt(ctx context.Context, in wire.PromptRequest) (wire.
 			case err == nil && string(action) == "disconnect":
 				os.Exit(0)
 			case err == nil && string(action) == "stream":
-				if err := a.update(ctx, in.SessionId, "accepted first prompt before its response"); err != nil {
+				if err := a.update(ctx, in.SessionId, "first prompt output before its response"); err != nil {
 					return wire.PromptResponse{}, err
 				}
 				for {
@@ -648,8 +649,9 @@ func TestACPResidentPromotionKeepsRunningWorkerAndToolIsolation(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitFor(t, e, func(api.Snapshot) bool {
-		v, _ := e.ReadWork(t.Context(), in.ID)
-		return v.Status == "running" && v.Outcome == "accepted"
+		v, _ := e.ObserveWork(t.Context(), in.ID)
+		return v.State.Task.Status == "running" && v.State.InputReceipt.Pending &&
+			slices.ContainsFunc(v.Items, func(row api.Item) bool { return row.Kind == "assistant" })
 	})
 	e.mu.Lock()
 	original := e.workers[in.ID].connection

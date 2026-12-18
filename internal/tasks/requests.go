@@ -3,73 +3,10 @@ package tasks
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
-	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
-
-// The ACP prompt write and native acceptance are separate. Allow the initial
-// reply to catch normal startup latency while leaving the original owner live.
-const acpInputReceiptWait = 8 * time.Second
-
-func (m *Manager) awaitACPInput(ctx context.Context, task api.Task, request string, callErr error) (api.Task, error) {
-	if task.ID == "" || task.Outcome != "unknown" {
-		return task, callErr
-	}
-	m.mu.Lock()
-	r := m.state.Records[task.ID]
-	acp := r != nil && (r.Runtime == "antigravity" || r.Runtime == "" && m.provider == "antigravity")
-	m.mu.Unlock()
-	if !acp && !task.InputPending {
-		return task, callErr
-	}
-	ctx, cancel := context.WithTimeout(ctx, acpInputReceiptWait)
-	defer cancel()
-	tick := time.NewTicker(200 * time.Millisecond)
-	defer tick.Stop()
-	var readErr error
-	for ctx.Err() == nil {
-		receipt, err := m.ReconcileTaskRequest(ctx, task.ID, request)
-		if err == nil {
-			task.InputPending = receipt.Pending
-		}
-		if err == nil && settledRequestOutcome(receipt.Outcome) {
-			task.Outcome = receipt.Outcome
-			if receipt.Outcome != "accepted" {
-				if receipt.Kind == "start" {
-					task.Status = "failed"
-				}
-				return task, originalInputRejection(receipt.Rejection, m.releaseRejectedInputFiles(task.ID, request))
-			}
-			return task, nil
-		}
-		// A transient owner read failure says nothing about an already
-		// dispatched prompt. Keep reading the original operation within budget.
-		var identityErr originalOperationReadError
-		switch {
-		case errors.As(err, &identityErr):
-			return task, err
-		case errors.Is(err, api.ErrWorkOperationUnsupported), err == nil && !receipt.Pending:
-			return task, callErr
-		}
-		readErr = err
-		select {
-		case <-ctx.Done():
-		case <-tick.C:
-		}
-	}
-	if task.InputPending {
-		return task, nil
-	}
-	if readErr != nil {
-		// A read failure can carry an adapter's validation error. It cannot
-		// be passed up as a rejection of the original submission.
-		return task, fmt.Errorf("original Worker receipt read failed: %v", readErr)
-	}
-	return task, callErr
-}
 
 // Only exact native input receipts may resolve the original task intent.
 // Snapshot status and later executions carry no evidence about that request.
@@ -88,6 +25,13 @@ func (r *record) applyInputReceipt(v api.WorkOperation) (rollback func()) {
 		r.RequestOutcomes = map[string]string{}
 	}
 	r.RequestOutcomes[v.RequestID] = v.Outcome
+	// A refusal can arrive long after dispatch. Release the retained inputs
+	// in the same checkpoint as the exact negative receipt.
+	paths, refs := r.InputPaths[v.RequestID], r.InputReferences[v.RequestID]
+	if v.Outcome == "rejected" || v.Outcome == "conflicted" {
+		delete(r.InputPaths, v.RequestID)
+		delete(r.InputReferences, v.RequestID)
+	}
 	if addRejection {
 		if r.RequestRejections == nil {
 			r.RequestRejections = map[string]string{}
@@ -95,6 +39,12 @@ func (r *record) applyInputReceipt(v api.WorkOperation) (rollback func()) {
 		r.RequestRejections[v.RequestID] = v.Rejection
 	}
 	return func() {
+		if paths != nil {
+			r.InputPaths[v.RequestID] = paths
+		}
+		if refs != nil {
+			r.InputReferences[v.RequestID] = refs
+		}
 		if addRejection {
 			delete(r.RequestRejections, v.RequestID)
 		}
@@ -123,13 +73,6 @@ func inputRejectionCode(err error) string {
 		return rejection.Code
 	}
 	return ""
-}
-
-func originalInputRejection(code string, err error) error {
-	if code == "" {
-		return err
-	}
-	return &api.WorkMessageRejection{Code: code, Cause: errors.Join(errors.New("The original Worker rejected this input."), err)}
 }
 
 // ReadTaskRequest resolves only an existing ledger record. A missing/ambiguous

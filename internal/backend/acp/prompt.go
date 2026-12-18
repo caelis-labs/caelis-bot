@@ -250,7 +250,7 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		}
 	}()
 	prev, wasLost := s.savedSession, s.lost
-	t := &turn{id: string(c.id) + "/" + id, request: id, source: string(source), origins: origins, user: item, done: make(chan struct{}), cancelPermission: make(chan struct{}), draftDone: make(chan struct{})}
+	t := &turn{id: string(c.id) + "/" + id, request: id, source: string(source), origins: origins, user: item, done: make(chan struct{}), cancelWritten: make(chan struct{}), draftDone: make(chan struct{})}
 	var initialV1 *v1TurnPrompt
 	if c.worker && c.v1SteerSupported {
 		initialV1 = &v1TurnPrompt{request: id, initial: true, inflight: true}
@@ -313,7 +313,9 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		defer cancel()
 	}
 	e.mu.Lock()
-	t.stableFirstPrompt, c.freshStableSession = c.freshStableSession, false
+	// Worker updates are session scoped, even on a fresh session. Only
+	// the prompt RPC can confirm an individual Worker input.
+	t.stableFirstPrompt, c.freshStableSession = !c.worker && c.freshStableSession, false
 	e.mu.Unlock()
 	err = req.Dispatch(dispatchCtx, wire.DispatchOptions{Abort: func(error) error { return c.close() }})
 	if err != nil {
@@ -557,6 +559,11 @@ func (e *Engine) finishTurnLocked(s *session, t *turn, reason wire.StopReason, e
 		}
 		s.Operations[t.stopRequest] = op
 	}
+	// Keep pending continuous until the disconnect observer completes its
+	// bounded recovery, even when this waiter retires the turn first.
+	if c := s.connection; !e.closed && s.Phase == "unknown" && c != nil && c.worker && !c.usingV2() && c.rpc.Err() != nil {
+		s.markRecoveringV1Inputs()
+	}
 	s.active = nil
 	for id, v := range s.approvals {
 		if v.turn != t {
@@ -639,7 +646,12 @@ func (e *Engine) interrupt(ctx context.Context, s *session, key string) error {
 	e.mu.Unlock()
 	err := c.cancelPrompt(ctx)
 	if err == nil {
-		close(t.cancelPermission)
+		close(t.cancelWritten)
+		if c.worker && c.usingV2() {
+			e.mu.Lock()
+			e.signal() // A later prompt can now be submitted during cancellation.
+			e.mu.Unlock()
+		}
 	}
 	return err
 }

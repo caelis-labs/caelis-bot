@@ -290,21 +290,43 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 	type pending struct {
-		card   api.Approval
-		result chan api.Receipt
+		card    api.Approval
+		request string
+	}
+	// Prompt dispatch can finish while the v1 RPC remains open. Observe
+	// its own reply before starting a new turn or checking the stopped input.
+	waitInput := func(id, request, outcome string) {
+		t.Helper()
+		for view := owner.Snapshot(); ; {
+			r := a.Backend.WorkerTaskReceipt(ctx, id, request)
+			if !r.Pending {
+				if r.ID != request || r.Outcome != outcome || r.CheckIssue != "" {
+					t.Fatal("original prompt receipt", r)
+				}
+				return
+			}
+			next, err := owner.WaitSnapshot(ctx, view.Revision)
+			if err != nil {
+				t.Fatal(err)
+			}
+			view = next
+		}
 	}
 	start := func(name string) pending {
 		t.Helper()
 		task, err := m.StartTask(ctx, api.TaskStart{RequestID: "start-" + name, Title: name, Prompt: "previous-turn"})
-		if err != nil || task.Outcome != "accepted" {
+		if err != nil {
 			t.Fatal(task, err)
 		}
-		result := make(chan api.Receipt, 1)
-		go func() { result <- a.Backend.ContinueWorkerTask(ctx, task.ID, "send-"+name, name) }()
+		waitInput(task.ID, "start-"+name, "accepted")
+		result := a.Backend.ContinueWorkerTask(ctx, task.ID, "send-"+name, name)
+		if result.ID != "send-"+name || result.Outcome != "unknown" || !result.Pending {
+			t.Fatal("expected a live prompt", result)
+		}
 		for view := owner.Snapshot(); ; {
 			for _, card := range view.Approvals {
 				if card.TaskID == task.ID && card.Status == "pending" {
-					return pending{card, result}
+					return pending{card, result.ID}
 				}
 			}
 			view, err = owner.WaitSnapshot(ctx, view.Revision)
@@ -380,14 +402,7 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 		if got := a.Backend.StopWorkerTask(ctx, id, view.StopToken); got == "rejected" {
 			t.Fatal("stop rejected")
 		}
-		select {
-		case r := <-p.result:
-			if r.Outcome != "unknown" || r.Pending {
-				t.Fatal("stop settled input", r)
-			}
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
+		waitInput(id, p.request, "unknown")
 		if err := a.Backend.Decide(ctx, api.Decision{ID: p.card.ID, Choice: "native-reject-once"}); err == nil {
 			t.Fatal("stopped approval still actionable")
 		}

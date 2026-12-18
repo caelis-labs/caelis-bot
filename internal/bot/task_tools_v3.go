@@ -155,7 +155,7 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	if task.Outcome == "unknown" && task.InputPending {
 		data["outcome"] = "pending"
 		return compactValue(map[string]any{"ok": true, "outcome": "pending", "data": data,
-			"guidance": "The Host is observing the original submission. Describe ordinary progress if needed. Use tasks read with this task and original requestId only when you need the outcome. Never redispatch it."}, false)
+			"guidance": "The Host is observing this request. Work may already be in progress. Use tasks read with the original task and requestId for its outcome. Never redispatch it."}, false)
 	}
 	if err != nil || task.Status == "unknown" && task.Outcome != "accepted" || task.Outcome == "unknown" || task.Outcome == "rejected" || task.Outcome == "conflicted" {
 		code, message := "unconfirmed", "The original Worker submission is not confirmed. The Host retained its original receipt and will not replay it with a new ID."
@@ -512,7 +512,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		value := map[string]any{"ok": true, "data": v}
 		if v.Pending && (v.Kind == "start" || v.Kind == "send") && v.Outcome == "unknown" {
 			value["outcome"] = "pending"
-			value["guidance"] = "The Host is still observing this submission. Describe ordinary sending progress if needed."
+			value["guidance"] = "The Host is observing the original request. Work may already be in progress. Check task status separately and never resend this request."
 		} else if v.Outcome == "rejected" && v.Rejection != "" {
 			value["outcome"] = "rejected"
 			value["guidance"] = delegationRejectionGuidance(v.Rejection)
@@ -577,6 +577,10 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if err != nil {
 			return compactError("native_stop_unconfirmed", errors.New("original task stop is not confirmed; read the task before another action"))
 		}
+		if task.Outcome == "unknown" {
+			return compactValue(map[string]any{"ok": true, "data": taskReceipt(task),
+				"guidance": "Stop requested. Check the original task status before reporting it stopped or starting replacement work."}, false)
+		}
 		return compactValue(map[string]any{"ok": true, "data": taskReceipt(task)}, false)
 
 	}
@@ -627,6 +631,9 @@ func (r *Runtime) taskStatus(data map[string]any, v api.WorkObservation) {
 		"statusCurrent": task.StatusCurrent,
 	}
 	data["activity"], data["stopPending"] = v.State.Activity, v.State.StopPending
+	if task.CanPromptWhileActive {
+		data["canPromptWhileActive"] = true
+	}
 	data["pendingApprovals"], data["unconfirmedApprovals"] = pending, unconfirmed
 	data["asyncQuestionItems"] = len(v.State.AsyncQuestions)
 	// A retained native question item can contain several fields, some already

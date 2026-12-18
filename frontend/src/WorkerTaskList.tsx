@@ -21,7 +21,7 @@ function shortlist(tasks:Task[],now:number){
  for(const task of tasks){
   switch(stateOf(task)){
    case 'native.taskRunning':case 'native.taskApproval':case 'chat.statusAttention':
-   case 'chat.statusSending':case 'chat.statusInterrupting':
+   case 'chat.statusInProgress':case 'chat.statusInterrupting':
     active.push(task);
     break;
    case 'native.taskFinished':{
@@ -98,7 +98,7 @@ export function WorkerTaskList({tasks,open,select}:{tasks:Task[];open:(id:string
      {machine&&<span className="source-badge desktop-worker-machine">{machine}</span>}
     </span>
     <span className="desktop-worker-row-state">
-     {state==='native.taskRunning'||state==='chat.statusSending'?<WorkerSpinner label={t(state)}/>:t(state)}
+     {state==='native.taskRunning'||state==='chat.statusInProgress'?<WorkerSpinner label={t(state)}/>:t(state)}
     </span>
     <time>{Number.isFinite(at)?(new Date(at).toDateString()===today?clock:date).format(at):'—'}</time>
     <CaretRightIcon size={14} aria-hidden="true"/>

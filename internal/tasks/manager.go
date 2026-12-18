@@ -733,7 +733,6 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 			m.logStartRejection(in, id, task, err)
 			return
 		}
-		task, err = m.awaitACPInput(ctx, task, in.RequestID, err)
 		if started != nil && task.Outcome != "rejected" && task.Outcome != "conflicted" {
 			visible := task
 			if !visible.InputPending && (err != nil || visible.Outcome == "unknown") {
@@ -1123,13 +1122,7 @@ func (m *Manager) rejectMessage(in api.TaskMessage, err error) (api.Task, error)
 	return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Cause: err}
 }
 
-func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Task, err error) {
-	dispatched, allowLiveFollowup := false, false
-	defer func() {
-		if dispatched && (!api.IsWorkerUserMessage(ctx, in) || !allowLiveFollowup) {
-			task, err = m.awaitACPInput(ctx, task, in.RequestID, err)
-		}
-	}()
+func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, error) {
 	finishInputs := m.beginInputPreparation(len(in.Attachments) > 0 || len(in.Files) > 0)
 	defer finishInputs()
 	var fileErr error
@@ -1200,7 +1193,7 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 	if runtime == "" && machine == "" {
 		runtime = m.provider
 	}
-	allowLiveFollowup = live.Task.CanPromptWhileActive && runtime == live.Runtime && !retiredExecution(current, live)
+	allowLiveFollowup := live.Task.CanPromptWhileActive && runtime == live.Runtime && !retiredExecution(current, live)
 	status := current.View.Status
 	duplicate := slices.Contains(current.Requests, in.RequestID)
 	if !duplicate && api.WorkerQuestionAnswer(ctx) != "" && current.FinishedExecution != "" && current.FinishedExecution == current.Execution {
@@ -1278,15 +1271,20 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 	isFollowup := api.IsWorkerUserMessage(ctx, in)
 	// Check the observed execution only for a fresh human submission. A
 	// duplicate always reads its original receipt, even after the Turn ends.
+	steer := live.CurrentSteerToken()
 	if in.SteerToken != "" {
 		if !isFollowup || runtime != live.Runtime || retiredExecution(current, live) ||
-			live.CurrentSteerToken() != in.SteerToken || !allowLiveFollowup && current.unsettledFollowup() != "" {
+			steer != in.SteerToken || !allowLiveFollowup && current.unsettledFollowup() != "" {
 			m.mu.Unlock()
 			return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{
 				Code: "worker_turn_changed", Cause: errors.New("original Worker is no longer available for steering"),
 			}
 		}
 		allowLiveFollowup = true
+	}
+	if allowLiveFollowup && live.SteerToken != "" && steer == "" {
+		m.mu.Unlock()
+		return m.rejectMessage(in, errors.New("original Worker steer target unavailable"))
 	}
 	if isFollowup && !allowLiveFollowup && (current.unsettledFollowup() != "" || !terminal(status) && status != "idle") {
 		m.mu.Unlock()
@@ -1319,7 +1317,7 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 		// observed execution before persisting the native operation. The
 		// caller fingerprint remains stable for later receipt lookup.
 		if allowLiveFollowup && in.SteerToken == "" {
-			in.SteerToken = live.CurrentSteerToken()
+			in.SteerToken = steer
 		}
 		if r.Operations == nil {
 			r.Operations = map[string]api.WorkOperationQuery{}
@@ -1341,7 +1339,6 @@ func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (task api.Ta
 	defer m.notifyWatchlist()
 	m.markInflight(in.ID, true)
 	defer m.markInflight(in.ID, false)
-	dispatched = true
 	v, e := workerIO(m, machine, func() (api.Task, error) { return m.work.SendWork(ctx, in) })
 	v, e = m.captureMessage(in.ID, v, e, false)
 	if v.Outcome == "rejected" || v.Outcome == "conflicted" {

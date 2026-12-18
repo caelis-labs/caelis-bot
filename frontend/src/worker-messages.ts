@@ -162,6 +162,10 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
  // exact input is rejected or becomes unconfirmed, discard cached output
  // from that turn while retaining the outgoing row and its original position.
  const unresolved=new Set(rows.filter(row=>row.turnKey&&row.role==='user'&&(row.status==='unknown'||row.status==='rejected')).map(row=>row.turnKey));
+ // A rejected or uncertain steer cannot invalidate the original prompt's output.
+ if(unresolved.size)for(const row of rows){
+  if(row.role==='user'&&row.status!=='unknown'&&row.status!=='rejected')unresolved.delete(row.turnKey);
+ }
  if(unresolved.size)rows=rows.filter(row=>row.role==='user'||!unresolved.has(row.turnKey));
  if(rows[0]?.tool)rows[0]={...rows[0],incomplete:true};
  const windowIndex=windowStartsAt&&!history.has(windowStartsAt)?rows.findIndex(row=>row.id===windowStartsAt):-1;

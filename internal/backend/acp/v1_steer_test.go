@@ -264,6 +264,13 @@ func (a *agyV1SteerFixture) Prompt(ctx context.Context, in wire.PromptRequest) (
 	}()
 
 	switch mode {
+	case "tool-activity":
+		call := wire.SessionUpdate{ToolCall: &wire.SessionUpdateToolCall{
+			SessionUpdate: "tool_call", ToolCallId: "c1-read", Title: "Read synthetic file", Kind: wire.ToolKindRead, Status: wire.ToolCallStatusInProgress,
+		}}
+		if err := a.rpc().SendNotification(ctx, wire.ClientMethodSessionUpdate, wire.SessionNotification{SessionId: in.SessionId, Update: call}); err != nil {
+			return wire.PromptResponse{}, err
+		}
 	case "wait-before-activity":
 		// Hold before emitting any activity so tests can verify steering is
 		// blocked prior to the first live activity event.
@@ -648,7 +655,7 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 					t.Fatalf("pre-activity steer reached wire: %v", err)
 				}
 
-				// Emit P1 first activity; start confirms and steer opens.
+				// Activity opens steering without confirming P1.
 				releaseReceipt(t, workspace, "p1.activity", "go")
 				started := waitReceiptResult(t, startDone)
 				if started.IsError {
@@ -659,18 +666,20 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 					initial, _ = service.WorkerTaskObservation(t.Context(), taskID)
 					return initial.Task.Status == "running" && initial.Task.CanPromptWhileActive && initial.CanContinue && initial.StopToken != "" && initial.SteerToken != ""
 				})
-				initialExec := e.WorkStates()[0].ExecutionKey
+				state := e.WorkStates()[0]
+				if state.StartReceipt == nil || !state.StartReceipt.Pending || state.StartReceipt.Outcome != "unknown" || started.StructuredContent["outcome"] != "pending" {
+					t.Fatalf("activity settled P1: %+v %v", state.StartReceipt, started.StructuredContent)
+				}
+				initialExec := state.ExecutionKey
 
 				// Dispatch steer P2 via the real workbench or Bot delegate entry.
 				steerDone := make(chan api.Receipt, 1)
-				steerCtx, cancelSteer := context.WithCancel(t.Context())
-				defer cancelSteer()
 				go func() {
 					if entrance == "workbench" {
-						steerDone <- service.SteerWorkerTask(steerCtx, taskID, "wb-steer-p2", "agy-steer:p2:hold", initial.SteerToken)
+						steerDone <- service.SteerWorkerTask(t.Context(), taskID, "wb-steer-p2", "agy-steer:p2:hold", initial.SteerToken)
 						return
 					}
-					out := callTool(steerCtx, "delegate", "delegate-steer-p2", map[string]string{
+					out := callTool(t.Context(), "delegate", "delegate-steer-p2", map[string]string{
 						"task": taskID, "prompt": "agy-steer:p2:hold",
 					})
 					data, _ := out.StructuredContent["data"].(map[string]any)
@@ -727,9 +736,6 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 						t.Fatalf("workbench steer returned non-pending receipt: %+v", got)
 					}
 				} else {
-					// Cancel Bot's 8s await window so we also prove delegate returns
-					// honest pending rather than blocking or claiming accepted.
-					cancelSteer()
 					got := waitReceiptResult(t, steerDone)
 					if got.ID != p2ReqID || got.Outcome != "pending" {
 						t.Fatalf("delegate steer did not report pending while in flight: %+v", got)
@@ -898,10 +904,8 @@ func TestAGYV1WorkerSteerTripleOverlapAndTurn2ReusedSession(t *testing.T) {
 	// yet becomes steerable after emitting activity; C1's early handoff confirms C1
 	// while keeping C2 pending until C2 finishes.
 	c1Done := make(chan api.Receipt, 1)
-	c1Ctx, cancelC1 := context.WithCancel(t.Context())
-	defer cancelC1()
 	go func() {
-		c1Done <- service.ContinueWorkerTask(c1Ctx, taskID, "turn2-c1", "agy-steer:c1:stream-initial")
+		c1Done <- service.ContinueWorkerTask(t.Context(), taskID, "turn2-c1", "agy-steer:c1:tool-activity")
 	}()
 	waitReceiptMarker(t, filepath.Join(workspace, "c1.entered"))
 	waitFor(t, e, func(api.Snapshot) bool {
@@ -909,8 +913,15 @@ func TestAGYV1WorkerSteerTripleOverlapAndTurn2ReusedSession(t *testing.T) {
 		return st.Activity == "active" && st.Task.CanPromptWhileActive
 	})
 	assertNativeReceipt(t, e, taskID, "turn2-c1", "unknown")
-	cancelC1()
-	_ = waitReceiptResult(t, c1Done)
+	if got := waitReceiptResult(t, c1Done); got.ID != "turn2-c1" || got.Outcome != "unknown" || !got.Pending {
+		t.Fatal(got)
+	}
+	live, err := service.WorkerTaskObservation(t.Context(), taskID)
+	if err != nil || live.Task.Status != "running" || !live.CanContinue || live.SteerToken == "" || live.StopToken == "" ||
+		live.FollowupReceipt == nil || !live.FollowupReceipt.Pending || live.FollowupReceipt.ID != "turn2-c1" ||
+		!slices.ContainsFunc(live.Items, func(row api.Item) bool { return row.TurnKey == live.ActiveTurnKey && row.WorkerTool != nil }) {
+		t.Fatalf("second-turn tool activity lost live input or controls: %+v %v", live, err)
+	}
 
 	c2 := service.ContinueWorkerTask(t.Context(), taskID, "turn2-c2", "agy-steer:c2:hold")
 	if c2.Outcome != "unknown" || !c2.Pending {
@@ -1101,11 +1112,14 @@ func TestAGYV1WorkerSteerPermissionAndElicitationBoundaries(t *testing.T) {
 		del := callTool(t.Context(), "delegate", "raced-steer", map[string]string{
 			"task": taskID, "prompt": "agy-steer:p2:race-permission-refusal",
 		})
+		p2Req := del.StructuredContent["data"].(map[string]any)["requestId"].(string)
+		waitWorkerInput(t, e, m, taskID, p2Req, "rejected")
+		del = callTool(t.Context(), "delegate", "raced-steer", map[string]string{
+			"task": taskID, "prompt": "agy-steer:p2:race-permission-refusal",
+		})
 		if !del.IsError || del.StructuredContent["error"].(map[string]string)["code"] != "submission_rejected" {
 			t.Fatalf("raced -32603 permission refusal not classified as rejection: %v", del.StructuredContent)
 		}
-		p2Req := del.StructuredContent["data"].(map[string]any)["requestId"].(string)
-		assertNativeReceipt(t, e, taskID, p2Req, "rejected")
 
 		// P1 MUST remain healthy and active without marking session lost.
 		st := e.WorkStates()[0]
@@ -1238,11 +1252,11 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 			inflight: true,
 		}
 		tr := &turn{
-			id:               "sess/p1-req",
-			request:          "p1-req",
-			done:             make(chan struct{}),
-			cancelPermission: make(chan struct{}),
-			v1Prompts:        []*v1TurnPrompt{p1, p2},
+			id:            "sess/p1-req",
+			request:       "p1-req",
+			done:          make(chan struct{}),
+			cancelWritten: make(chan struct{}),
+			v1Prompts:     []*v1TurnPrompt{p1, p2},
 		}
 		s := &session{
 			path:   filepath.Join(opts.Directory, "acp-workers", "race-task.json"),
@@ -1337,6 +1351,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 			t.Fatal(out.StructuredContent)
 		}
 		id := out.StructuredContent["data"].(map[string]any)["id"].(string)
+		waitFor(t, e, func(api.Snapshot) bool { return e.WorkStates()[0].Task.CanPromptWhileActive })
 		r := service.ContinueWorkerTask(t.Context(), id, "error-after-handoff", "agy-steer:p2:hold")
 		if !r.Pending {
 			t.Fatal(r)
@@ -1445,7 +1460,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		}
 		workspace := t.TempDir()
 		task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "late-start", Prompt: "agy-steer:p1:stream-initial", Workspace: workspace})
-		if err != nil || task.Outcome != "accepted" {
+		if err != nil || task.Outcome != "unknown" || !task.InputPending {
 			t.Fatalf("start: %+v %v", task, err)
 		}
 		waitFor(t, e, func(api.Snapshot) bool { return e.WorkStates()[0].Task.CanPromptWhileActive })
@@ -1489,6 +1504,7 @@ func TestAGYV1WorkerSteerLateFirstResponse(t *testing.T) {
 				t.Fatal(out.StructuredContent)
 			}
 			id := out.StructuredContent["data"].(map[string]any)["id"].(string)
+			waitFor(t, e, func(api.Snapshot) bool { return e.WorkStates()[0].Task.CanPromptWhileActive })
 			obs, err := service.WorkerTaskObservation(t.Context(), id)
 			if err != nil || !obs.CanContinue {
 				t.Fatal(err, obs.Task)

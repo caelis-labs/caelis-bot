@@ -176,7 +176,7 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 		}
 	}
 	if out.FollowupReceipt == nil && out.PendingFollowup != "" {
-		out.FollowupReceipt = new(workerTaskReceipt(ctx, controls, id, out.PendingFollowup))
+		out.FollowupReceipt = new(workerTaskReceipt(ctx, controls, id, out.PendingFollowup, true))
 	}
 	if s.workerQuestions != nil {
 		out.Questions = s.workerQuestions(id)
@@ -193,12 +193,15 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	}
 	idle := v.State.Activity == "idle" &&
 		!slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
-	ready := v.Owner.Observe && !v.State.StopPending && !hasPendingWorkerQuestion(out.Questions)
+	// Session-scoped input can remain available while the old foreground
+	// stops. The adapter owns ordering against the cancellation write.
+	sessionInput := out.Task.CanPromptWhileActive && v.State.SteerToken == ""
+	ready := v.Owner.Observe && !hasPendingWorkerQuestion(out.Questions)
 	if ready && v.Owner.Reconcile && (out.PendingFollowup == "" || out.Task.CanPromptWhileActive) && v.State.Task.StatusCurrent &&
 		!slices.ContainsFunc(out.Approvals, blocksWorkerSteer) {
 		out.SteerToken = v.State.CurrentSteerToken()
 	}
-	out.CanContinue = ready && (out.Task.CanPromptWhileActive && v.State.SteerToken == "" || out.PendingFollowup == "" && idle || out.SteerToken != "")
+	out.CanContinue = ready && (sessionInput || !v.State.StopPending && out.PendingFollowup == "" && idle || out.SteerToken != "")
 	if v.Owner.Reconcile {
 		out.StopToken = api.WorkerStopToken(v.State)
 	}
@@ -269,7 +272,7 @@ func (s *Service) sendWorkerInput(ctx context.Context, in api.TaskMessage) api.R
 		return api.Receipt{ID: request, Outcome: outcome, Pending: true}
 	}
 	if outcome == "unknown" && ctx.Err() == nil {
-		return workerTaskReceipt(ctx, v, id, request)
+		return workerTaskReceipt(ctx, v, id, request, true)
 	}
 	receipt := api.Receipt{ID: request, Outcome: outcome}
 	var rejection *api.WorkMessageRejection
@@ -300,10 +303,11 @@ func (s *Service) WorkerTaskReceipt(ctx context.Context, id, request string) api
 	v, _ := s.workerTaskView().(workerWorkbenchControls)
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	return workerTaskReceipt(ctx, v, id, request)
+	// Timeline checks can target the original start as well as a send.
+	return workerTaskReceipt(ctx, v, id, request, false)
 }
 
-func workerTaskReceipt(ctx context.Context, v workerWorkbenchControls, id, request string) api.Receipt {
+func workerTaskReceipt(ctx context.Context, v workerWorkbenchControls, id, request string, followupOnly bool) api.Receipt {
 	unconfirmed := api.Receipt{ID: request, Outcome: "unknown", CheckIssue: "unavailable"}
 	if v == nil || id == "" || request == "" {
 		return unconfirmed
@@ -315,7 +319,7 @@ func workerTaskReceipt(ctx context.Context, v workerWorkbenchControls, id, reque
 		}
 		return unconfirmed
 	}
-	if op.TaskID != id || op.RequestID != request || op.Kind != "send" {
+	if op.TaskID != id || op.RequestID != request || op.Kind != "send" && (followupOnly || op.Kind != "start") {
 		return unconfirmed
 	}
 	switch op.Outcome {

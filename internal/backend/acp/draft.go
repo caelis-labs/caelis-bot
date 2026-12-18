@@ -173,8 +173,8 @@ func (r promptRequest) wait(ctx context.Context, c *connection, t *turn) (wire.S
 		if err != nil {
 			select {
 			case <-c.rpc.Done():
-				// A final update already read from the stream can prove input
-				// acceptance even when the terminal response was lost.
+				// Drain final updates before settlement. Only a fresh
+				// resident session can infer acceptance from activity.
 				_ = c.rpc.Wait(ctx)
 			default:
 			}

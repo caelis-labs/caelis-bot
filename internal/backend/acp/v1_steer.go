@@ -80,9 +80,6 @@ func (s *session) canSteerV1ActiveLocked() bool {
 	if t.stopRequest != "" || !t.activityObserved || s.hasBlockingInteractionLocked() {
 		return false
 	}
-	if s.StartRequest == t.request && s.Operations[t.request].Outcome != "accepted" {
-		return false
-	}
 	// A late handoff reply does not keep the newest prompt open.
 	tail := t.lastV1Prompt()
 	return tail != nil && tail.inflight

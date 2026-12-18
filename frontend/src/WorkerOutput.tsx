@@ -151,7 +151,7 @@ export function knownWorkerTaskStatusKey(status?:string){
   case 'approval':case 'waiting_approval':case 'awaiting_approval':return 'native.taskApproval';
   case 'attention':return 'chat.statusAttention';
   case 'idle':return 'native.taskIdle';
-  case 'sending':return 'chat.statusSending';
+  case 'sending':return 'chat.statusInProgress';
   case 'stopping':case 'interrupting':return 'chat.statusInterrupting';
  }
 }

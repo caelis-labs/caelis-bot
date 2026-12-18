@@ -195,7 +195,7 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		e.mu.Unlock()
 		return task, err
 	}
-	if in.RequestID == "" || s.recovering || s.lost || s.unknownDraftWorkerState() || s.active != nil && !s.canPromptWhileActive() {
+	if in.RequestID == "" || s.recovering || s.lost || s.active != nil && !s.canPromptWhileActive() {
 		e.mu.Unlock()
 		task.Outcome = "rejected"
 		return task, rejectWork("native_rejected", "The original ACP Worker is active or its last result is uncertain. Read its original receipt.")
@@ -289,6 +289,12 @@ func (e *Engine) StopWorkRequest(ctx context.Context, in api.WorkStop) (api.Task
 	err := e.stopWork(ctx, s, in)
 	e.mu.Lock()
 	task := s.Task
+	// A successful session/cancel write only requests a stop. The task's
+	// input outcome cannot acknowledge it, even when that input was accepted.
+	task.Outcome = "unknown"
+	if op, ok := s.Operations[in.RequestID]; ok && op.Kind == "stop" && op.Fingerprint == api.WorkFingerprint(in) {
+		task.Outcome = op.Outcome
+	}
 	e.mu.Unlock()
 	return task, err
 }
@@ -303,8 +309,7 @@ func (s *session) unknownDraftWorkerState() bool {
 // Caller holds engine.mu.
 func (s *session) canPromptWhileActive() bool {
 	c := s.connection
-	if c == nil || c.rpc == nil || s.recovering || s.lost || s.unknownDraftWorkerState() ||
-		s.active != nil && s.active.stopSent {
+	if c == nil || c.rpc == nil || s.recovering || s.lost {
 		return false
 	}
 	select {
@@ -312,8 +317,20 @@ func (s *session) canPromptWhileActive() bool {
 		return false
 	default:
 	}
+	if t := s.active; t != nil && (t.stopSent || t.stopRequest != "") {
+		// Only v2 scopes cancellation to prompts received before the notification.
+		// Keep the fence on uncertain writes and all turn-bound steering.
+		select {
+		case <-t.cancelWritten:
+			return c.usingV2() && !c.workerResume
+		default:
+			return false
+		}
+	}
 	if c.usingV2() {
-		return true
+		// Prompt insertion is session-scoped in every foreground state.
+		// A resumed owner must first provide its synchronization snapshot.
+		return !c.workerResume
 	}
 	return s.canSteerV1ActiveLocked()
 }
@@ -355,10 +372,16 @@ func (e *Engine) workerState(s *session) api.WorkState {
 		op := s.Operations[id]
 		v.StartReceipt = new(workerOperation(s, api.WorkOperationQuery{TaskID: s.Task.ID, RequestID: id, Kind: op.Kind, Fingerprint: op.Fingerprint}, op))
 	}
-	if s.Turn != "" && s.Operations[s.LastReceipt.ID].V1Steer {
+	// An overlapping prompt can settle after a newer one becomes LastReceipt.
+	// Until its echo is positioned, a v2 input has its own provisional key.
+	draft := s.connection != nil && s.connection.usingV2()
+	if draft || s.Turn != "" && s.Operations[s.LastReceipt.ID].V1Steer {
 		var extra []api.WorkOperation
 		for id, op := range s.Operations {
-			if id == "" || id == s.StartRequest || id == s.LastReceipt.ID || op.Turn != s.Turn || (op.Kind != "send" && op.Kind != "start") {
+			if id == "" || id == s.StartRequest || id == s.LastReceipt.ID || op.Kind != "send" {
+				continue
+			}
+			if op.Turn != s.Turn && !(draft && op.Turn == s.Session+"/"+id && op.Terminal == "") {
 				continue
 			}
 			extra = append(extra, workerOperation(s, api.WorkOperationQuery{TaskID: s.Task.ID, RequestID: id, Kind: op.Kind, Fingerprint: op.Fingerprint}, op))
@@ -516,8 +539,10 @@ func projectWorkerSessionItems(s *session, source []api.Item, bounded bool) []ap
 				item.Status = "completed"
 			case ok && op.Outcome == "rejected":
 				item.Status = "rejected"
-			case item.Kind == "user" && s.receiptPendingLocked(item.RequestID):
+			case ok && s.receiptPendingLocked(item.RequestID):
 				item.Status = "pending"
+			case ok:
+				item.Status = "unknown"
 			}
 		}
 		items[i] = projectWorkerItemMedia(s, items[i])
