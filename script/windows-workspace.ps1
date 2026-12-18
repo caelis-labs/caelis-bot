@@ -58,7 +58,7 @@ if ($PinnedHost) {
         }
         Invoke-BotCommand python scripts/prepare_builtin_dtw.py
         Invoke-BotCommand python scripts/prepare_builtin_mxc.py
-        Invoke-BotCommand go build -o $env:CAELIS_BOT_TEST_BINARY ./cmd/caelis
+        Invoke-BotCommand go build -tags=caelis_mxc -o $env:CAELIS_BOT_TEST_BINARY ./cmd/caelis
         Write-Host "Built Windows development Core at $commit"
       } finally {
         Pop-Location
