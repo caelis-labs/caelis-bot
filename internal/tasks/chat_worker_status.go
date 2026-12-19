@@ -12,7 +12,7 @@ type chatWorkerInputs struct {
 }
 
 type chatWorkerState struct {
-	execution, turn, status string
+	execution, turn, status, activity string
 }
 
 // The execution fence survives loss of presentation evidence. Other readers
@@ -111,7 +111,7 @@ func (m *Manager) projectChatWorkerStatuses(observed map[string]api.WorkState, r
 			state = prior
 		}
 		if current {
-			state = chatWorkerState{v.ExecutionKey, v.TurnKey, v.Task.Status}
+			state = chatWorkerState{v.ExecutionKey, v.TurnKey, v.Task.Status, v.Activity}
 		}
 		if state.status == "" {
 			continue
@@ -123,6 +123,9 @@ func (m *Manager) projectChatWorkerStatuses(observed map[string]api.WorkState, r
 		} else if (status == "completed" || status == "idle") && inputs.questions[id] {
 			status = "attention"
 		} else if status == "pending" {
+			if state.activity != "active" {
+				continue
+			}
 			status = "sending"
 		}
 		statuses[id] = status
