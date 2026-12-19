@@ -312,7 +312,7 @@ async page=>{
  await step(5);
  await page.reload();
  await line(group,'已读取文件、搜索内容并编辑文件','mixed');
- await group.click();
+ check(await group.getAttribute('aria-expanded')==='true','running caelis tool group without following message did not stay open');
  await passive('source','已读取 metrics.json','read');
  await line(at('save').locator('> button'),'已编辑 report.csv','edit');
  await passive('grep','已搜索 Grep report.csv','search');

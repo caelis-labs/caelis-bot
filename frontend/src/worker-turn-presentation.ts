@@ -164,19 +164,36 @@ export function workerToolGroupRunning(
  return rows.some(row => workerItemActive(row.status || row.tool?.status));
 }
 
-// Only the opposite of the current default is a manual override. Once the
-// default catches up, discard it so it cannot reappear in a later run.
-export function retainWorkerToolGroupOverrides(
- overrides: Record<string, boolean>,
- running: ReadonlySet<string>,
-): Record<string, boolean> {
- let next = overrides;
- for (const [id, open] of Object.entries(overrides)) {
-  if (open !== running.has(id)) continue;
-  if (next === overrides) next = {...overrides};
-  delete next[id];
+export function isVisibleWorkerBoundaryMessage(row: WorkerMessage): boolean {
+ if (row.tool) return false;
+ if (row.role === 'user') {
+  return row.text.trim().length > 0 || row.artifacts.length > 0 ||
+   row.status === 'unknown' || row.status === 'rejected' || row.status === 'failed';
  }
- return next;
+ if (row.role === 'summary') {
+  return row.text.trim().length > 0;
+ }
+ if (row.role === 'assistant') {
+  return !!row.interactionNotice || row.text.trim().length > 0 || row.artifacts.length > 0;
+ }
+ return false;
+}
+
+// Keep a running turn's tool group open across tool completion, thinking pauses,
+// status refreshes, and appended tools until a later standalone visible message
+// (or turn end) closes it.
+export function workerToolGroupDefaultOpen(
+ groups: readonly (readonly WorkerMessage[])[],
+ index: number,
+ options?: {turnRunning?: boolean; historic?: boolean},
+): boolean {
+ if (options?.historic || !options?.turnRunning) return false;
+ if (!groups[index]?.[0]?.tool) return false;
+ for (let i = index + 1; i < groups.length; i++) {
+  const first = groups[i]?.[0];
+  if (first && isVisibleWorkerBoundaryMessage(first)) return false;
+ }
+ return true;
 }
 
 export function workerToolGroupActionKinds(rows:readonly ToolRow[],runtime?:string) {
