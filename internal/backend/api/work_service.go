@@ -103,7 +103,7 @@ type WorkOperationQuery struct {
 }
 type WorkOperation struct {
 	WorkOperationQuery
-	Outcome   string `json:"outcome"`           // accepted, rejected, unknown
+	Outcome   string `json:"outcome"`           // accepted, sent, rejected, unknown
 	Pending   bool   `json:"pending,omitempty"` // original request is still awaiting native evidence
 	Rejection string `json:"rejection,omitempty"`
 }

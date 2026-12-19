@@ -330,7 +330,15 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		e.mu.Unlock()
 		return out, err
 	}
-	finishSettlement := e.trackPromptSettlement()
+	e.mu.Lock()
+	if initialV1 != nil {
+		initialV1.sent = true
+		s.markV1PromptSentLocked(t, id)
+	}
+	finishSettlement := e.trackPromptSettlementLocked()
+	e.signal()
+	out := api.Receipt{ID: id, Outcome: s.Operations[id].Outcome, Pending: s.receiptPendingLocked(id)}
+	e.mu.Unlock()
 	go func() {
 		reason, err := req.wait(e.life, c, t)
 		if initialV1 != nil {
@@ -343,9 +351,6 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 			e.trimAfterWorkerTurn()
 		}
 	}()
-	e.mu.Lock()
-	out := api.Receipt{ID: id, Outcome: s.Operations[id].Outcome, Pending: s.receiptPendingLocked(id)}
-	e.mu.Unlock()
 	return out, nil
 }
 
@@ -408,7 +413,7 @@ func (e *Engine) accept(s *session, t *turn) {
 	switch {
 	case first < 0:
 		s.Items = append(s.Items, item)
-	case s.Items[first].ID == item.ID && s.Items[first].Kind == "user" && s.Items[first].Status == "pending":
+	case s.Items[first].ID == item.ID && s.Items[first].Kind == "user" && (s.Items[first].Status == "pending" || s.Items[first].Status == "sent"):
 		item.SeenAt = s.Items[first].SeenAt
 		s.Items = slices.Clone(s.Items)
 		s.Items[first] = item
@@ -469,10 +474,13 @@ func (e *Engine) settleLocked(s *session, t *turn, reason wire.StopReason, err e
 		err = e.confirm(s, t)
 	}
 	priorOutcome := s.LastReceipt.Outcome
+	if priorOutcome == "sent" {
+		priorOutcome = "unknown"
+	}
 	switch {
 	case err != nil:
 		var rpc *wire.RequestError
-		if s.LastReceipt.Outcome == "unknown" && (preWrite || errors.As(err, &rpc) && (rpc.Code == wire.NewInvalidParams(nil).Code || rpc.Code == wire.NewAuthRequired(nil).Code || rpc.Code == wire.NewMethodNotFound("").Code)) {
+		if unconfirmedV1Outcome(s.LastReceipt.Outcome) && (preWrite || errors.As(err, &rpc) && (rpc.Code == wire.NewInvalidParams(nil).Code || rpc.Code == wire.NewAuthRequired(nil).Code || rpc.Code == wire.NewMethodNotFound("").Code)) {
 			s.LastReceipt.Outcome = "rejected"
 			op := s.Operations[t.request]
 			op.Outcome = "rejected"
@@ -482,14 +490,32 @@ func (e *Engine) settleLocked(s *session, t *turn, reason wire.StopReason, err e
 			s.Operations[t.request] = op
 			s.Phase = "failed"
 		} else {
+			if s.LastReceipt.Outcome == "sent" {
+				s.LastReceipt.Outcome = "unknown"
+				op := s.Operations[t.request]
+				op.Outcome = "unknown"
+				s.Operations[t.request] = op
+			}
 			s.Phase = "unknown"
 			s.lost = true
 		}
 	case reason == "" || reason == unknownStopReason:
+		if s.LastReceipt.Outcome == "sent" {
+			s.LastReceipt.Outcome = "unknown"
+			op := s.Operations[t.request]
+			op.Outcome = "unknown"
+			s.Operations[t.request] = op
+		}
 		s.Phase, s.IdleConfirmed = "unknown", true
 	case reason == wire.StopReasonEndTurn:
 		s.Phase = "completed"
 	case reason == wire.StopReasonCancelled:
+		if s.LastReceipt.Outcome == "sent" {
+			s.LastReceipt.Outcome = "unknown"
+			op := s.Operations[t.request]
+			op.Outcome = "unknown"
+			s.Operations[t.request] = op
+		}
 		s.Phase = "interrupted"
 	default:
 		s.Phase = "failed"

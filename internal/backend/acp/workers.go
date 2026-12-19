@@ -532,13 +532,15 @@ func projectWorkerSessionItems(s *session, source []api.Item, bounded bool) []ap
 	items := projectWorkerItems(source, bounded)
 	for i := range items {
 		item := &items[i]
-		if item.Status == "pending" || item.Status == "unknown" {
+		if item.Status == "pending" || item.Status == "sent" || item.Status == "unknown" {
 			op, ok := s.workerInputOperation(*item)
 			switch {
 			case ok && op.Outcome == "accepted":
 				item.Status = "completed"
 			case ok && op.Outcome == "rejected":
 				item.Status = "rejected"
+			case ok && op.Outcome == "sent":
+				item.Status = "sent"
 			case ok && s.receiptPendingLocked(item.RequestID):
 				item.Status = "pending"
 			case ok:

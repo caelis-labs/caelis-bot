@@ -66,10 +66,10 @@ func TestACPWorkerInputReceiptThroughBot(t *testing.T) {
 			data, _ := out.StructuredContent["data"].(map[string]any)
 			id, _ := data["id"].(string)
 			request, _ := data["requestId"].(string)
-			if id == "" || request == "" || out.IsError || data["outcome"] != "pending" {
+			if id == "" || request == "" || out.IsError || out.StructuredContent["outcome"] != "sent" || data["outcome"] != "sent" {
 				t.Fatalf("live start receipt: %v", out.StructuredContent)
 			}
-			if card := waitReceiptResult(t, started); card.ID != id || card.Outcome != "unknown" || !card.InputPending {
+			if card := waitReceiptResult(t, started); card.ID != id || card.Outcome != "sent" || card.InputPending {
 				t.Fatalf("start presentation: %+v", card)
 			}
 			releaseReceipt(t, workspace, "start", tc.release)
@@ -79,8 +79,8 @@ func TestACPWorkerInputReceiptThroughBot(t *testing.T) {
 					return slices.ContainsFunc(v.Items, func(row api.Item) bool { return row.Kind == "assistant" })
 				})
 				v, _ := e.ObserveWork(t.Context(), id)
-				if v.State.Task.Status != "running" || v.State.Task.CanPromptWhileActive || !v.State.InputReceipt.Pending || v.State.InputReceipt.Outcome != "unknown" {
-					t.Fatalf("v1 output changed receipt or admission: %+v", v.State)
+				if v.State.Task.Status != "running" || !v.State.Task.CanPromptWhileActive || v.State.InputReceipt.Pending || v.State.InputReceipt.Outcome != "sent" {
+					t.Fatalf("v1 output changed receipt or lost live steerability: %+v", v.State)
 				}
 				releaseReceipt(t, workspace, "start.finish", "complete")
 			}
@@ -105,7 +105,7 @@ func TestACPV1LateSessionUpdateCannotConfirmContinuation(t *testing.T) {
 		t.Run(tc.release, func(t *testing.T) {
 			e, m, _ := receiptFixture(t)
 			first, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "first-prompt", Prompt: "complete first turn"})
-			if err != nil || first.Outcome != "accepted" && !first.InputPending {
+			if err != nil || first.Outcome != "accepted" && first.Outcome != "sent" && !first.InputPending {
 				t.Fatalf("first receipt: %+v %v", first, err)
 			}
 			waitFor(t, e, func(api.Snapshot) bool {
@@ -134,15 +134,15 @@ func TestACPV1LateSessionUpdateCannotConfirmContinuation(t *testing.T) {
 			}
 			before := service.WorkerTaskReceipt(t.Context(), first.ID, id)
 			view, err := service.WorkerTaskObservation(t.Context(), first.ID)
-			if err != nil || view.CanContinue || view.SteerToken != "" || view.StopToken == "" {
+			if err != nil || !view.Task.CanPromptWhileActive || !view.CanContinue || view.SteerToken == "" || view.StopToken == "" {
 				t.Fatal(view, err)
 			}
-			if before.ID != id || before.Outcome != "unknown" || !before.Pending {
+			if before.ID != id || before.Outcome != "sent" || before.Pending {
 				t.Fatalf("late frame from the first turn settled B: %+v", before)
 			}
 			assertNativeReceipt(t, e, first.ID, id, "unknown")
-			if got := waitReceiptResult(t, result); got.ID != id || got.Outcome != "unknown" || !got.Pending {
-				t.Fatalf("original pending receipt: %+v", got)
+			if got := waitReceiptResult(t, result); got.ID != id || got.Outcome != "sent" || got.Pending {
+				t.Fatalf("original sent receipt: %+v", got)
 			}
 			releaseReceipt(t, first.Workspace, "next", tc.release)
 			waitWorkerInput(t, e, m, first.ID, id, tc.outcome)
@@ -163,7 +163,7 @@ func TestInterruptedACPFollowupAgesWithoutDeliveryProof(t *testing.T) {
 	}
 	e, m := open()
 	first, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "first-prompt", Prompt: "Complete the first turn."})
-	if err != nil || first.Outcome != "accepted" && !first.InputPending {
+	if err != nil || first.Outcome != "accepted" && first.Outcome != "sent" && !first.InputPending {
 		t.Fatal(first, err)
 	}
 	waitFor(t, e, func(api.Snapshot) bool {
@@ -178,7 +178,7 @@ func TestInterruptedACPFollowupAgesWithoutDeliveryProof(t *testing.T) {
 	}()
 	waitReceiptMarker(t, filepath.Join(first.Workspace, "next.entered"))
 	releaseReceipt(t, first.Workspace, "next", "cancel")
-	if got := waitReceiptResult(t, done); got.Outcome != "unknown" {
+	if got := waitReceiptResult(t, done); got.Outcome != "sent" && got.Outcome != "unknown" {
 		t.Fatal(got)
 	}
 	waitWorkerInput(t, e, m, first.ID, request, "unknown")
@@ -243,13 +243,13 @@ func TestACPBotDelegateReplayReadsOriginalCancelledStart(t *testing.T) {
 	initial := waitReceiptResult(t, result)
 	data := initial.StructuredContent["data"].(map[string]any)
 	id, request := data["id"].(string), data["requestId"].(string)
-	if initial.IsError || data["outcome"] != "pending" {
+	if initial.IsError || initial.StructuredContent["outcome"] != "sent" || data["outcome"] != "sent" {
 		t.Fatalf("live start: %v", initial.StructuredContent)
 	}
 	releaseReceipt(t, workspace, "first", "cancel")
 	waitWorkerInput(t, e, m, id, request, "unknown")
 	continued := call("continue-B", map[string]string{"task": id, "prompt": "successful continuation"})
-	if got := continued.StructuredContent["data"].(map[string]any); continued.IsError || got["outcome"] != "accepted" && got["outcome"] != "pending" {
+	if got := continued.StructuredContent["data"].(map[string]any); continued.IsError || got["outcome"] != "accepted" && got["outcome"] != "sent" && got["outcome"] != "pending" {
 		t.Fatalf("continuation: %v", continued.StructuredContent)
 	}
 	waitWorkerInput(t, e, m, id, continued.StructuredContent["data"].(map[string]any)["requestId"].(string), "accepted")
@@ -277,7 +277,7 @@ func TestACPWorkerFollowupLateReceipt(t *testing.T) {
 	service.ConfigureWorkerTaskView(m)
 	in := api.TaskStart{RequestID: "initial-request", Prompt: "complete the fixture"}
 	task, err := m.StartTask(t.Context(), in)
-	if err != nil || task.Outcome != "accepted" && !task.InputPending {
+	if err != nil || task.Outcome != "accepted" && task.Outcome != "sent" && !task.InputPending {
 		t.Fatalf("initial receipt=%+v, %v", task, err)
 	}
 	waitWorkerInput(t, e, m, task.ID, in.RequestID, "accepted")
@@ -302,23 +302,23 @@ func TestACPWorkerFollowupLateReceipt(t *testing.T) {
 		waitReceiptMarker(t, filepath.Join(task.Workspace, name+".entered"))
 		if name == "late-followup" {
 			cancel() // Caller leaves after the prompt reaches the original owner.
-			if got := waitReceiptResult(t, result); got.ID != request || got.Outcome != "unknown" {
-				t.Fatalf("unconfirmed continuation: %+v", got)
+			if got := waitReceiptResult(t, result); got.ID != request || got.Outcome != "sent" || got.Pending {
+				t.Fatalf("sent continuation: %+v", got)
 			}
 			if got := m.WorkerPendingFollowup(task.ID); got != request {
 				t.Fatalf("pending followup=%q, want original %q", got, request)
 			}
 			view, err := service.WorkerTaskObservation(t.Context(), task.ID)
 			if err != nil || view.PendingFollowup != request || view.FollowupReceipt == nil ||
-				view.FollowupReceipt.ID != request || view.FollowupReceipt.Outcome != "unknown" || !view.FollowupReceipt.Pending {
+				view.FollowupReceipt.ID != request || view.FollowupReceipt.Outcome != "sent" || view.FollowupReceipt.Pending {
 				t.Fatalf("workbench live original receipt: %+v, %v", view.FollowupReceipt, err)
 			}
-			if got := service.WorkerTaskReceipt(t.Context(), task.ID, request); got.ID != request || got.Outcome != "unknown" || !got.Pending {
-				t.Fatalf("explicit read lost live waiting: %+v", got)
+			if got := service.WorkerTaskReceipt(t.Context(), task.ID, request); got.ID != request || got.Outcome != "sent" || got.Pending {
+				t.Fatalf("explicit read lost live sent receipt: %+v", got)
 			}
 		}
 		if name == "followup" {
-			if got := waitReceiptResult(t, result); got.ID != request || got.Outcome != "unknown" || !got.Pending {
+			if got := waitReceiptResult(t, result); got.ID != request || got.Outcome != "sent" || got.Pending {
 				t.Fatalf("continuation receipt: %+v", got)
 			}
 		}
@@ -519,7 +519,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 			service := backend.NewService(e, nil, nil, nil, nil)
 			service.ConfigureWorkerTaskView(m)
 			first, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "fixture-initial", Prompt: "Inspect the synthetic fixture."})
-			if err != nil || first.Outcome != "accepted" && !first.InputPending {
+			if err != nil || first.Outcome != "accepted" && first.Outcome != "sent" && !first.InputPending {
 				t.Fatalf("initial input: %+v %v", first, err)
 			}
 			waitFor(t, e, func(api.Snapshot) bool {
@@ -535,7 +535,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 				for i := range workerread.PageSize {
 					seed := fmt.Sprintf("Synthetic history input %d.", i+1)
 					done, err := m.SendTask(t.Context(), api.TaskMessage{ID: first.ID, RequestID: fmt.Sprintf("history-input-%d", i+1), Prompt: seed})
-					if err != nil || done.Outcome != "accepted" && !done.InputPending {
+					if err != nil || done.Outcome != "accepted" && done.Outcome != "sent" && !done.InputPending {
 						t.Fatalf("seed history %d: %+v %v", i, done, err)
 					}
 					waitWorkerInput(t, e, m, first.ID, fmt.Sprintf("history-input-%d", i+1), "accepted")
@@ -614,24 +614,25 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 			if err := original.SessionUpdate(t.Context(), wire.SessionNotification{SessionId: original.id, Update: echo}); err != nil {
 				t.Fatal(err)
 			}
-			data := waitReceiptResult(t, returned).StructuredContent["data"].(map[string]any)
-			if data["outcome"] != "pending" || data["requestId"] != request || !owner.fail.Load() {
-				t.Fatalf("dispatch waited for or polled the original receipt: %v", data)
+			reply := waitReceiptResult(t, returned)
+			data := reply.StructuredContent["data"].(map[string]any)
+			if reply.StructuredContent["outcome"] != "sent" || data["outcome"] != "sent" || data["requestId"] != request || !owner.fail.Load() {
+				t.Fatalf("dispatch waited for or polled the original receipt: %v", reply.StructuredContent)
 			}
 			cancel()
 			if _, err := m.ReconcileTaskRequest(t.Context(), first.ID, request); err == nil {
 				t.Fatal("expected transient lookup failure")
 			}
-			if got, err := m.ReconcileTaskRequest(t.Context(), first.ID, request); err != nil || got.Outcome != "unknown" || !got.Pending {
+			if got, err := m.ReconcileTaskRequest(t.Context(), first.ID, request); err != nil || got.Outcome != "sent" || got.Pending {
 				t.Fatalf("activity or same-text echo confirmed input: %+v %v", got, err)
 			}
 			live := capture("running")
-			requireContinuationRows(t, live.Observation.Items, request, turnID, "pending", true)
-			requireContinuationRows(t, live.Conversation.History.Items, request, turnID, "pending", true)
+			requireContinuationRows(t, live.Observation.Items, request, turnID, "sent", true)
+			requireContinuationRows(t, live.Conversation.History.Items, request, turnID, "sent", true)
 			assertNativeReceipt(t, e, first.ID, request, "unknown")
 			if result.action == "accept" {
 				listed := live.Tasks[0]
-				if listed.Status != "running" || listed.Outcome != "unknown" || listed.AwaitingInput || live.Observation.ActiveTurnKey != turnID ||
+				if listed.Status != "running" || listed.Outcome != "sent" || listed.AwaitingInput || live.Observation.ActiveTurnKey != turnID ||
 					listed.CreatedAt != before.Tasks[0].CreatedAt || listed.LastActivityAt == "" {
 					t.Fatalf("original active turn and unresolved input must coexist in the workbench: %+v", listed)
 				}
@@ -643,7 +644,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 				if len(entries) != 1 || entries[0].ID != listed.ID || entries[0].Status != listed.Status {
 					t.Fatalf("Bot history disagrees with workbench: %+v", entries)
 				}
-				t.Logf("%s: list=%s/%s receipt=unknown/pending activity=%s", listed.ID, listed.Status, listed.Outcome, listed.LastActivityAt)
+				t.Logf("%s: list=%s/%s receipt=sent activity=%s", listed.ID, listed.Status, listed.Outcome, listed.LastActivityAt)
 			}
 			releaseReceipt(t, first.Workspace, "followup", result.action)
 			waitFor(t, e, func(api.Snapshot) bool {
@@ -683,7 +684,7 @@ func TestACPBotContinuationTimelineAndOriginalReceipt(t *testing.T) {
 			}
 			second, _ := send(t.Context(), "fixture-same-text").StructuredContent["data"].(map[string]any)
 			nextRequest, _ := second["requestId"].(string)
-			if nextRequest == "" || nextRequest == request || second["outcome"] != "accepted" && second["outcome"] != "pending" {
+			if nextRequest == "" || nextRequest == request || second["outcome"] != "accepted" && second["outcome"] != "sent" && second["outcome"] != "pending" {
 				t.Fatalf("same text with new request did not run independently: %v", second)
 			}
 			waitWorkerInput(t, e, m, first.ID, nextRequest, "accepted")

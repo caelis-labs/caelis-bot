@@ -207,7 +207,7 @@ func testACPWorkerPromotion(t *testing.T, mode string) {
 		if view.Outcome == "accepted" || mode == "close" && view.Outcome == "unknown" {
 			break
 		}
-		if view.Outcome != "unknown" {
+		if view.Outcome != "unknown" && view.Outcome != "sent" {
 			t.Fatalf("unexpected original Worker outcome: %s", view.Outcome)
 		}
 		snapshot, err = retained.WaitSnapshot(ctx, snapshot.Revision)

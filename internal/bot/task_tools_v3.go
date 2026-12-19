@@ -152,6 +152,10 @@ func (r *Runtime) callDelegate(ctx context.Context, q map[string]any) api.ToolRe
 	}
 	data := taskReceipt(task)
 	data["requestId"] = requestID
+	if err == nil && task.Outcome == "sent" {
+		return compactValue(map[string]any{"ok": true, "outcome": "sent", "data": data,
+			"guidance": "The request was written cleanly to the Worker and is running or queued. This does not confirm the Worker has read it or completed the work. Never resend this request with a new ID. Use tasks read with the original task and requestId for late errors or its final outcome."}, false)
+	}
 	if task.Outcome == "unknown" && task.InputPending {
 		data["outcome"] = "pending"
 		return compactValue(map[string]any{"ok": true, "outcome": "pending", "data": data,
@@ -513,6 +517,9 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		if v.Pending && (v.Kind == "start" || v.Kind == "send") && v.Outcome == "unknown" {
 			value["outcome"] = "pending"
 			value["guidance"] = "The Host is observing the original request. Work may already be in progress. Check task status separately and never resend this request."
+		} else if v.Outcome == "sent" && (v.Kind == "start" || v.Kind == "send") {
+			value["outcome"] = "sent"
+			value["guidance"] = "The original request was written cleanly to the Worker and is still running or queued. This does not confirm the Worker has read it or completed the work. Never resend this request."
 		} else if v.Outcome == "rejected" && v.Rejection != "" {
 			value["outcome"] = "rejected"
 			value["guidance"] = delegationRejectionGuidance(v.Rejection)

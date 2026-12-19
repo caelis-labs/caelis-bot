@@ -78,25 +78,30 @@ switching providers or dispatching work.
 
 Each `delegate` call creates a submission identity; do not supply `requestId`.
 Identical text in a new call is another submission. Keep the returned task and
-receipt. A submission with outcome `pending` can already be executing.
-Report progress from observed activity. Output alone cannot confirm delivery
+receipt. A submission with outcome `sent` was written cleanly to the Worker and
+is running or queued, without confirming the Worker has read it or completed
+the work; never resend it with a new ID. A submission with outcome `pending`
+can already be executing while the Host observes its receipt. Report progress
+from observed activity. Output alone cannot confirm delivery
 or tell you whether the Worker read a particular message. When you need the
 outcome, read that task and request with `tasks` `read`. Keep the
 original submission and wait for the outcome before describing it as accepted
-or asking the user to take action. If the tool returns `submission_rejected`,
+or asking the user to take action. A `sent` request can still end in a late
+rejection or become `unknown` after a disconnect. If the tool returns `submission_rejected`,
 use its reason and guidance to fix a proven refusal. A refusal before dispatch
 can have a request ID without a Worker task. Use [Recovery](recovery.md) for
 uncertain acceptance and keep the original identities.
 
 Use `list` to find a task in the last saved history. A receipt of `accepted`
-confirms input acceptance only. If a full read still shows `pending`, you can
-inspect the available messages. Keep the original request open and never
+confirms input acceptance only. If a full read still shows `sent` or `pending`,
+you can inspect the available messages, while keeping `verified` results
+separate until the execution finishes. Keep the original request open and never
 resubmit it to resolve uncertainty. After reading the complete current result,
 continue verification directly without waiting for another notice.
 
 When a status read shows `canPromptWhileActive`, you may send a distinct,
 authorized continuation to the same task even while an earlier receipt is
-pending. Its agent decides when to insert the
+`sent` or `pending`. Its agent decides when to insert the
 message. An earlier reply ending does not confirm the new input was read.
 Keep each request ID separate. Never stop and restart work to insert a
 message. Resolve pending approvals and questions on their original cards.

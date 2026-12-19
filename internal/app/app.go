@@ -565,7 +565,7 @@ func (a *Application) startRuntime() error {
 	if manager != nil {
 		a.watchTaskPresentation(manager)
 		manager.ObserveStartsWithContext(func(ctx context.Context, task api.Task) {
-			if task.Outcome != "accepted" && !task.InputPending {
+			if task.Outcome != "accepted" && task.Outcome != "sent" && !task.InputPending {
 				return
 			}
 			status := task.Status

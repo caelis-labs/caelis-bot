@@ -145,7 +145,7 @@ export function workerMessages(conversation?:TaskConversation,items:Item[]=[],wi
   if(!row)continue;
   // Bounded observations can arrive after a newer persisted completion.
   const settledInput=stored?.requestId&&stored.requestId===row.requestId&&stored.turnKey===row.turnKey&&
-   (stored.status==='completed'||stored.status==='rejected')&&row.status==='unknown';
+   (stored.status==='completed'||stored.status==='rejected')&&(row.status==='unknown'||row.status==='sent');
   if(settledInput||conversation?.history&&stored?.status&&!workerItemActive(stored.status)&&workerItemActive(row.status)){
    const links=mergeWorkerLinks(stored.links,row.links);
    observed.set(id,{...stored,artifacts:row.artifacts,...(links?.length?{links}:{})});

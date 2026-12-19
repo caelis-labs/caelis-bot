@@ -299,7 +299,7 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 		t.Helper()
 		for view := owner.Snapshot(); ; {
 			r := a.Backend.WorkerTaskReceipt(ctx, id, request)
-			if !r.Pending {
+			if !r.Pending && r.Outcome != "sent" {
 				if r.ID != request || r.Outcome != outcome || r.CheckIssue != "" {
 					t.Fatal("original prompt receipt", r)
 				}
@@ -320,8 +320,8 @@ func TestACPConcurrentApprovalStopAndRecovery(t *testing.T) {
 		}
 		waitInput(task.ID, "start-"+name, "accepted")
 		result := a.Backend.ContinueWorkerTask(ctx, task.ID, "send-"+name, name)
-		if result.ID != "send-"+name || result.Outcome != "unknown" || !result.Pending {
-			t.Fatal("expected a live prompt", result)
+		if result.ID != "send-"+name || result.Outcome != "sent" || result.Pending {
+			t.Fatal("expected a live sent prompt", result)
 		}
 		for view := owner.Snapshot(); ; {
 			for _, card := range view.Approvals {

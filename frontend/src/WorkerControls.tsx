@@ -12,7 +12,7 @@ async function readDelivery(id:string,request:string):Promise<Receipt>{
  const unknown={id:request,outcome:'unknown',message:''};
  try{
   const result=await backend<Receipt>('WorkerTaskReceipt',id,request);
-  if(result?.id===request&&['accepted','rejected','conflicted','unknown'].includes(result.outcome))return result;
+  if(result?.id===request&&['accepted','sent','rejected','conflicted','unknown'].includes(result.outcome))return result;
   return {...unknown,checkIssue:'unavailable'};
  }catch{return {...unknown,checkIssue:'failed'};}
 }
@@ -36,7 +36,7 @@ function refusalKey(reason?:string){
    reason==='worker_send_cancelled'?'chat.workbenchInputCancelled':'chat.workbenchInputRejected';
 }
 
-type Feedback='sending'|'checking'|'pending'|'accepted'|'rejected'|'unknown';
+type Feedback='sending'|'checking'|'pending'|'sent'|'accepted'|'rejected'|'unknown';
 type ControlState={
  draft:{text:string;request?:string};
  feedback?:Feedback;
@@ -61,7 +61,7 @@ export function WorkerInputDelivery({request,rejected}:{request:string;rejected:
  // The composer owns the single check action for an outstanding local input.
  if(outstanding===request)return null;
  const proof=receipt?.id===request&&receipt.outcome!=='unknown'?receipt:checked;
- if(proof?.outcome==='accepted'||proof?.pending)return null;
+ if(proof?.outcome==='accepted'||proof?.outcome==='sent'||proof?.pending)return null;
  const refused=rejected||proof?.outcome==='rejected'||proof?.outcome==='conflicted';
  const check=async()=>{
   setChecking(true);
@@ -99,14 +99,14 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
  const pending=feedback==='sending'||feedback==='checking';
  // A live receipt can span an entire turn. Keep the submitted edit for
  // recovery, but leave the editor available for a new draft or guarded stop.
- const text=feedback==='pending'&&draft.request===requestID?'':draft.text;
+ const text=(feedback==='pending'||feedback==='sent')&&draft.request===requestID?'':draft.text;
  const canSendNewInput=value?.task.canPromptWhileActive&&!draft.request;
- const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(!stopState||stopState==='rejected')&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending');
+ const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(!stopState||stopState==='rejected')&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending'&&feedback!=='sent');
  const outstanding=value?.pendingFollowup;
  const hasInteractions=interactionQueue(value?.approvals,value?.questions).some(entry=>interactionKind(entry)==='action');
  const updateDraft=(text:string)=>update(old=>({...old,draft:{text},checked:old.feedback==='accepted'?undefined:old.checked}));
  const applyOutcome=useCallback((request:string,outcome:string,pending=false,rejection?:string,checked?:Receipt)=>{
-  const feedback=outcome==='accepted'?'accepted':outcome==='rejected'||outcome==='conflicted'?'rejected':pending?'pending':'unknown';
+  const feedback=outcome==='accepted'?'accepted':outcome==='sent'?'sent':outcome==='rejected'||outcome==='conflicted'?'rejected':pending?'pending':'unknown';
   const composingHere=composing.current===id;
   update(old=>{
    const draft=outcome==='accepted'&&!composingHere&&old.draft.request===request?{text:''}:old.draft;

@@ -169,8 +169,8 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	}
 	if out.FollowupReceipt == nil && out.PendingFollowup != "" {
 		for _, receipt := range v.State.InputReceiptList() {
-			if receipt.TaskID == id && receipt.RequestID == out.PendingFollowup && receipt.Kind == "send" && receipt.Outcome == "unknown" {
-				out.FollowupReceipt = &api.Receipt{ID: receipt.RequestID, Outcome: "unknown", Pending: receipt.Pending}
+			if receipt.TaskID == id && receipt.RequestID == out.PendingFollowup && receipt.Kind == "send" && (receipt.Outcome == "unknown" || receipt.Outcome == "sent") {
+				out.FollowupReceipt = &api.Receipt{ID: receipt.RequestID, Outcome: receipt.Outcome, Pending: receipt.Outcome == "unknown" && receipt.Pending}
 				break
 			}
 		}
@@ -268,6 +268,9 @@ func (s *Service) sendWorkerInput(ctx context.Context, in api.TaskMessage) api.R
 	defer s.beginInteraction()()
 	task, err := v.SendTask(api.WithWorkerUserMessage(ctx, in), in)
 	outcome := workbenchOutcome(task, err)
+	if outcome == "sent" {
+		return api.Receipt{ID: request, Outcome: "sent"}
+	}
 	if outcome == "unknown" && task.InputPending {
 		return api.Receipt{ID: request, Outcome: outcome, Pending: true}
 	}
@@ -323,7 +326,7 @@ func workerTaskReceipt(ctx context.Context, v workerWorkbenchControls, id, reque
 		return unconfirmed
 	}
 	switch op.Outcome {
-	case "accepted", "rejected", "conflicted", "unknown":
+	case "accepted", "sent", "rejected", "conflicted", "unknown":
 	default:
 		return unconfirmed
 	}
@@ -344,8 +347,8 @@ func workbenchOutcome(task api.Task, err error) string {
 	switch {
 	case task.Outcome == "rejected" || task.Outcome == "conflicted" || errors.As(err, &rejected):
 		return "rejected"
-	case task.Outcome == "accepted" && err == nil:
-		return "accepted"
+	case (task.Outcome == "accepted" || task.Outcome == "sent") && err == nil:
+		return task.Outcome
 	default:
 		return "unknown"
 	}
