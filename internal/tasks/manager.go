@@ -1102,7 +1102,7 @@ func (m *Manager) captureMessage(id string, v api.Task, callErr error, reconcili
 		if v.Outcome == "conflicted" {
 			outcome = "conflicted"
 		}
-	} else if callErr == nil && v.ID == id && (v.Outcome == "accepted" || v.Outcome == "rejected" || v.Outcome == "conflicted") {
+	} else if callErr == nil && v.ID == id && (v.Outcome == "accepted" || v.Outcome == "sent" || v.Outcome == "rejected" || v.Outcome == "conflicted") {
 		outcome = v.Outcome
 	}
 	out, err := m.capture(id, v, callErr)

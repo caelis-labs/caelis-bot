@@ -436,7 +436,7 @@ func (l *Log) ReconcileTaskStarts(outcome func(string) string) {
 		}
 		task := *item.Task
 		switch outcome(task.ID) {
-		case "accepted":
+		case "accepted", "sent":
 			if task.Status == "unknown" || task.Status == "sending" {
 				task.Status = "running"
 			}

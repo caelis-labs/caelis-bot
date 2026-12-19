@@ -705,18 +705,11 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 					return true
 				})
 				beforeAct, err := service.WorkerTaskObservation(t.Context(), taskID)
-				if err != nil || beforeAct.Task.CanPromptWhileActive || beforeAct.CanContinue {
-					t.Fatalf("steer opened before first activity: %+v %v", beforeAct, err)
-				}
-				earlyReject, _ := e.SendWork(t.Context(), api.TaskMessage{ID: taskID, RequestID: "too-early", Prompt: "agy-steer:early:finish"})
-				if earlyReject.Outcome != "rejected" {
-					t.Fatalf("pre-activity steer was not rejected: %+v", earlyReject)
-				}
-				if _, err := os.Stat(filepath.Join(workspace, "early.entered")); !errors.Is(err, os.ErrNotExist) {
-					t.Fatalf("pre-activity steer reached wire: %v", err)
+				if err != nil || !beforeAct.Task.CanPromptWhileActive || !beforeAct.CanContinue {
+					t.Fatalf("steer stayed closed after clean wire write before first output: %+v %v", beforeAct, err)
 				}
 
-				// Activity opens steering without confirming P1.
+				// Activity still does not confirm P1 as accepted.
 				releaseReceipt(t, workspace, "p1.activity", "go")
 				started := waitReceiptResult(t, startDone)
 				if started.IsError {
@@ -728,8 +721,8 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 					return initial.Task.Status == "running" && initial.Task.CanPromptWhileActive && initial.CanContinue && initial.StopToken != "" && initial.SteerToken != ""
 				})
 				state := e.WorkStates()[0]
-				if state.StartReceipt == nil || !state.StartReceipt.Pending || state.StartReceipt.Outcome != "unknown" || started.StructuredContent["outcome"] != "pending" {
-					t.Fatalf("activity settled P1: %+v %v", state.StartReceipt, started.StructuredContent)
+				if state.StartReceipt == nil || state.StartReceipt.Pending || state.StartReceipt.Outcome != "sent" || started.StructuredContent["outcome"] != "sent" {
+					t.Fatalf("activity settled P1 or lost sent state: %+v %v", state.StartReceipt, started.StructuredContent)
 				}
 				initialExec := state.ExecutionKey
 
@@ -745,7 +738,7 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 					})
 					data, _ := out.StructuredContent["data"].(map[string]any)
 					req, _ := data["requestId"].(string)
-					outcome, _ := data["outcome"].(string)
+					outcome, _ := out.StructuredContent["outcome"].(string)
 					steerDone <- api.Receipt{ID: req, Outcome: outcome}
 				}()
 
@@ -786,20 +779,20 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 					t.Fatalf("early P1 end_turn altered logical turn: %+v", midState)
 				}
 				midOp, err := m.ReconcileTaskRequest(t.Context(), taskID, p2ReqID)
-				if err != nil || midOp.Outcome != "unknown" || !midOp.Pending {
+				if err != nil || midOp.Outcome != "sent" || midOp.Pending {
 					t.Fatalf("P2 falsely reported read/settled on P1 early end_turn: %+v %v", midOp, err)
 				}
 				assertNativeReceipt(t, e, taskID, p2ReqID, "unknown")
 
 				if entrance == "workbench" {
 					got := waitReceiptResult(t, steerDone)
-					if got.ID != p2ReqID || got.Outcome != "unknown" || !got.Pending {
-						t.Fatalf("workbench steer returned non-pending receipt: %+v", got)
+					if got.ID != p2ReqID || got.Outcome != "sent" || got.Pending {
+						t.Fatalf("workbench steer returned non-sent receipt: %+v", got)
 					}
 				} else {
 					got := waitReceiptResult(t, steerDone)
-					if got.ID != p2ReqID || got.Outcome != "pending" {
-						t.Fatalf("delegate steer did not report pending while in flight: %+v", got)
+					if got.ID != p2ReqID || got.Outcome != "sent" {
+						t.Fatalf("delegate steer did not report sent while in flight: %+v", got)
 					}
 				}
 
@@ -910,18 +903,18 @@ func TestAGYV1WorkerSteerTripleOverlapAndTurn2ReusedSession(t *testing.T) {
 
 	// Send P2 (workbench), wait for P1 handoff, then send P3 (workbench) while P2 is still running.
 	r2 := service.ContinueWorkerTask(t.Context(), taskID, "steer-p2", "agy-steer:p2:hold")
-	if r2.Outcome != "unknown" || !r2.Pending {
-		t.Fatalf("P2 receipt = %+v, want unknown+pending", r2)
+	if r2.Outcome != "sent" || r2.Pending {
+		t.Fatalf("P2 receipt = %+v, want sent", r2)
 	}
 	waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
 
 	mid, err := service.WorkerTaskObservation(t.Context(), taskID)
-	if err != nil || mid.SteerToken == "" || !mid.CanContinue || mid.FollowupReceipt == nil || !mid.FollowupReceipt.Pending || mid.FollowupReceipt.ID != r2.ID {
+	if err != nil || mid.SteerToken == "" || !mid.CanContinue || mid.FollowupReceipt == nil || mid.FollowupReceipt.Pending || mid.FollowupReceipt.Outcome != "sent" || mid.FollowupReceipt.ID != r2.ID {
 		t.Fatalf("lost in-flight receipt or steer target: %+v %v", mid, err)
 	}
 	r3 := service.SteerWorkerTask(t.Context(), taskID, "steer-p3", "agy-steer:p3:hold", mid.SteerToken)
-	if r3.Outcome != "unknown" || !r3.Pending {
-		t.Fatalf("P3 receipt = %+v, want unknown+pending", r3)
+	if r3.Outcome != "sent" || r3.Pending {
+		t.Fatalf("P3 receipt = %+v, want sent", r3)
 	}
 	waitReceiptMarker(t, filepath.Join(workspace, "p2.handed_off"))
 	waitFor(t, e, func(api.Snapshot) bool {
@@ -932,9 +925,9 @@ func TestAGYV1WorkerSteerTripleOverlapAndTurn2ReusedSession(t *testing.T) {
 	})
 
 	// CRITICAL: P2 returned early end_turn ONLY because P3 superseded it.
-	// P2 MUST remain unknown+pending (never falsely reported read/accepted).
+	// P2 MUST remain sent (never falsely reported read/accepted).
 	op2Mid, err := m.ReconcileTaskRequest(t.Context(), taskID, "steer-p2")
-	if err != nil || op2Mid.Outcome != "unknown" || !op2Mid.Pending {
+	if err != nil || op2Mid.Outcome != "sent" || op2Mid.Pending {
 		t.Fatalf("superseded P2 falsely settled before P3 finished: %+v %v", op2Mid, err)
 	}
 	assertNativeReceipt(t, e, taskID, "steer-p2", "unknown")
@@ -974,19 +967,19 @@ func TestAGYV1WorkerSteerTripleOverlapAndTurn2ReusedSession(t *testing.T) {
 		return st.Activity == "active" && st.Task.CanPromptWhileActive
 	})
 	assertNativeReceipt(t, e, taskID, "turn2-c1", "unknown")
-	if got := waitReceiptResult(t, c1Done); got.ID != "turn2-c1" || got.Outcome != "unknown" || !got.Pending {
+	if got := waitReceiptResult(t, c1Done); got.ID != "turn2-c1" || got.Outcome != "sent" || got.Pending {
 		t.Fatal(got)
 	}
 	live, err := service.WorkerTaskObservation(t.Context(), taskID)
 	if err != nil || live.Task.Status != "running" || !live.CanContinue || live.SteerToken == "" || live.StopToken == "" ||
-		live.FollowupReceipt == nil || !live.FollowupReceipt.Pending || live.FollowupReceipt.ID != "turn2-c1" ||
+		live.FollowupReceipt == nil || live.FollowupReceipt.Pending || live.FollowupReceipt.Outcome != "sent" || live.FollowupReceipt.ID != "turn2-c1" ||
 		!slices.ContainsFunc(live.Items, func(row api.Item) bool { return row.TurnKey == live.ActiveTurnKey && row.WorkerTool != nil }) {
 		t.Fatalf("second-turn tool activity lost live input or controls: %+v %v", live, err)
 	}
 
 	c2 := service.ContinueWorkerTask(t.Context(), taskID, "turn2-c2", "agy-steer:c2:hold")
-	if c2.Outcome != "unknown" || !c2.Pending {
-		t.Fatalf("Turn 2 steer = %+v, want unknown+pending", c2)
+	if c2.Outcome != "sent" || c2.Pending {
+		t.Fatalf("Turn 2 steer = %+v, want sent", c2)
 	}
 	waitReceiptMarker(t, filepath.Join(workspace, "c1.handed_off"))
 	waitFor(t, e, func(api.Snapshot) bool {
@@ -1027,7 +1020,7 @@ func TestAGYV1WorkerSteerStopKeepsReceiptUnknownAndOutputIntact(t *testing.T) {
 			})
 
 			r2 := service.ContinueWorkerTask(t.Context(), taskID, "steer-stop-p2", "agy-steer:p2:hold")
-			if r2.Outcome != "unknown" || !r2.Pending {
+			if r2.Outcome != "sent" || r2.Pending {
 				t.Fatalf("P2 receipt = %+v", r2)
 			}
 			waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
@@ -1038,7 +1031,7 @@ func TestAGYV1WorkerSteerStopKeepsReceiptUnknownAndOutputIntact(t *testing.T) {
 
 			if scenario == "triple-cancel" {
 				r3 := service.ContinueWorkerTask(t.Context(), taskID, "steer-stop-p3", "agy-steer:p3:hold")
-				if r3.Outcome != "unknown" || !r3.Pending {
+				if r3.Outcome != "sent" || r3.Pending {
 					t.Fatalf("P3 receipt = %+v", r3)
 				}
 				waitReceiptMarker(t, filepath.Join(workspace, "p2.handed_off"))
@@ -1238,7 +1231,7 @@ func testSteerDisconnect(t *testing.T, confirmed bool) {
 	p1 := e.workers[taskID].active.request
 	e.mu.Unlock()
 	r2 := service.ContinueWorkerTask(t.Context(), taskID, "steer-disc-p2", "agy-steer:p2:hold")
-	if r2.Outcome != "unknown" || !r2.Pending {
+	if r2.Outcome != "sent" || r2.Pending {
 		t.Fatalf("P2 receipt = %+v", r2)
 	}
 	// The child writes handed_off before returning the RPC response. Only
@@ -1447,7 +1440,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		id := out.StructuredContent["data"].(map[string]any)["id"].(string)
 		waitFor(t, e, func(api.Snapshot) bool { return e.WorkStates()[0].Task.CanPromptWhileActive })
 		r := service.ContinueWorkerTask(t.Context(), id, "error-after-handoff", "agy-steer:p2:hold")
-		if !r.Pending {
+		if r.Outcome != "sent" || r.Pending {
 			t.Fatal(r)
 		}
 		waitFor(t, e, func(api.Snapshot) bool {
@@ -1492,7 +1485,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		})
 		workspace := t.TempDir()
 		start, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "generic-start", Prompt: "agy-steer:p1:stream-initial", Workspace: workspace})
-		if err != nil || start.Outcome != "unknown" || !start.InputPending {
+		if err != nil || start.Outcome != "sent" || start.InputPending {
 			t.Fatalf("start: %+v %v", start, err)
 		}
 		waitFor(t, e, func(api.Snapshot) bool {
@@ -1503,8 +1496,8 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 			t.Fatalf("generic v1 peer did not expose steer: %+v %v", obs, err)
 		}
 		r2 := service.SteerWorkerTask(t.Context(), start.ID, "generic-steer-p2", "agy-steer:p2:hold", obs.SteerToken)
-		if r2.Outcome != "unknown" || !r2.Pending {
-			t.Fatalf("generic steer = %+v, want unknown+pending", r2)
+		if r2.Outcome != "sent" || r2.Pending {
+			t.Fatalf("generic steer = %+v, want sent", r2)
 		}
 		waitReceiptMarker(t, filepath.Join(workspace, "p2.entered"))
 		waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
@@ -1560,7 +1553,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 			return e.WorkStates()[0].Task.CanPromptWhileActive
 		})
 		r2 := service.ContinueWorkerTask(t.Context(), taskID, "queued-p2", "agy-steer:p2:queued-followup")
-		if r2.Outcome != "unknown" || !r2.Pending {
+		if r2.Outcome != "sent" || r2.Pending {
 			t.Fatalf("queued P2 receipt = %+v", r2)
 		}
 		waitReceiptMarker(t, filepath.Join(workspace, "p2.entered"))
@@ -1577,9 +1570,9 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 			t.Fatalf("queued P2 triggered premature report: %d %v", sink.count(), err)
 		}
 		if st := e.WorkStates()[0]; st.Activity != "active" || st.Task.Status != "running" {
-			t.Fatalf("turn closed while queued P2 still pending: %+v", st)
+			t.Fatalf("turn closed while queued P2 still running: %+v", st)
 		}
-		if op, err := m.ReconcileTaskRequest(t.Context(), taskID, r2.ID); err != nil || op.Outcome != "unknown" || !op.Pending {
+		if op, err := m.ReconcileTaskRequest(t.Context(), taskID, r2.ID); err != nil || op.Outcome != "sent" || op.Pending {
 			t.Fatalf("queued P2 treated as read before its own response: %+v %v", op, err)
 		}
 		assertNativeReceipt(t, e, taskID, r2.ID, "unknown")
@@ -1727,7 +1720,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		del := waitReceiptResult(t, delDone)
 		delData, _ := del.StructuredContent["data"].(map[string]any)
 		delReq, _ := delData["requestId"].(string)
-		if wb.Outcome != "unknown" || !wb.Pending || del.IsError || delReq == "" || delData["outcome"] != "pending" {
+		if wb.Outcome != "sent" || wb.Pending || del.IsError || delReq == "" || del.StructuredContent["outcome"] != "sent" || delData["outcome"] != "sent" {
 			t.Fatalf("concurrent steers failed: wb=%+v del=%v", wb, del.StructuredContent)
 		}
 		waitReceiptMarker(t, filepath.Join(workspace, "p2.entered"))
@@ -1816,12 +1809,12 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		}
 		workspace := t.TempDir()
 		task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "late-start", Prompt: "agy-steer:p1:stream-initial", Workspace: workspace})
-		if err != nil || task.Outcome != "unknown" || !task.InputPending {
+		if err != nil || task.Outcome != "sent" || task.InputPending {
 			t.Fatalf("start: %+v %v", task, err)
 		}
 		waitFor(t, e, func(api.Snapshot) bool { return e.WorkStates()[0].Task.CanPromptWhileActive })
 		req := api.TaskMessage{ID: task.ID, RequestID: "late-steer", Prompt: "agy-steer:p2:hold"}
-		if got, err := m.SendTask(api.WithWorkerUserMessage(t.Context(), req), req); err != nil || got.Outcome != "unknown" || !got.InputPending {
+		if got, err := m.SendTask(api.WithWorkerUserMessage(t.Context(), req), req); err != nil || got.Outcome != "sent" || got.InputPending {
 			t.Fatalf("steer: %+v %v", got, err)
 		}
 		waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
@@ -1866,7 +1859,7 @@ func TestAGYV1WorkerSteerLateFirstResponse(t *testing.T) {
 				t.Fatal(err, obs.Task)
 			}
 			r := service.ContinueWorkerTask(t.Context(), id, "steer-late", "agy-steer:second:hold")
-			if !r.Pending {
+			if r.Outcome != "sent" || r.Pending {
 				t.Fatal(r)
 			}
 			waitReceiptMarker(t, filepath.Join(dir, "second.active"))

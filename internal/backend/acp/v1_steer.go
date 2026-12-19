@@ -21,12 +21,46 @@ import (
 type v1TurnPrompt struct {
 	request           string
 	initial           bool
+	sent              bool
 	inflight          bool
 	reason            wire.StopReason
 	err               error
 	rejected          bool
 	rejection         string
 	priorStillRunning bool
+}
+
+func unconfirmedV1Outcome(outcome string) bool {
+	return outcome == "unknown" || outcome == "sent"
+}
+
+// Caller holds engine.mu. Promote an active v1 Worker request from unknown to
+// non-terminal sent once the full JSON-RPC frame is written cleanly. It does
+// not confirm the model has read the prompt or that the turn succeeded.
+func (s *session) markV1PromptSentLocked(t *turn, id string) {
+	if s.active != t {
+		return
+	}
+	op, ok := s.Operations[id]
+	if !ok || op.Outcome != "unknown" {
+		return
+	}
+	op.Outcome = "sent"
+	s.Operations[id] = op
+	if s.LastReceipt.ID == id && s.LastReceipt.Outcome == "unknown" {
+		s.LastReceipt.Outcome = "sent"
+	}
+	if s.Task.ID != "" && s.Task.Outcome == "unknown" {
+		s.Task.Outcome = "sent"
+	}
+	for i := range s.Items {
+		item := &s.Items[i]
+		if item.TurnKey == t.id && item.ID == id && item.RequestID == id && item.Kind == "user" && item.Status == "pending" {
+			s.Items = slices.Clone(s.Items)
+			s.Items[i].Status = "sent"
+			break
+		}
+	}
 }
 
 // v1 does not standardize a mid-turn steering capability. Allow overlapping
@@ -76,12 +110,14 @@ func (s *session) canSteerV1ActiveLocked() bool {
 	if s.Task.ID == "" || !c.v1SteerSupported || t == nil {
 		return false
 	}
-	if t.stopRequest != "" || !t.activityObserved || s.hasBlockingInteractionLocked() {
+	if t.stopRequest != "" || s.hasBlockingInteractionLocked() {
 		return false
 	}
-	// A late handoff reply does not keep the newest prompt open.
+	// A late handoff reply does not keep the newest prompt open. Require the
+	// tail prompt to have been written cleanly so we preserve FIFO order and
+	// never pile new work onto an uncertain dispatch.
 	tail := t.lastV1Prompt()
-	return tail != nil && tail.inflight
+	return tail != nil && tail.inflight && (tail.sent || !unconfirmedV1Outcome(s.Operations[tail.request].Outcome))
 }
 
 func (t *turn) lastV1Prompt() *v1TurnPrompt {
@@ -191,16 +227,19 @@ func (e *Engine) dispatchV1WorkerSteer(ctx context.Context, s *session, c *conne
 		e.mu.Unlock()
 		return out, err
 	}
-	finishSettlement := e.trackPromptSettlement()
+	e.mu.Lock()
+	p.sent = true
+	s.markV1PromptSentLocked(t, id)
+	finishSettlement := e.trackPromptSettlementLocked()
+	e.signal()
+	out := api.Receipt{ID: id, Outcome: s.Operations[id].Outcome, Pending: s.receiptPendingLocked(id)}
+	e.mu.Unlock()
 	go func() {
 		reason, err := req.wait(e.life, c, t)
 		e.settleV1Prompt(s, t, p, reason, err, false)
 		finishSettlement()
 		e.trimAfterWorkerTurn()
 	}()
-	e.mu.Lock()
-	out := api.Receipt{ID: id, Outcome: s.Operations[id].Outcome, Pending: s.receiptPendingLocked(id)}
-	e.mu.Unlock()
 	return out, nil
 }
 
@@ -218,7 +257,7 @@ func (e *Engine) settleV1Prompt(s *session, t *turn, p *v1TurnPrompt, reason wir
 		e.settleLocked(s, t, reason, err, preWrite)
 		return
 	}
-	if s.Operations[p.request].Outcome == "unknown" {
+	if unconfirmedV1Outcome(s.Operations[p.request].Outcome) {
 		p.rejected, p.rejection = classifyV1PromptRejection(s.Session, p, err, preWrite)
 	}
 	if slices.ContainsFunc(t.v1Prompts, func(q *v1TurnPrompt) bool { return q.inflight }) {
@@ -243,7 +282,24 @@ func (e *Engine) settleV1Prompt(s *session, t *turn, p *v1TurnPrompt, reason wir
 			s.Items = slices.Clone(s.Items)
 			s.recordV1Prompt(p, false)
 			if s.save() != nil {
-				s.savedSession, s.Operations[p.request] = prev, op
+				s.savedSession = prev
+				if op.Outcome == "sent" {
+					op.Outcome = "unknown"
+					if s.LastReceipt.ID == p.request && s.LastReceipt.Outcome == "sent" {
+						s.LastReceipt.Outcome = "unknown"
+					}
+					if s.Task.Outcome == "sent" {
+						s.Task.Outcome = "unknown"
+					}
+				}
+				s.Operations[p.request] = op
+				for i := range s.Items {
+					if item := &s.Items[i]; item.TurnKey == op.Turn && item.ID == p.request && item.RequestID == p.request && item.Kind == "user" && item.Status == "sent" {
+						s.Items = slices.Clone(s.Items)
+						s.Items[i].Status = "unknown"
+						break
+					}
+				}
 			}
 		}
 		e.signal()
@@ -316,7 +372,20 @@ func (e *Engine) finishV1WorkerTurn(s *session, t *turn) {
 	e.finishTurnLocked(s, t, reason, err, outcome)
 	if s.save() != nil {
 		s.savedSession = prev
+		s.Operations = maps.Clone(s.Operations)
+		for _, q := range t.v1Prompts {
+			if op := s.Operations[q.request]; op.Outcome == "sent" {
+				op.Outcome = "unknown"
+				s.Operations[q.request] = op
+				if s.LastReceipt.ID == q.request {
+					s.LastReceipt.Outcome = "unknown"
+				}
+			}
+		}
 		s.Phase, s.Task.Status, s.lost = "unknown", "unknown", true
+		if s.Task.Outcome == "sent" {
+			s.Task.Outcome = "unknown"
+		}
 		s.markUnresolvedRows(t.id)
 		if !s.turnHasAcceptedOperation(t.id) {
 			s.discardUnconfirmedOutput(t.id)
@@ -327,10 +396,11 @@ func (e *Engine) finishV1WorkerTurn(s *session, t *turn) {
 
 func (s *session) recordV1Prompt(p *v1TurnPrompt, cleanEnd bool) {
 	op := s.Operations[p.request]
-	if op.Outcome != "unknown" {
+	if !unconfirmedV1Outcome(op.Outcome) {
 		return
 	}
 	status := "unknown"
+	op.Outcome = "unknown"
 	switch {
 	case p.rejected:
 		status, op.Outcome, op.Rejection = "rejected", "rejected", p.rejection
@@ -366,7 +436,7 @@ func (s *session) discardUnconfirmedOutput(turnID string) {
 func (s *session) markUnresolvedRows(turnID string) {
 	for i := range s.Items {
 		row := &s.Items[i]
-		if row.TurnKey == turnID && (row.Status == "running" || row.Kind == "user" && row.Status == "pending") {
+		if row.TurnKey == turnID && (row.Status == "running" || row.Kind == "user" && (row.Status == "pending" || row.Status == "sent")) {
 			row.Status = "unknown"
 		}
 	}

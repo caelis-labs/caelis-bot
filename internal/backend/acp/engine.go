@@ -228,6 +228,18 @@ func readSession(path string) (*session, error) {
 			}
 		}
 	}
+	for request, op := range s.Operations {
+		if op.Outcome == "sent" {
+			op.Outcome = "unknown"
+			s.Operations[request] = op
+		}
+	}
+	if s.LastReceipt.Outcome == "sent" {
+		s.LastReceipt.Outcome = "unknown"
+	}
+	if s.Task.Outcome == "sent" {
+		s.Task.Outcome = "unknown"
+	}
 	if s.Phase == "working" || (s.Phase == "unknown" && !s.IdleConfirmed) || s.Task.Status == "sending" {
 		s.Phase = "unknown"
 		s.lost = true
@@ -246,7 +258,7 @@ func readSession(path string) (*session, error) {
 		}
 	}
 	for i := range s.Items {
-		if s.Items[i].Kind == "user" && s.Items[i].Status == "pending" {
+		if s.Items[i].Kind == "user" && (s.Items[i].Status == "pending" || s.Items[i].Status == "sent") {
 			s.Items[i].Status = "unknown"
 		}
 	}
@@ -270,7 +282,41 @@ func (e *Engine) ConfigureBotTools(config *api.ToolConnection) error {
 	return nil
 }
 func (e *Engine) signal()      { e.revision++; close(e.changed); e.changed = make(chan struct{}) }
-func (s *session) save() error { return localstate.WriteConfirmed(s.path, s.savedSession) }
+func (s *session) save() error {
+	snapshot := s.savedSession
+	var ops map[string]operation
+	for request, op := range snapshot.Operations {
+		if op.Outcome == "sent" {
+			if ops == nil {
+				ops = maps.Clone(snapshot.Operations)
+			}
+			op.Outcome = "unknown"
+			ops[request] = op
+		}
+	}
+	if ops != nil {
+		snapshot.Operations = ops
+	}
+	if snapshot.LastReceipt.Outcome == "sent" {
+		snapshot.LastReceipt.Outcome = "unknown"
+	}
+	if snapshot.Task.Outcome == "sent" {
+		snapshot.Task.Outcome = "unknown"
+	}
+	var items []api.Item
+	for i := range snapshot.Items {
+		if snapshot.Items[i].Kind == "user" && snapshot.Items[i].Status == "sent" {
+			if items == nil {
+				items = slices.Clone(snapshot.Items)
+			}
+			items[i].Status = "unknown"
+		}
+	}
+	if items != nil {
+		snapshot.Items = items
+	}
+	return localstate.WriteConfirmed(s.path, snapshot)
+}
 func (e *Engine) Connect(ctx context.Context) error {
 	if err := lockwait.Lock(ctx, &e.op); err != nil {
 		return err
@@ -470,13 +516,33 @@ func (e *Engine) observeConnection(s *session, c *connection, resident bool) {
 // Caller holds engine.mu. The prompt waiter and disconnect observer can
 // finish in either order. Both hand the same unresolved inputs to recovery.
 func (s *session) markRecoveringV1Inputs() {
-	if s.LastReceipt.Outcome == "unknown" && s.LastReceipt.ID != "" {
-		s.markRecoveringInput(s.LastReceipt.ID)
+	demote := func(id string) {
+		if op, ok := s.Operations[id]; ok && op.Outcome == "sent" {
+			op.Outcome = "unknown"
+			s.Operations[id] = op
+		}
+		if s.LastReceipt.ID == id && s.LastReceipt.Outcome == "sent" {
+			s.LastReceipt.Outcome = "unknown"
+		}
+		if s.Task.Outcome == "sent" {
+			s.Task.Outcome = "unknown"
+		}
+		for i := range s.Items {
+			if item := &s.Items[i]; item.Kind == "user" && item.ID == id && item.RequestID == id && item.Status == "sent" {
+				s.Items = slices.Clone(s.Items)
+				s.Items[i].Status = "unknown"
+				break
+			}
+		}
+		s.markRecoveringInput(id)
+	}
+	if unconfirmedV1Outcome(s.LastReceipt.Outcome) && s.LastReceipt.ID != "" {
+		demote(s.LastReceipt.ID)
 	}
 	if s.active != nil {
 		for _, p := range s.active.v1Prompts {
-			if s.Operations[p.request].Outcome == "unknown" {
-				s.markRecoveringInput(p.request)
+			if unconfirmedV1Outcome(s.Operations[p.request].Outcome) {
+				demote(p.request)
 			}
 		}
 	}
@@ -562,13 +628,17 @@ func (e *Engine) Close(ctx context.Context) error { return e.close(ctx, false) }
 // Prompt dispatch registers its settlement while holding op. Shutdown closes
 // admission with the same lock before waiting for the admitted writes.
 func (e *Engine) trackPromptSettlement() func() {
-	done := make(chan struct{})
 	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.trackPromptSettlementLocked()
+}
+
+func (e *Engine) trackPromptSettlementLocked() func() {
+	done := make(chan struct{})
 	if e.promptSettlements == nil {
 		e.promptSettlements = make(map[chan struct{}]struct{})
 	}
 	e.promptSettlements[done] = struct{}{}
-	e.mu.Unlock()
 	return func() {
 		e.mu.Lock()
 		delete(e.promptSettlements, done)

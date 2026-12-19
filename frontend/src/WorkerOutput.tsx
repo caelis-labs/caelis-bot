@@ -161,6 +161,6 @@ export function workerObservationStatusKey(observation?:WorkerTaskObservation){
  const state=knownWorkerTaskStatusKey(observation.task.status);
  if(state==='native.taskApproval'||observation.approvals?.some(approval=>approval.status==='pending'))return 'native.taskApproval';
  if(observation.questions?.some(card=>!card.state&&!questionExpiredInQueue(card))||
-  observation.pendingFollowup&&!observation.followupReceipt?.pending)return 'chat.statusAttention';
+  observation.pendingFollowup&&!observation.followupReceipt?.pending&&observation.followupReceipt?.outcome!=='sent')return 'chat.statusAttention';
  return state;
 }

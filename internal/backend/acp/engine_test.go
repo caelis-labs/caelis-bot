@@ -650,7 +650,7 @@ func TestACPResidentPromotionKeepsRunningWorkerAndToolIsolation(t *testing.T) {
 	}
 	waitFor(t, e, func(api.Snapshot) bool {
 		v, _ := e.ObserveWork(t.Context(), in.ID)
-		return v.State.Task.Status == "running" && v.State.InputReceipt.Pending &&
+		return v.State.Task.Status == "running" && v.State.InputReceipt.Outcome == "sent" && !v.State.InputReceipt.Pending &&
 			slices.ContainsFunc(v.Items, func(row api.Item) bool { return row.Kind == "assistant" })
 	})
 	e.mu.Lock()

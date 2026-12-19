@@ -150,13 +150,17 @@ func TestACPScreenshotCapability(t *testing.T) {
 	}
 }
 
-func TestACPV1BusyWorkerRejectsSecondPrompt(t *testing.T) {
+func TestACPV1BusyWorkerAcceptsSecondPromptAfterCleanWrite(t *testing.T) {
 	opts := fixtureOptions(t, "receipt")
 	e := fixtureEngine(t, opts, true)
 	work := api.WorkStart{ID: "worker", Workspace: filepath.Join(opts.Directory, "workspace"),
 		TaskStart: api.TaskStart{RequestID: "start", Prompt: "fixture-input-receipt:busy"}}
-	if _, err := e.StartWork(t.Context(), work); err != nil {
+	startTask, err := e.StartWork(t.Context(), work)
+	if err != nil {
 		t.Fatal(err)
+	}
+	if startTask.Outcome != "sent" || startTask.InputPending || startTask.Status != "running" {
+		t.Fatalf("v1 start after clean write = %+v, want running/sent non-pending", startTask)
 	}
 	waitReceiptMarker(t, filepath.Join(work.Workspace, "busy.entered"))
 	e.mu.Lock()
@@ -164,10 +168,8 @@ func TestACPV1BusyWorkerRejectsSecondPrompt(t *testing.T) {
 	e.mu.Unlock()
 	t.Cleanup(func() {
 		// The original turn can still be saving when process cleanup returns.
-		if err := publishReceiptMarker(filepath.Join(work.Workspace, "busy.release"), []byte("complete")); err != nil {
-			t.Error(err)
-			return
-		}
+		_ = publishReceiptMarker(filepath.Join(work.Workspace, "busy.release"), []byte("complete"))
+		_ = publishReceiptMarker(filepath.Join(work.Workspace, "second.release"), []byte("complete"))
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
@@ -176,13 +178,17 @@ func TestACPV1BusyWorkerRejectsSecondPrompt(t *testing.T) {
 	})
 	in := api.TaskMessage{ID: work.ID, RequestID: "later", Prompt: "fixture-input-receipt:second"}
 	task, err := e.SendWork(t.Context(), in)
-	var rejected *api.WorkMessageRejection
-	if task.Outcome != "rejected" || e.WorkMessageRecorded(in) || !errors.As(err, &rejected) {
-		t.Errorf("v1 busy Worker outcome=%s, recorded=%t, error=%v", task.Outcome, e.WorkMessageRecorded(in), err)
+	if err != nil || task.Outcome != "sent" || task.InputPending || !e.WorkMessageRecorded(in) {
+		t.Fatalf("v1 busy Worker second prompt outcome=%s pending=%t recorded=%t error=%v", task.Outcome, task.InputPending, e.WorkMessageRecorded(in), err)
 	}
-	if _, err := os.Stat(filepath.Join(work.Workspace, "second.entered")); !errors.Is(err, os.ErrNotExist) {
-		t.Fatalf("sent a second v1 prompt while the first was active: %v", err)
+	waitReceiptMarker(t, filepath.Join(work.Workspace, "second.entered"))
+	if err := publishReceiptMarker(filepath.Join(work.Workspace, "busy.release"), []byte("complete")); err != nil {
+		t.Fatal(err)
 	}
+	if err := publishReceiptMarker(filepath.Join(work.Workspace, "second.release"), []byte("complete")); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(api.Snapshot) bool { v, _ := e.ReadWork(t.Context(), work.ID); return v.Status == "completed" })
 }
 
 func TestACPFinishedWorkerProcesses(t *testing.T) {

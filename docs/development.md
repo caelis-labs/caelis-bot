@@ -585,10 +585,15 @@ receipt path.
 `GOWORK=off go test -race -count=1 -run 'Test(V1WorkerSteer|AGYV1WorkerSteer)' ./internal/backend/acp`
 uses a controlled stdio peer for Worker steering, without an account or model.
 It covers generic undeclared v1 servers (including non-Antigravity names and
-arbitrary versions), queued vs early-handoff prompts, explicit RPC refusals
-(`-32601`, `-32602`, `-32000`, and waiting-for-decision `-32603`), explicit
-capability opt-outs, concurrent steers, stop/permission races, disconnect
-recovery, 1.5.27 without message IDs, and the step IDs observed on 1.6.x.
+arbitrary versions), clean-write non-terminal `sent` outcomes across first
+dispatch, idle continuation and pre-first-output mid-turn steer, `delegate` and
+`tasks read` visibility while RPCs remain open, queued vs early-handoff
+prompts, explicit RPC refusals (`-32601`, `-32602`, `-32000`, and
+waiting-for-decision `-32603`) transitioning `sent` to `rejected`, disconnects,
+cancellations and save failures demoting `sent` to `unknown` without replay,
+explicit capability opt-outs, concurrent steers, stop/permission races,
+1.5.27 without message IDs, and the step IDs observed on 1.6.x. ACP v2 keeps its
+native `MessageId` receipt regression tests.
 The separate `TestLiveAntigravityV1WorkerSteer` requires both an isolated
 `CAELIS_BOT_TEST_AGY` launcher and `CAELIS_BOT_LIVE_AGY_STEER=1`. Run only
 `-run '^TestLiveAntigravityV1WorkerSteer$' -count=1` for this billable check.

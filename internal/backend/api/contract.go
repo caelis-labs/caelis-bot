@@ -528,7 +528,7 @@ type Receipt struct {
 	// Only meaningful with rejected; the same ID may safely wait and try again.
 	Deferred bool   `json:"deferred,omitempty"`
 	ID       string `json:"id"`
-	Outcome  string `json:"outcome"` // accepted, rejected or unknown; never inferred from prose.
+	Outcome string `json:"outcome"` // sent, accepted, rejected or unknown; never inferred from prose.
 	// Pending reports an unresolved request under live observation. It is never persisted across restarts.
 	Pending    bool   `json:"pending,omitempty"`
 	CheckIssue string `json:"checkIssue,omitempty"` // failed or unavailable lookup, independent of delivery

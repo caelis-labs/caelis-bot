@@ -1186,3 +1186,29 @@ test('WorkerChat renders executing tool groups expanded and settled or historic 
  assert.deepEqual(render('cancelled'),['false','false'],'cancelled group auto-collapses');
  assert.deepEqual(render('inProgress','cancelled'),['false','false'],'cancelled turn collapses stale active tool group');
 });
+
+test('sent followup keeps settled rows intact, allows disconnect demotion, and avoids attention flash',async t=>{
+ const history={status:'running',history:{items:[
+  {id:'u-done',historyId:'u-done',requestId:'u-done',turnKey:'t1',kind:'user',status:'completed',text:'done'},
+  {id:'u-sent',historyId:'u-sent',requestId:'u-sent',turnKey:'t2',kind:'user',status:'sent',text:'live'},
+  {id:'a-live',historyId:'a-live',turnKey:'t2',kind:'assistant',status:'running',text:'working'},
+ ],turnStatuses:{}}};
+ const stale=workerMessages(history,[
+  {id:'u-done',historyId:'u-done',requestId:'u-done',turnKey:'t1',kind:'user',status:'sent',text:'done'},
+  {id:'u-sent',historyId:'u-sent',requestId:'u-sent',turnKey:'t2',kind:'user',status:'unknown',text:'live'},
+  {id:'u-rej',historyId:'u-rej',requestId:'u-rej',turnKey:'t2',kind:'user',status:'rejected',text:'late refusal'},
+ ]);
+ assert.equal(stale.find(r=>r.id==='u-done')?.status,'completed','stale sent cannot overwrite completed row');
+ assert.equal(stale.find(r=>r.id==='u-sent')?.status,'unknown','disconnect can demote sent row to unknown');
+ const kept=workerMessages(history,[
+  {id:'u-rej',historyId:'u-rej',requestId:'u-rej',turnKey:'t2',kind:'user',status:'rejected',text:'late refusal'},
+ ]);
+ assert.equal(kept.some(r=>r.id==='a-live'),true,'sent prompt preserves turn output when a sibling steer is rejected');
+
+ const {createServer}=await import('vite');
+ const server=await createServer({server:{middlewareMode:true,ws:false,watch:null},appType:'custom'});
+ t.after(()=>server.close());
+ const {workerObservationStatusKey}=await server.ssrLoadModule('/src/WorkerOutput.tsx');
+ assert.equal(workerObservationStatusKey({task:{id:'w',status:'running',statusCurrent:true},pendingFollowup:'r1',followupReceipt:{id:'r1',outcome:'sent'}}),'native.taskRunning');
+ assert.equal(workerObservationStatusKey({task:{id:'w',status:'running',statusCurrent:true},pendingFollowup:'r1',followupReceipt:{id:'r1',outcome:'unknown'}}),'chat.statusAttention');
+});

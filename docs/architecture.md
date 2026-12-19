@@ -217,12 +217,26 @@ before idle. Keep the fence on uncertain writes and turn-bound steering.
 ACP v1 does not standardize a mid-turn steering capability. For any v1 Worker
 connection (unless the peer explicitly sets `midTurnSteering` or `steering` to
 `false` in `agentCapabilities.meta.antigravity`), no version or harness-name
-allowlist gates admission. After live activity, an authorized follow-up can send
-another `session/prompt` on the same connection, Session and execution, and the
-peer's actual response decides. [AGY documents overlapping prompts](https://antigravity.google/docs/changelog.md),
+allowlist gates admission. Once the tail prompt's full JSON-RPC frame has been
+written cleanly (even before the first assistant output), an authorized
+follow-up can send another `session/prompt` on the same connection, Session and
+execution, and the peer's actual response decides. [AGY documents overlapping prompts](https://antigravity.google/docs/changelog.md),
 and [wire observations](https://discuss.ai.google.dev/t/210161) explain the
 missing read boundary. Other v1 servers may queue the prompt behind the active
 one. The resident stays single-prompt on v1.
+
+ACP v1 separates running dispatch state from final turn outcome. For a v1
+Worker's initial start, idle continuation, and mid-turn steer, once
+`PreparedRequest.Dispatch` completes cleanly, the adapter transitions that live
+request (and matching task/user row projections) to non-terminal `sent` without
+waiting for `end_turn` or promising the model read the prompt. `delegate`,
+`tasks read` (`requestId` and `view: "status"`), and the workbench immediately
+surface `sent` / running without warning flashes, while `verified` results
+still require completed final output. `sent` is never settled onto the disk
+ledger (`settledRequestOutcome` stays `accepted`, `rejected`, `conflicted`);
+restart, disconnect, cancellation, ambiguous RPC errors, or checkpoint save
+failures demote `sent` back to `unknown` without replay. ACP v2 retains its
+native `MessageId` insertion receipt model unchanged.
 
 Stop and pending decisions block admission. An earlier `end_turn` (whether an
 immediate handoff or completion before a queued follow-up starts) can precede
