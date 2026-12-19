@@ -378,6 +378,27 @@ Codex uses the `mcp__caelis_bot` namespace. ACP uses the Agent's discovery
 format. Codex projects direct grants for `tasks`, `interactions` and
 `schedule`. Its model directory stays under review. ACP keeps its own policy.
 
+### Codex resident reconnect
+
+The shared Codex daemon can keep a stdio child or start a new one from a
+retained thread configuration. Bot publishes a restricted connection file
+under `.codex-mcp/` beside `bot.json`, outside the Notebook. Its path is
+stable for the same state path and Bot identity. The resident launch receives
+`CAELIS_BOT_CONNECTION_FILE` alongside the v2 service and catalog, without a
+bearer or socket address. Each bridge atomically replaces the file. A random
+local endpoint avoids address reuse and a fresh bearer rejects older grants.
+The private file belongs to the local user and does not isolate processes
+running with that user's full file access.
+
+Each call reads one snapshot and keeps the original Codex call ID and native
+turn attribution. An unavailable or invalid binding fails that call. No call
+is redirected to another bridge after dispatch. Reconnection does not refresh
+a cached catalog or change tool approvals. A child or thread configuration
+from 0.38.2 with only the old endpoint and token cannot discover this path.
+Recovery requires a fresh resident launch configuration and a child running
+the updated binary. A successful MCP configuration reload alone does not
+establish either condition.
+
 ### Caelis resident source consent
 
 The [Core v0.97.0 contract](https://github.com/caelis-labs/caelis/blob/b2ce42978f20d759e34b64fe727f213cbf2681d7/docs/session-profiles.md#pinned-mcp-source-consent)

@@ -79,7 +79,7 @@ func TestPrivateMemoryPreservedButUnavailableToModel(t *testing.T) {
 		}
 	}
 	for _, version := range []int{1, 2} {
-		out := forward(config.Env["CAELIS_BOT_ENDPOINT"], toolRequest{Token: config.Env["CAELIS_BOT_TOKEN"], Version: version, Name: "bot_memory", Arguments: args})
+		out := forward(bridge.listener.Endpoint(), toolRequest{Token: bridge.token, Version: version, Name: "bot_memory", Arguments: args})
 		if !out.IsError {
 			t.Fatal("bridge admitted old tool", version)
 		}

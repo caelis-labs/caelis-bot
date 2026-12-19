@@ -78,6 +78,9 @@ func TestBuiltinMCPMigratesBothResidentLayouts(t *testing.T) {
 		}
 		service := config["mcp_servers.caelis_bot"].(map[string]any)
 		env := service["env"].(map[string]string)
+		if !filepath.IsAbs(env["CAELIS_BOT_CONNECTION_FILE"]) || env["CAELIS_BOT_TOKEN"] != "" || env["CAELIS_BOT_ENDPOINT"] != "" {
+			t.Fatal("resident launch must reference the private file", layout)
+		}
 		var catalog []api.ToolDefinition
 		if env["CAELIS_BOT_SERVICE_NAME"] != "caelis_bot" || json.Unmarshal([]byte(env["CAELIS_BOT_TOOL_CATALOG"]), &catalog) != nil || len(catalog) != 6 {
 			t.Fatal("incomplete resident catalog")

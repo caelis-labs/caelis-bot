@@ -237,7 +237,7 @@ func TestPrivateBridgeConfirmsWorkerResultAtJSONDecoderBoundary(t *testing.T) {
 				}
 				defer b.Close()
 				env := b.Config("fixture").Env
-				_, idRaw := sizedBotTasksRequest(t, env["CAELIS_BOT_TOKEN"], size)
+				_, idRaw := sizedBotTasksRequest(t, b.token, size)
 				request := fmt.Sprintf(
 					"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\"}\n"+
 						"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n"+
