@@ -6,7 +6,7 @@ import { ConversationOrder } from '../frontend/src/chat-observation.ts';
 const running = { connection:'ready', phase:'working', currentTurn:'current',
  canInterrupt:true, canSend:false, canSteer:true, items:[], approvals:[], reviews:[] };
 
-test('Main Chat yields waiting once to an actual assistant bubble in the resident turn', () => {
+test('Main Chat yields while streaming, resumes after progress, and retires only when the turn ends', () => {
  const order = new ConversationOrder();
  let snapshot = null, settled = '', revision = 0;
  const show = (patch, expected, rev = ++revision, outgoing = []) => {
@@ -18,12 +18,13 @@ test('Main Chat yields waiting once to an actual assistant bubble in the residen
   assert.equal(chatActivity(snapshot,outgoing,settled),expected);
  };
  const read = {kind:'read',target:'README.md'};
- const taskCard = {kind:'assistant',turnKey:'current',text:'Worker running',task:{id:'worker'}};
- const input = {kind:'user',turnKey:'current',text:'One more thing'};
- const question = {kind:'assistant',turnKey:'current',text:'Choose one',questionCards:[{}]};
- const toolResult = {kind:'tool',turnKey:'current',text:'File',artifacts:[{}]};
- const progress = {kind:'assistant',turnKey:'current',status:'inProgress',text:''};
- const old = {...progress,turnKey:'earlier',text:'Previous turn'};
+ const execute = {kind:'execute',target:'git status'};
+ const taskCard = {id:'task-1',kind:'assistant',turnKey:'current',status:'inProgress',text:'Worker running',task:{id:'worker'}};
+ const input = {id:'u-1',kind:'user',turnKey:'current',text:'One more thing'};
+ const question = {id:'q-1',kind:'assistant',turnKey:'current',text:'Choose one',questionCards:[{}]};
+ const toolResult = {id:'t-1',kind:'tool',turnKey:'current',text:'File',artifacts:[{}]};
+ const progress = {id:'p-1',kind:'assistant',turnKey:'current',status:'inProgress',text:''};
+ const old = {...progress,id:'old-1',turnKey:'earlier',text:'Previous turn'};
  const nonReplies = [old,input,taskCard,question,toolResult,progress];
  show({items:[old]},'thinking');
  show({activity:read},'tool');
@@ -31,10 +32,16 @@ test('Main Chat yields waiting once to an actual assistant bubble in the residen
  show({activity:null},'thinking');
  const visible = [...nonReplies.slice(0,-1),{...progress,text:'First progress'}];
  show({items:visible},null);
- show({items:[...visible.slice(0,-1),{...visible.at(-1),text:'First progress, streamed',status:'completed'}],activity:read},null);
- show({items:[...visible,{...progress,text:'Another assistant message',status:'completed'}]},null);
- show({phase:'sending',items:[...visible,{...input,status:'sending'}]},null);
- show({phase:'interrupting'},null);
+ // Settled progress text during an active turn resumes real tool/thinking states (0.38.1 regression).
+ const settledProgress = [...visible.slice(0,-1),{...visible.at(-1),text:'First progress, streamed',status:'completed',workerPhase:'commentary'}];
+ show({items:settledProgress,activity:execute},'tool');
+ show({activity:null},'thinking');
+ show({activity:read},'tool');
+ // Unmarked completed prose while still working cannot prove the turn ended.
+ show({items:[...settledProgress,{...progress,id:'p-2',text:'Another assistant message',status:'completed'}],activity:null},'thinking');
+ show({activity:read},'tool');
+ show({phase:'sending',items:[...settledProgress,{...input,status:'sending'}]},'thinking');
+ show({phase:'interrupting'},'stopping');
  show({phase:'completed',currentTurn:'',canInterrupt:false},null);
  show({phase:'working',currentTurn:'current',activity:read,items:nonReplies},null,1);
  show({phase:'working',currentTurn:'current',activity:read,items:nonReplies},null);
@@ -52,6 +59,71 @@ test('Main Chat yields waiting once to an actual assistant bubble in the residen
  show({phase:'idle'},null);
  show({phase:'working'},null);
  show({processEpoch:'replacement',phase:'working',currentTurn:'last',activity:null},'thinking',1);
+});
+
+test('Main Chat distinguishes streaming, commentary, final_answer, ACP running, approvals, questions, and Worker-only state', () => {
+ const runSequence = steps => {
+  let snapshot = null, settled = '', revision = 0;
+  for (const [label, patch, expected, outgoing = []] of steps) {
+   const next = {...running, ...snapshot, processEpoch:'seq', ...patch, revision:++revision};
+   settled = settledChatWaitingTurn(snapshot,next,settled);
+   snapshot = next;
+   assert.equal(chatActivity(snapshot,outgoing,settled),expected,label);
+  }
+ };
+ const execute = {kind:'execute',target:'go test ./...'};
+ const read = {kind:'read',target:'Panel.tsx'};
+ const commentary = {id:'c-1',kind:'assistant',turnKey:'t1',status:'completed',workerPhase:'commentary',text:'Checking'};
+ const finalAnswer = {id:'f-1',kind:'assistant',turnKey:'t1',status:'completed',workerPhase:'final_answer',text:'Done'};
+ const future = Math.floor(Date.now()/1000)+3600;
+ const residentQuestion = {shortId:'Q1',binding:'fp-1',state:'',workerSource:false,expiresAt:future};
+ const workerQuestion = {shortId:'Q2',binding:'fp-2',state:'',workerSource:true,expiresAt:future};
+ const expiredQuestion = {shortId:'Q3',binding:'fp-3',state:'',workerSource:false,expiresAt:Math.floor(Date.now()/1000)-10};
+
+ // Codex-like turn: progress -> tool -> thinking -> tool -> final_answer -> completed -> late event.
+ runSequence([
+  ['turn starts', {currentTurn:'t1',activity:null,items:[]}, 'thinking'],
+  ['progress streams', {items:[{...commentary,status:'inProgress'}]}, null],
+  ['progress closes, still working', {items:[commentary],activity:null}, 'thinking'],
+  ['execute tool starts', {activity:execute}, 'tool'],
+  ['execute tool finishes', {activity:null}, 'thinking'],
+  ['read tool starts', {activity:read}, 'tool'],
+  ['concurrent streaming hides tool', {items:[commentary,{...finalAnswer,status:'inProgress'}]}, null],
+  ['final_answer completes before turn/completed', {items:[commentary,finalAnswer],activity:null}, null],
+  ['steer after final_answer resumes thinking', {items:[commentary,finalAnswer],activity:null}, 'thinking', [{id:'outgoing:s1',requestId:'s1',kind:'user',status:'sending',turnKey:''}]],
+  ['tool after final_answer shows tool', {activity:read}, 'tool'],
+  ['turn completes', {phase:'completed',currentTurn:'',canInterrupt:false,activity:null,workerStatuses:{w1:'working'}}, null],
+  ['late working snapshot does not flash back', {phase:'working',currentTurn:'t1',canInterrupt:true,activity:execute}, null],
+ ]);
+
+ // Caelis-like turn with Worker approval (owner: 'task', empty turnKey) and resident approval/question handoff.
+ runSequence([
+  ['caelis turn starts', {currentTurn:'c1',activity:null,items:[],interactionQuestions:[]}, 'thinking'],
+  ['worker approval does not hide resident work', {approvals:[{id:'wa',owner:'task',status:'pending',turnKey:''}]}, 'thinking'],
+  ['worker question does not hide resident work', {approvals:[],interactionQuestions:[workerQuestion]}, 'thinking'],
+  ['expired or unknown question does not hide work', {interactionQuestions:[expiredQuestion,{...residentQuestion,state:'unknown'}]}, 'thinking'],
+  ['resident question card takes over', {interactionQuestions:[residentQuestion]}, null],
+  ['dispatching question answer keeps card in charge', {interactionQuestions:[{...residentQuestion,state:'dispatching'}]}, null],
+  ['answered question resumes active work', {interactionQuestions:[],activity:execute}, 'tool'],
+  ['history-only and previous conversation approvals ignored', {approvals:[{id:'ha',status:'pending',historyOnly:true},{id:'pa',owner:'previousConversation',status:'pending',turnKey:''}]}, 'tool'],
+  ['resident approval card takes over', {approvals:[{id:'ca',owner:'conversation',status:'pending',turnKey:''}]}, null],
+  ['resolved approval resumes thinking', {approvals:[{id:'ca',owner:'conversation',status:'resolved',turnKey:''}],activity:null}, 'thinking'],
+  ['background worker only never shows bubble', {phase:'working',currentTurn:'',activity:execute}, null],
+  ['aggregate idle after completed hides bubble', {phase:'completed',currentTurn:'',workerStatuses:{w1:'working'},activity:null}, null],
+ ]);
+
+ // Fallback item.questionCards when interactionQuestions is omitted.
+ runSequence([
+  ['fallback active resident question hides bubble', {currentTurn:'q1',items:[{id:'qm',kind:'assistant',turnKey:'q1',status:'completed',text:'Pick one',questionCards:[residentQuestion]}]}, null],
+  ['explicit empty interactionQuestions supersedes item card', {interactionQuestions:[]}, 'thinking'],
+ ]);
+
+ // ACP resident streaming status='running' hides bubble while active.
+ runSequence([
+  ['acp turn starts', {currentTurn:'a1',activity:null,items:[]}, 'thinking'],
+  ['acp streaming reply hides waiting', {items:[{id:'a1/assistant',kind:'assistant',turnKey:'a1',status:'running',text:'Working on it'}]}, null],
+  ['acp turn completes', {phase:'completed',currentTurn:'',items:[{id:'a1/assistant',kind:'assistant',turnKey:'a1',status:'completed',text:'Working on it'}]}, null],
+ ]);
 });
 
 test('accepted input keeps waiting until the same request reaches the observed transcript',()=>{
