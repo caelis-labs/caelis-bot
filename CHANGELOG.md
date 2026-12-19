@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.38.1](https://github.com/caelis-labs/caelis-bot/compare/v0.38.0...v0.38.1) (2026-12-19)
+
+
+### Bug Fixes
+
+* allow ACP v1 Worker mid-turn prompts without version or harness gating ([#617](https://github.com/caelis-labs/caelis-bot/issues/617)) ([09d14ed](https://github.com/caelis-labs/caelis-bot/commit/09d14ed3b69c4597f33252e9e009695dfde5d832))
+* **bot:** lead with results and skip routine manual announcements ([#622](https://github.com/caelis-labs/caelis-bot/issues/622)) ([14f8276](https://github.com/caelis-labs/caelis-bot/commit/14f8276f5330595192d52693c6cad9836054ce09))
+* bundle Caelis v0.97.1 ([#621](https://github.com/caelis-labs/caelis-bot/issues/621)) ([0eb24c8](https://github.com/caelis-labs/caelis-bot/commit/0eb24c8a54150398dd9e34ace1bd855755556afd))
+* isolate macOS runtimeenv tests from global zsh startup files ([#618](https://github.com/caelis-labs/caelis-bot/issues/618)) ([39d08e0](https://github.com/caelis-labs/caelis-bot/commit/39d08e02fe43132c378970f172c37672895873de))
+
 ## [0.38.0](https://github.com/caelis-labs/caelis-bot/compare/v0.37.1...v0.38.0) (2026-12-18)
 
 
