@@ -243,6 +243,12 @@ func (a *agyV1SteerFixture) Prompt(ctx context.Context, in wire.PromptRequest) (
 		return wire.PromptResponse{}, err
 	}
 
+	if mode == "wait-before-active" {
+		if _, err := waitGateFile(ctx, name+".install.release"); err != nil {
+			return wire.PromptResponse{}, err
+		}
+		mode = "stream-initial"
+	}
 	if mode == "race-permission-refusal" {
 		return wire.PromptResponse{}, &wire.RequestError{
 			Code:    wire.NewInternalError(nil).Code,
@@ -290,6 +296,8 @@ func (a *agyV1SteerFixture) Prompt(ctx context.Context, in wire.PromptRequest) (
 		close(prev.handoff)
 	}
 	a.mu.Unlock()
+	// Concurrent RPC handlers can acquire mu out of wire order. Tests
+	// requiring a particular predecessor synchronize here, before output.
 	_ = os.WriteFile(name+".active", nil, 0600)
 
 	defer func() {
@@ -310,7 +318,7 @@ func (a *agyV1SteerFixture) Prompt(ctx context.Context, in wire.PromptRequest) (
 		}
 	case "wait-before-activity":
 		// Hold before emitting any activity so tests can verify steering is
-		// blocked prior to the first live activity event.
+		// available before the first live activity event.
 		if _, err := waitGateFile(ctx, name+".activity.release"); err != nil {
 			return wire.PromptResponse{}, err
 		}
@@ -709,6 +717,7 @@ func TestAGYV1WorkerSteerWorkbenchAndDelegateEndToEnd(t *testing.T) {
 					t.Fatalf("steer stayed closed after clean wire write before first output: %+v %v", beforeAct, err)
 				}
 
+				waitReceiptMarker(t, filepath.Join(workspace, "p1.active"))
 				// Activity still does not confirm P1 as accepted.
 				releaseReceipt(t, workspace, "p1.activity", "go")
 				started := waitReceiptResult(t, startDone)
@@ -901,6 +910,7 @@ func TestAGYV1WorkerSteerTripleOverlapAndTurn2ReusedSession(t *testing.T) {
 		return obs.Task.CanPromptWhileActive
 	})
 
+	waitReceiptMarker(t, filepath.Join(workspace, "p1.active"))
 	// Send P2 (workbench), wait for P1 handoff, then send P3 (workbench) while P2 is still running.
 	r2 := service.ContinueWorkerTask(t.Context(), taskID, "steer-p2", "agy-steer:p2:hold")
 	if r2.Outcome != "sent" || r2.Pending {
@@ -1019,6 +1029,7 @@ func TestAGYV1WorkerSteerStopKeepsReceiptUnknownAndOutputIntact(t *testing.T) {
 				return obs.Task.CanPromptWhileActive && obs.StopToken != ""
 			})
 
+			waitReceiptMarker(t, filepath.Join(workspace, "p1.active"))
 			r2 := service.ContinueWorkerTask(t.Context(), taskID, "steer-stop-p2", "agy-steer:p2:hold")
 			if r2.Outcome != "sent" || r2.Pending {
 				t.Fatalf("P2 receipt = %+v", r2)
@@ -1230,6 +1241,7 @@ func testSteerDisconnect(t *testing.T, confirmed bool) {
 	e.mu.Lock()
 	p1 := e.workers[taskID].active.request
 	e.mu.Unlock()
+	waitReceiptMarker(t, filepath.Join(workspace, "p1.active"))
 	r2 := service.ContinueWorkerTask(t.Context(), taskID, "steer-disc-p2", "agy-steer:p2:hold")
 	if r2.Outcome != "sent" || r2.Pending {
 		t.Fatalf("P2 receipt = %+v", r2)
@@ -1439,6 +1451,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		}
 		id := out.StructuredContent["data"].(map[string]any)["id"].(string)
 		waitFor(t, e, func(api.Snapshot) bool { return e.WorkStates()[0].Task.CanPromptWhileActive })
+		waitReceiptMarker(t, filepath.Join(dir, "p1.active"))
 		r := service.ContinueWorkerTask(t.Context(), id, "error-after-handoff", "agy-steer:p2:hold")
 		if r.Outcome != "sent" || r.Pending {
 			t.Fatal(r)
@@ -1495,6 +1508,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		if err != nil || !obs.Task.CanPromptWhileActive || obs.SteerToken == "" || !obs.CanContinue {
 			t.Fatalf("generic v1 peer did not expose steer: %+v %v", obs, err)
 		}
+		waitReceiptMarker(t, filepath.Join(workspace, "p1.active"))
 		r2 := service.SteerWorkerTask(t.Context(), start.ID, "generic-steer-p2", "agy-steer:p2:hold", obs.SteerToken)
 		if r2.Outcome != "sent" || r2.Pending {
 			t.Fatalf("generic steer = %+v, want sent", r2)
@@ -1708,6 +1722,7 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		if err != nil || obs.SteerToken == "" {
 			t.Fatalf("missing steer token: %+v %v", obs, err)
 		}
+		waitReceiptMarker(t, filepath.Join(workspace, "p1.active"))
 		wbDone := make(chan api.Receipt, 1)
 		delDone := make(chan api.ToolResult, 1)
 		go func() {
@@ -1808,11 +1823,16 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 			t.Fatal(err)
 		}
 		workspace := t.TempDir()
-		task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "late-start", Prompt: "agy-steer:p1:stream-initial", Workspace: workspace})
+		task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "late-start", Prompt: "agy-steer:p1:wait-before-active", Workspace: workspace})
 		if err != nil || task.Outcome != "sent" || task.InputPending {
 			t.Fatalf("start: %+v %v", task, err)
 		}
 		waitFor(t, e, func(api.Snapshot) bool { return e.WorkStates()[0].Task.CanPromptWhileActive })
+		// The clean write above permits steering even while the fixture
+		// has not installed P1. Establish handoff order before sending P2.
+		waitReceiptMarker(t, filepath.Join(workspace, "p1.entered"))
+		releaseReceipt(t, workspace, "p1.install", "go")
+		waitReceiptMarker(t, filepath.Join(workspace, "p1.active"))
 		req := api.TaskMessage{ID: task.ID, RequestID: "late-steer", Prompt: "agy-steer:p2:hold"}
 		if got, err := m.SendTask(api.WithWorkerUserMessage(t.Context(), req), req); err != nil || got.Outcome != "sent" || got.InputPending {
 			t.Fatalf("steer: %+v %v", got, err)
@@ -1858,6 +1878,7 @@ func TestAGYV1WorkerSteerLateFirstResponse(t *testing.T) {
 			if err != nil || !obs.CanContinue {
 				t.Fatal(err, obs.Task)
 			}
+			waitReceiptMarker(t, filepath.Join(dir, "first.active"))
 			r := service.ContinueWorkerTask(t.Context(), id, "steer-late", "agy-steer:second:hold")
 			if r.Outcome != "sent" || r.Pending {
 				t.Fatal(r)

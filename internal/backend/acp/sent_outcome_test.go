@@ -63,6 +63,7 @@ func TestV1WorkerSentLifecycleAndTasksRead(t *testing.T) {
 	}
 
 	// 2. Pre-first-output mid-turn steer via delegate -> immediate sent on same session.
+	waitReceiptMarker(t, filepath.Join(workspace, "p1.active"))
 	steerRes := callTool(t.Context(), "delegate", "sent-steer-p2", map[string]string{
 		"task": taskID, "prompt": "agy-steer:p2:hold",
 	})
