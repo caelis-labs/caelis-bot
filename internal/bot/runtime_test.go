@@ -303,8 +303,7 @@ func TestPrivateBridgeAuthenticatesServiceAndVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bridge.Close()
-	config := bridge.Config("fixture")
-	endpoint, token := config.Env["CAELIS_BOT_ENDPOINT"], config.Env["CAELIS_BOT_TOKEN"]
+	endpoint, token := bridge.listener.Endpoint(), bridge.token
 	call := toolRequest{Token: token, ID: json.RawMessage(`1`), Version: 2, Name: "schedule", Arguments: json.RawMessage(`{"request":{"type":"context"}}`)}
 	if out := forward(endpoint, call); out.IsError {
 		t.Fatal("scoped call failed")

@@ -27,6 +27,7 @@ type Bridge struct {
 	runtime        *Runtime
 	listener       *localipc.Listener
 	token          string
+	codexPath      string
 	caelisMCPToken string
 	catalog        []api.ToolDefinition
 	sourceMu       sync.Mutex
@@ -182,6 +183,13 @@ func Serve(r *Runtime) (*Bridge, error) {
 		b.caelisMCPToken = rand.Text()
 	} else {
 		b.token = rand.Text()
+		if r.provider == "codex" {
+			b.codexPath, e = b.publishCodexMCP()
+			if e != nil {
+				_ = listener.Close()
+				return nil, e
+			}
+		}
 	}
 	b.life, b.cancel = context.WithCancel(context.Background())
 	go func() {
@@ -305,8 +313,14 @@ func (b *Bridge) Config(executable string) *api.ToolConnection {
 	}
 	raw, _ := json.Marshal(b.catalog)
 	config.Env = map[string]string{
-		"CAELIS_BOT_ENDPOINT": b.listener.Endpoint(), "CAELIS_BOT_TOKEN": b.token, "CAELIS_BOT_TOOLS_VERSION": "2",
-		"CAELIS_BOT_TOOL_CATALOG": string(raw), "CAELIS_BOT_SERVICE_NAME": "caelis_bot",
+		"CAELIS_BOT_TOOLS_VERSION": "2",
+		"CAELIS_BOT_TOOL_CATALOG":  string(raw), "CAELIS_BOT_SERVICE_NAME": "caelis_bot",
+	}
+	if b.codexPath != "" {
+		config.Env[codexConnectionEnv] = b.codexPath
+	} else {
+		config.Env["CAELIS_BOT_ENDPOINT"] = b.listener.Endpoint()
+		config.Env["CAELIS_BOT_TOKEN"] = b.token
 	}
 	for _, name := range botpolicy.ApprovedTools() {
 		if slices.ContainsFunc(b.catalog, func(tool api.ToolDefinition) bool { return tool.Name == name }) {
@@ -352,6 +366,16 @@ func RunStdio(in io.Reader, out io.Writer) error {
 
 func runStdio(in io.Reader, out io.Writer, env func(string) string) error {
 	return serveStdio(in, out, env, func(call toolRequest) toolResult {
+		// A daemon can retain this child or start another with the same env.
+		// Resolve once per request, never redirect an uncertain effect.
+		if path := env(codexConnectionEnv); path != "" {
+			c, err := readCodexMCP(path)
+			if err != nil || env("CAELIS_BOT_TOOLS_VERSION") != "2" {
+				return result(nil, errors.New("Bot 应用暂不可用"))
+			}
+			call.Token, call.Version, call.Scope = c.Token, 2, ""
+			return forward(c.Endpoint, call)
+		}
 		call.Token = env("CAELIS_BOT_TOKEN")
 		if env("CAELIS_BOT_TOOLS_VERSION") == "2" {
 			call.Version = 2

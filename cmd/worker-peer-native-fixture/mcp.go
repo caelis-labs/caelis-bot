@@ -25,7 +25,7 @@ type botMCP struct {
 // Start the exact stdio MCP configured by the real App. This never calls a
 // product HTTP API or tasks.Manager directly, and does not persist its env.
 func startBotMCP(ctx context.Context, config mcpConfig, cwd string) (*botMCP, error) {
-	if !filepath.IsAbs(config.Command) || len(config.Args) != 1 || config.Args[0] != "--bot-tools" || config.Env["CAELIS_BOT_TOOLS_VERSION"] != "2" || config.Env["CAELIS_BOT_ENDPOINT"] == "" || config.Env["CAELIS_BOT_TOKEN"] == "" {
+	if !filepath.IsAbs(config.Command) || len(config.Args) != 1 || config.Args[0] != "--bot-tools" || config.Env["CAELIS_BOT_TOOLS_VERSION"] != "2" || !filepath.IsAbs(config.Env["CAELIS_BOT_CONNECTION_FILE"]) || config.Env["CAELIS_BOT_ENDPOINT"] != "" || config.Env["CAELIS_BOT_TOKEN"] != "" {
 		return nil, errors.New("fixture requires the real App's scoped --bot-tools stdio configuration")
 	}
 	cmd := exec.CommandContext(ctx, config.Command, config.Args...)

@@ -70,11 +70,49 @@ func (b *Bridge) residentSource(path string) (string, []api.ToolDefinition) {
 	return b.launchDigest, c.Catalog
 }
 
+const codexConnectionEnv = "CAELIS_BOT_CONNECTION_FILE"
+
+// Keep the bearer outside the Notebook and scope the stable path to the
+// persisted Bot identity. Recreating a profile must not adopt old children.
+func (b *Bridge) publishCodexMCP() (string, error) {
+	root, err := filepath.Abs(b.runtime.path)
+	if err != nil {
+		return "", err
+	}
+	dir := filepath.Join(filepath.Dir(root), ".codex-mcp")
+	if err := localstate.EnsurePrivateDirectory(dir); err != nil {
+		return "", err
+	}
+	if !privateCodexDirectory(dir) {
+		return "", errors.New("invalid private Codex MCP directory")
+	}
+	b.runtime.mu.Lock()
+	id := b.runtime.state.ID
+	b.runtime.mu.Unlock()
+	digest := sha256.Sum256([]byte(root + "\x00" + id))
+	path := filepath.Join(dir, hex.EncodeToString(digest[:])+".json")
+	c := residentMCPConnection{CodexPath: path, Endpoint: b.listener.Endpoint(), Token: b.token, Catalog: b.catalog}
+	return path, localstate.Write(path, c)
+}
+
+func privateCodexDirectory(dir string) bool {
+	info, err := os.Lstat(dir)
+	return err == nil && info.IsDir() && localstate.HasPrivateMode(dir, info, 0700)
+}
+
+func readCodexMCP(path string) (residentMCPConnection, error) {
+	if filepath.IsAbs(path) && privateCodexDirectory(filepath.Dir(path)) {
+		return readPrivateConnection(path, true)
+	}
+	return residentMCPConnection{}, errors.New("invalid private Codex MCP connection")
+}
+
 type residentMCPConnection struct {
-	Scope    string               `json:"scope,omitempty"`
-	Endpoint string               `json:"endpoint"`
-	Token    string               `json:"token"`
-	Catalog  []api.ToolDefinition `json:"catalog"`
+	CodexPath string               `json:"codexPath,omitempty"`
+	Scope     string               `json:"scope,omitempty"`
+	Endpoint  string               `json:"endpoint"`
+	Token     string               `json:"token"`
+	Catalog   []api.ToolDefinition `json:"catalog"`
 }
 
 func (b *Bridge) publishCaelisMCP(notebook string) (string, error) {
@@ -151,6 +189,10 @@ func RunStdioArgs(args []string, in io.Reader, out io.Writer) error {
 }
 
 func readResidentMCPConnection(path string) (residentMCPConnection, error) {
+	return readPrivateConnection(path, false)
+}
+
+func readPrivateConnection(path string, codex bool) (residentMCPConnection, error) {
 	var connection residentMCPConnection
 	invalid := errors.New("Bot resident MCP connection is unavailable")
 	prior, err := os.Lstat(path)
@@ -166,8 +208,16 @@ func readResidentMCPConnection(path string) (residentMCPConnection, error) {
 	if err != nil || !os.SameFile(prior, current) || !localstate.RestrictedAccess(path, current) {
 		return connection, invalid
 	}
-	err = json.NewDecoder(io.LimitReader(file, 128<<10)).Decode(&connection)
+	dec := json.NewDecoder(io.LimitReader(file, 128<<10))
+	err = dec.Decode(&connection)
 	if err != nil || connection.Endpoint == "" || connection.Token == "" || len(connection.Catalog) == 0 {
+		return residentMCPConnection{}, invalid
+	}
+	if codex {
+		if connection.CodexPath != path || connection.Scope != "" || current.Size() > 128<<10 || dec.Decode(new(any)) != io.EOF {
+			return residentMCPConnection{}, invalid
+		}
+	} else if connection.CodexPath != "" {
 		return residentMCPConnection{}, invalid
 	}
 	return connection, nil
