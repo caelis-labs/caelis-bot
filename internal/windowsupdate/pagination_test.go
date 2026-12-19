@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
 
 type releasePage struct{ body, link string }
@@ -246,18 +248,18 @@ func TestReleasePaginationKeepsSignatureVerificationOnLaterPage(t *testing.T) {
 }
 
 func TestReleasePaginationAcceptsRealGitHubRelations(t *testing.T) {
-	var scan releaseScan
+	var scan updates.ReleaseScan
 	h := make(http.Header)
 	h.Set("Link", nextLink(2)+`, <https://api.github.com/repositories/1376961363/releases?per_page=25&page=36>; rel="last"`)
-	if next, err := scan.nextReleasePage(h, 1); err != nil || next != pageURL(2) {
+	if next, err := scan.NextPage(h, 1); err != nil || next != pageURL(2) {
 		t.Fatal(next, err)
 	}
 	h.Set("Link", `<`+pageURL(1)+`>; rel="first", <`+pageURL(35)+`>; rel="prev"`)
-	if next, err := scan.nextReleasePage(h, 36); err != nil || next != "" {
+	if next, err := scan.NextPage(h, 36); err != nil || next != "" {
 		t.Fatal(next, err)
 	}
 	h.Set("Link", `<`+pageURL(36)+`>; rel="last"`)
-	if _, err := new(releaseScan).nextReleasePage(h, 1); !errors.Is(err, ErrIncompleteFeed) {
+	if _, err := new(updates.ReleaseScan).NextPage(h, 1); !errors.Is(err, ErrIncompleteFeed) {
 		t.Fatal("missing next reported complete", err)
 	}
 }

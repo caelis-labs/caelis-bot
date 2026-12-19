@@ -3,11 +3,13 @@ package managedupdate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
@@ -21,7 +23,7 @@ func qaOrigin(s string) bool {
 }
 
 func (t Trust) client() *http.Client {
-	return &http.Client{Timeout: 10 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+	return &http.Client{Transport: t.transport, Timeout: 10 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) > 4 || r.URL.User != nil || r.URL.Fragment != "" {
 			return problem("redirect_denied")
 		}
@@ -39,86 +41,112 @@ func (t Trust) client() *http.Client {
 		return problem("redirect_denied")
 	}}
 }
+func feedError(err error) error {
+	if err == nil {
+		return nil
+	}
+	var coded *Error
+	if errors.As(err, &coded) {
+		return coded
+	}
+	switch {
+	case errors.Is(err, updates.ErrReleaseFeedRedirect):
+		return problem("redirect_denied")
+	case errors.Is(err, updates.ErrReleaseResponseTooLarge), errors.Is(err, updates.ErrReleaseResponseInvalid):
+		return problem("response_invalid")
+	case errors.Is(err, updates.ErrReleaseFeedUnavailable), errors.Is(err, updates.ErrReleaseFeedStatus):
+		return problem("feed_unavailable")
+	case errors.Is(err, updates.ErrIncompleteReleaseFeed), errors.Is(err, updates.ErrInvalidReleaseFeed), errors.Is(err, updates.ErrReleasePageTooManyEntries):
+		return problem("feed_invalid")
+	default:
+		return err
+	}
+}
 func (t Trust) get(ctx context.Context, address string, limit int64) ([]byte, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", address, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "CaelisBot-managed-update")
-	res, err := t.client().Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return nil, problem("feed_unavailable")
-	}
-	b, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
-	if err != nil || int64(len(b)) > limit {
-		return nil, problem("response_invalid")
-	}
-	return b, nil
+	b, _, err := updates.ReadBoundedResponse(ctx, t.client(), address, "CaelisBot-managed-update", "", limit)
+	return b, feedError(err)
 }
 
 func (t Trust) Check(ctx context.Context, current, platform string) (*Offer, error) {
-	body, err := t.get(ctx, t.Feed, 2<<20)
-	if err != nil {
-		return nil, err
-	}
-	var releases []struct {
-		Tag        string `json:"tag_name"`
-		Draft      bool   `json:"draft"`
-		Prerelease bool   `json:"prerelease"`
-		Assets     []struct {
-			Name string `json:"name"`
-			URL  string `json:"browser_download_url"`
-		} `json:"assets"`
-	}
-	if json.Unmarshal(body, &releases) != nil {
-		return nil, problem("feed_invalid")
-	}
 	var best *Offer
-	for _, r := range releases {
-		if r.Draft || (!t.QA && r.Prerelease) {
-			continue
-		}
-		order, e := updates.CompareVersions(r.Tag, current)
-		if e != nil || order <= 0 {
-			continue
-		}
-		name := platform + "-update.json"
-		assets := map[string]bool{}
-		for _, a := range r.Assets {
-			if a.URL == t.Base+"/"+r.Tag+"/"+a.Name {
-				assets[a.Name] = true
+	visit := func(releases []updates.Release) error {
+		for _, r := range releases {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if r.Draft || (!t.QA && r.Prerelease) {
+				continue
+			}
+			order, e := updates.CompareVersions(r.Tag, current)
+			if e != nil || order <= 0 {
+				continue
+			}
+			name := platform + "-update.json"
+			assets := map[string]bool{}
+			for _, a := range r.Assets {
+				if a.URL == t.Base+"/"+r.Tag+"/"+a.Name {
+					assets[a.Name] = true
+				}
+			}
+			if !assets[name] || !assets[name+".sig"] {
+				continue
+			}
+			if len(t.Key) != 32 {
+				return problem("release_trust_unconfigured")
+			}
+			data, e := t.get(ctx, t.Base+"/"+r.Tag+"/"+name, 65536)
+			if e != nil {
+				return e
+			}
+			sig, e := t.get(ctx, t.Base+"/"+r.Tag+"/"+name+".sig", 1024)
+			if e != nil {
+				return e
+			}
+			o, e := Verify(data, sig, t.Key, platform, t.QA)
+			if e != nil {
+				return e
+			}
+			if r.Tag != "v"+o.Manifest.Version || !assets[o.Manifest.File] {
+				return problem("release_mismatch")
+			}
+			if best == nil {
+				best = &o
+			} else if n, _ := updates.CompareVersions(o.Manifest.Version, best.Manifest.Version); n > 0 {
+				best = &o
 			}
 		}
-		if !assets[name] || !assets[name+".sig"] {
-			continue
+		return nil
+	}
+	if t.QA {
+		// QA feeds are loopback fixtures without GitHub API pagination.
+		// Still refuse redirects, oversized/malformed pages, extra entries,
+		// and unexpected Link headers so QA cannot silently truncate results.
+		feedClient := t.client()
+		feedClient.CheckRedirect = func(*http.Request, []*http.Request) error { return updates.ErrReleaseFeedRedirect }
+		body, header, err := updates.ReadBoundedResponse(ctx, feedClient, t.Feed, "CaelisBot-managed-update", "application/vnd.github+json", updates.MaxReleasePageBytes)
+		if err != nil {
+			return nil, feedError(err)
 		}
-		if len(t.Key) != 32 {
-			return nil, problem("release_trust_unconfigured")
+		if strings.TrimSpace(strings.Join(header.Values("Link"), ",")) != "" {
+			return nil, problem("feed_invalid")
 		}
-		data, e := t.get(ctx, t.Base+"/"+r.Tag+"/"+name, 65536)
-		if e != nil {
-			return nil, e
+		var releases []updates.Release
+		if json.Unmarshal(body, &releases) != nil || releases == nil || len(releases) > updates.ReleasesPerPage {
+			return nil, problem("feed_invalid")
 		}
-		sig, e := t.get(ctx, t.Base+"/"+r.Tag+"/"+name+".sig", 1024)
-		if e != nil {
-			return nil, e
+		if err := visit(releases); err != nil {
+			return nil, feedError(err)
 		}
-		o, e := Verify(data, sig, t.Key, platform, t.QA)
-		if e != nil {
-			return nil, e
-		}
-		if r.Tag != "v"+o.Manifest.Version || !assets[o.Manifest.File] {
-			return nil, problem("release_mismatch")
-		}
-		if best == nil {
-			best = &o
-		} else if n, _ := updates.CompareVersions(o.Manifest.Version, best.Manifest.Version); n > 0 {
-			best = &o
-		}
+		return best, nil
+	}
+	err := updates.ScanReleasePages(ctx, updates.ReleaseFeedOptions{
+		Client:    t.client(),
+		Feed:      t.Feed,
+		UserAgent: "CaelisBot-managed-update",
+		RetryOnce: true,
+	}, visit)
+	if err != nil {
+		return nil, feedError(err)
 	}
 	return best, nil
 }

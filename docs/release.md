@@ -307,6 +307,17 @@ handoff policy until the launcher selects the candidate. External/manual directo
 are operator-managed. Use one live profile with one same-user launcher, which owns the profile lock,
 atomic selector and immutable version directories.
 
+Linux managed installations v0.38.0 and earlier can fail with `response_invalid` before checking signatures
+when the first 100 releases exceed 2 MiB. Because `caelisbot-launcher` is installed separately from the Bot
+package (`~/.local/bin/caelisbot-launcher`) and `--upgrade` replaces it for the next start rather than
+restarting a live launcher PID, affected hosts need a one-time `--upgrade` run followed by a user-service
+restart once a release containing the pagination fix is published:
+
+```sh
+curl -fsSL https://releases.caelis.dev/caelis-bot/install.sh | sh -s -- --upgrade
+systemctl --user restart caelisbot.service
+```
+
 `linux-release.yml` builds both architectures from exact stable main-tag source without credentials.
 `LINUX_RELEASE_ED25519_PRIVATE_KEY` in `linux-release` signs against `internal/managedupdate/release-key.txt`;
 QA keys never authorize production. Signed manifests bind source/version/platform, launcher/state
