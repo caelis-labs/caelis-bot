@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.38.3](https://github.com/caelis-labs/caelis-bot/compare/v0.38.2...v0.38.3) (2026-12-19)
+
+
+### Bug Fixes
+
+* **codex:** reconnect resident MCP tools after Bot restarts ([#627](https://github.com/caelis-labs/caelis-bot/issues/627)) ([4cb4705](https://github.com/caelis-labs/caelis-bot/commit/4cb4705bef67ea84338c6ef3c656385da14bbff3))
+
 ## [0.38.2](https://github.com/caelis-labs/caelis-bot/compare/v0.38.1...v0.38.2) (2026-12-19)
 
 
