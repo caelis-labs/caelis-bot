@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.38.2](https://github.com/caelis-labs/caelis-bot/compare/v0.38.1...v0.38.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **chat:** keep working bubble visible across mid-turn progress updates ([#626](https://github.com/caelis-labs/caelis-bot/issues/626)) ([63c7b55](https://github.com/caelis-labs/caelis-bot/commit/63c7b55698e69b5378b4e6d9c3f8d3000c6fa2f6))
+* **managedupdate:** reuse trusted release feed pagination ([#623](https://github.com/caelis-labs/caelis-bot/issues/623)) ([cd205de](https://github.com/caelis-labs/caelis-bot/commit/cd205de8e9ef39bd1a84dea206599a81c81b8f32))
+* **workbench:** keep Worker tool groups open until a visible message boundary ([#625](https://github.com/caelis-labs/caelis-bot/issues/625)) ([f732213](https://github.com/caelis-labs/caelis-bot/commit/f7322132529251727b8d33138acae75b68805c61))
+
 ## [0.38.1](https://github.com/caelis-labs/caelis-bot/compare/v0.38.0...v0.38.1) (2026-12-19)
 
 
