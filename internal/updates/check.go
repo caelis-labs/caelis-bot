@@ -4,9 +4,7 @@ package updates
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"regexp"
 	"runtime"
@@ -20,21 +18,13 @@ import (
 var Version = "dev"
 
 const ReleasePage = "https://github.com/caelis-labs/caelis-bot/releases"
-const endpoint = "https://api.github.com/repos/caelis-labs/caelis-bot/releases?per_page=100"
+const endpoint = Releases
 
 type Result struct {
 	State   string `json:"state"`
 	Current string `json:"current"`
 	Latest  string `json:"latest"`
 	Message string `json:"message"`
-}
-type release struct {
-	Tag        string `json:"tag_name"`
-	Draft      bool   `json:"draft"`
-	Prerelease bool   `json:"prerelease"`
-	Assets     []struct {
-		Name string `json:"name"`
-	} `json:"assets"`
 }
 
 func Check(ctx context.Context, loc ...i18n.Locale) Result {
@@ -54,47 +44,38 @@ func checkTarget(ctx context.Context, client *http.Client, current, targetOS, ar
 		result.Message = i18n.Text(l, "host.updatesDevBuild", nil)
 		return result
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
-	if err != nil {
-		return result
-	}
-	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "Caelis-Bot-update-check")
-	resp, err := client.Do(req)
-	if err != nil {
-		return result
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return result
-	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, 2*1024*1024+1))
-	if err != nil || len(data) > 2*1024*1024 {
-		return result
-	}
-	var releases []release
-	if json.Unmarshal(data, &releases) != nil {
-		return result
-	}
 	assetSuffix := targetAssetSuffix(targetOS, arch)
 	var latest []string
-	for _, release := range releases {
-		v := parseVersion(release.Tag)
-		if release.Draft || release.Prerelease || v == nil || v[3] != "" {
-			continue
-		}
-		compatible := false
-		for _, asset := range release.Assets {
-			if assetSuffix != "" && strings.HasPrefix(asset.Name, "Caelis-Bot-") && strings.HasSuffix(asset.Name, assetSuffix) {
-				compatible = true
-				break
+	var latestTag string
+	err := ScanReleasePages(ctx, ReleaseFeedOptions{
+		Client:    client,
+		Feed:      endpoint,
+		UserAgent: "Caelis-Bot-update-check",
+		RetryOnce: true,
+	}, func(releases []Release) error {
+		for _, release := range releases {
+			v := parseVersion(release.Tag)
+			if release.Draft || release.Prerelease || v == nil || v[3] != "" {
+				continue
+			}
+			compatible := false
+			for _, asset := range release.Assets {
+				if assetSuffix != "" && strings.HasPrefix(asset.Name, "Caelis-Bot-") && strings.HasSuffix(asset.Name, assetSuffix) {
+					compatible = true
+					break
+				}
+			}
+			if compatible && (latest == nil || compare(v, latest) > 0) {
+				latest = v
+				latestTag = release.Tag
 			}
 		}
-		if compatible && (latest == nil || compare(v, latest) > 0) {
-			latest = v
-			result.Latest = release.Tag
-		}
+		return nil
+	})
+	if err != nil {
+		return result
 	}
+	result.Latest = latestTag
 	if latest == nil {
 		result.State = "unpublished"
 		result.Message = i18n.Text(l, "host.updatesNoMacDownload", nil)

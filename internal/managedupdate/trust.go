@@ -5,8 +5,11 @@ import (
 	_ "embed"
 	"encoding/base64"
 	"encoding/json"
+	"net/http"
 	"os"
 	"strings"
+
+	"github.com/caelis-labs/caelis-bot/internal/updates"
 )
 
 // A persistent release key must be reviewed and pinned before Linux publication.
@@ -16,16 +19,17 @@ import (
 var releaseKey string
 
 type Trust struct {
-	Key  ed25519.PublicKey
-	Base string
-	Feed string
-	QA   bool
+	Key       ed25519.PublicKey
+	Base      string
+	Feed      string
+	QA        bool
+	transport http.RoundTripper
 }
 
 func ProductionTrust() Trust {
 	key, _ := base64.StdEncoding.DecodeString(strings.TrimSpace(releaseKey))
 	return Trust{Key: key, Base: "https://github.com/caelis-labs/caelis-bot/releases/download",
-		Feed: "https://api.github.com/repos/caelis-labs/caelis-bot/releases?per_page=100"}
+		Feed: updates.Releases}
 }
 
 // Test trust is only accepted by a separately tagged QA launcher, never a
