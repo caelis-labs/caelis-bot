@@ -1133,58 +1133,165 @@ test('Worker tool groups auto-expand while executing, auto-collapse when settled
 
 });
 
-test('Worker tool group overrides expire at the first phase boundary, including repeated runs',async()=>{
- const {retainWorkerToolGroupOverrides}=await import('../frontend/src/worker-turn-presentation.ts');
- const manual={running:false,settled:true,historic:true};
- const initial=new Set(['running']);
- const reversed=new Set(['settled']);
- // Streaming or concurrent rows do not change the phase of either group.
- assert.equal(retainWorkerToolGroupOverrides(manual,initial),manual);
- const changed=retainWorkerToolGroupOverrides(manual,reversed);
- assert.deepEqual(changed,{historic:true});
- assert.deepEqual(manual,{running:false,settled:true,historic:true});
- // A new command after settlement must not inherit a previous manual close.
- // A new settlement must not restore a previous manual open.
- assert.deepEqual(retainWorkerToolGroupOverrides(changed,initial),{historic:true});
- assert.deepEqual(retainWorkerToolGroupOverrides({running:true,settled:false},initial),{});
+test('Worker tool groups stay open across idle, thinking, hidden events and appended tools until a visible boundary or turn end',async()=>{
+ const {isVisibleWorkerBoundaryMessage,workerToolGroupDefaultOpen}=await import('../frontend/src/worker-turn-presentation.ts');
+ const {groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const tool=(id,kind='execute',status='completed',extra={})=>({
+  id,role:'tool',turnKey:'live',text:'',status,artifacts:[],
+  tool:{id,kind:'tool',turnKey:'live',text:'',status,artifacts:[],workerTool:{kind,title:id,...(kind==='execute'?{command:'echo '+id}:{})}},
+  ...extra,
+ });
+ const msg=(id,role,text,extra={})=>({id,role,turnKey:'live',text,status:'completed',artifacts:[],...extra});
+
+ // Empty placeholders, hidden events, tool rows, and plan/think/compact never close a group.
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('e1','assistant','')),false);
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('e2','assistant','   \n\t')),false);
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('s0','summary','   ')),false);
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('u0','user','   ')),false);
+ assert.equal(isVisibleWorkerBoundaryMessage(tool('t0','plan')),false);
+ assert.equal(isVisibleWorkerBoundaryMessage(tool('t1','think')),false);
+ assert.equal(isVisibleWorkerBoundaryMessage(tool('t2','compact')),false);
+ assert.equal(isVisibleWorkerBoundaryMessage(tool('t3','image')),false);
+
+ // Visible standalone messages do close the preceding group.
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('a1','assistant','Found two issues.')),true);
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('a2','assistant','',{artifacts:[{id:'f1',name:'out.png'}]})),true);
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('a3','assistant','',{interactionNotice:{id:'q1',kind:'approvalNotice',text:'question',status:'pending'}})),true);
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('u1','user','Also check the tests.')),true);
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('u2','user','',{status:'unknown'})),true);
+ assert.equal(isVisibleWorkerBoundaryMessage(msg('s1','summary','Checking edge cases.')),true);
+
+ const runningGroups=rows=>groupWorkerTimeline(rows).map((group,index,groups)=>({
+  ids:group.map(row=>row.id),
+  open:workerToolGroupDefaultOpen(groups,index,{turnRunning:true}),
+ }));
+
+ // Active -> all completed (thinking pause) -> appended command -> different tool kind -> hidden approval split.
+ assert.deepEqual(runningGroups([tool('c1','execute','inProgress')]),[{ids:['c1'],open:true}]);
+ assert.deepEqual(runningGroups([tool('c1','execute','completed')]),[{ids:['c1'],open:true}]);
+ assert.deepEqual(runningGroups([tool('c1','execute','completed'),tool('c2','execute','inProgress')]),[{ids:['c1','c2'],open:true}]);
+ assert.deepEqual(runningGroups([tool('c1','execute','completed'),tool('r1','read','completed')]),[
+  {ids:['c1'],open:true},
+  {ids:['r1'],open:true},
+ ]);
+ assert.deepEqual(runningGroups([
+  tool('c1','execute','completed'),
+  tool('c2','execute','completed',{groupStart:true}),
+  tool('c3','execute','completed'),
+ ]),[
+  {ids:['c1'],open:true},
+  {ids:['c2','c3'],open:true},
+ ]);
+
+ // Empty/whitespace placeholders and non-content tool items do not collapse earlier groups.
+ assert.deepEqual(runningGroups([
+  tool('c1','execute','completed'),
+  msg('blank','assistant','   '),
+  tool('p1','plan','completed'),
+  tool('k1','compact','completed'),
+  tool('i1','image','completed'),
+  msg('blank-sum','summary',''),
+ ]),[
+  {ids:['c1'],open:true},
+  {ids:['blank'],open:false},
+  {ids:['p1'],open:true},
+  {ids:['k1'],open:true},
+  {ids:['i1'],open:true},
+  {ids:['blank-sum'],open:false},
+ ]);
+
+ // First visible assistant prose, steer, question, or reasoning summary closes earlier groups, while a new group opens.
+ for(const boundary of [
+  msg('prose','assistant','Working on the fix.',{status:'inProgress'}),
+  msg('final-stream','assistant','Here is the result.',{phase:'final_answer',status:'inProgress'}),
+  msg('file-only','assistant','',{artifacts:[{id:'a1',name:'report.md'}]}),
+  msg('question','assistant','',{interactionNotice:{id:'q1',kind:'approvalNotice',text:'question',status:'pending'}}),
+  msg('steer','user','Please keep it small.'),
+  msg('sum','summary','Reviewing test coverage.'),
+ ]){
+  assert.deepEqual(runningGroups([
+   tool('c1','execute','completed'),
+   tool('c2','execute','completed'),
+   boundary,
+   tool('c3','execute','completed'),
+  ]),[
+   {ids:['c1','c2'],open:false},
+   {ids:[boundary.id],open:false},
+   {ids:['c3'],open:true},
+  ],boundary.id);
+ }
+
+ // Ended turn and historic pages default collapsed even with stale active tool rows.
+ const active=groupWorkerTimeline([tool('c1','execute','inProgress'),tool('c2','execute','completed')]);
+ assert.equal(workerToolGroupDefaultOpen(active,0,{turnRunning:false}),false);
+ assert.equal(workerToolGroupDefaultOpen(active,0,{turnRunning:true,historic:true}),false);
 });
 
-test('WorkerChat renders executing tool groups expanded and settled or historic groups collapsed',async t=>{
+test('WorkerChat uses visible message boundaries for tool group disclosure and preserves real spinner state',async t=>{
  const {createServer}=await import('vite');
  const {default:React}=await import('react');
  const {renderToStaticMarkup}=await import('react-dom/server');
  const server=await createServer({server:{middlewareMode:true,ws:false,watch:null},appType:'custom'});
  t.after(()=>server.close());
  const {WorkerChat}=await server.ssrLoadModule('/src/WorkerChat.tsx');
- const tool=(turnKey,id,kind,title,status)=>({
+ const tool=(turnKey,id,kind,title,status,extra={})=>({
   turnKey,id,historyId:id,kind:'tool',text:'',status,artifacts:[],
   workerTool:{kind,title,output:'out-'+id},
+  ...extra,
  });
- const render=(liveStatus,turnStatus)=>{
-  const items=[
-   {turnKey:'old',id:'old-in',historyId:'old-in',kind:'user',text:'old',status:'completed',artifacts:[]},
-   tool('old','old-r','read','a.ts','completed'),
-   tool('old','old-e','execute','npm test','completed'),
-   {turnKey:'old',id:'old-out',historyId:'old-out',kind:'assistant',text:'done',status:'completed',workerPhase:'final_answer',artifacts:[]},
-   {turnKey:'live',id:'live-in',historyId:'live-in',kind:'user',text:'live',status:'completed',artifacts:[]},
-   tool('live','done-r','read','b.ts','completed'),
-   tool('live','done-e','execute','go test','completed'),
-   {turnKey:'live',id:'mid',historyId:'mid',kind:'assistant',text:'next',status:'completed',workerPhase:'commentary',artifacts:[]},
-   tool('live','cur-r','read','c.ts','completed'),
-   tool('live','cur-e','execute','make check','completed'),
-   tool('live','cur-o','other','mcp__verify',liveStatus),
-  ];
-  const running=!turnStatus;
+ const render=(items,{turnStatus,taskStatus=turnStatus??'running',activeTurnKey=turnStatus?undefined:'live'}={})=>{
   const conversation={messages:[],history:{items,turnStatuses:{old:'completed',...(turnStatus?{live:turnStatus}:{})}}};
-  const observation={task:{id:'fixture',status:running?'running':turnStatus},activeTurnKey:running?'live':undefined,items:[]};
+  const observation={task:{id:'fixture',status:taskStatus},activeTurnKey,items:[]};
   const html=renderToStaticMarkup(React.createElement(WorkerChat,{id:'fixture',output:{conversation,observation}}));
-  return [...html.matchAll(/class="worker-tool-group[^"]*"[^>]*><button[^>]*aria-expanded="(true|false)"/g)].map(m=>m[1]);
+  return [...html.matchAll(/class="worker-tool-group[^"]*"[^>]*><button[^>]*aria-expanded="(true|false)"[^>]*>([\s\S]*?)<\/button>/g)]
+   .map(m=>({open:m[1]==='true',spinning:m[2].includes('worker-spinner')}));
  };
- assert.deepEqual(render('inProgress'),['false','true'],'only the executing group expands on initial render');
- assert.deepEqual(render('completed'),['false','false'],'completed group auto-collapses');
- assert.deepEqual(render('failed'),['false','false'],'failed group auto-collapses');
- assert.deepEqual(render('cancelled'),['false','false'],'cancelled group auto-collapses');
- assert.deepEqual(render('inProgress','cancelled'),['false','false'],'cancelled turn collapses stale active tool group');
+ const base=[
+  {turnKey:'old',id:'old-in',historyId:'old-in',kind:'user',text:'old',status:'completed',artifacts:[]},
+  tool('old','old-r','read','a.ts','completed'),
+  tool('old','old-e','execute','npm test','completed'),
+  {turnKey:'old',id:'old-out',historyId:'old-out',kind:'assistant',text:'done',status:'completed',workerPhase:'final_answer',artifacts:[]},
+  {turnKey:'live',id:'live-in',historyId:'live-in',kind:'user',text:'live',status:'completed',artifacts:[]},
+  tool('live','done-r','read','b.ts','completed'),
+  tool('live','done-e','execute','go test','completed'),
+  {turnKey:'live',id:'mid',historyId:'mid',kind:'assistant',text:'next',status:'completed',workerPhase:'commentary',artifacts:[]},
+ ];
+ const liveGroup=status=>[
+  ...base,
+  tool('live','cur-r','read','c.ts','completed'),
+  tool('live','cur-e','execute','make check','completed'),
+  tool('live','cur-o','other','mcp__verify',status),
+ ];
+ // Group 1 is followed by visible assistant commentary ('mid') -> collapsed.
+ // Group 2 stays expanded across running, idle/completed, failed, and cancelled while the turn is active,
+ // while the spinner reflects only genuine active execution.
+ assert.deepEqual(render(liveGroup('inProgress')),[{open:false,spinning:false},{open:true,spinning:true}]);
+ assert.deepEqual(render(liveGroup('completed')),[{open:false,spinning:false},{open:true,spinning:false}]);
+ assert.deepEqual(render(liveGroup('failed')),[{open:false,spinning:false},{open:true,spinning:false}]);
+ assert.deepEqual(render(liveGroup('cancelled')),[{open:false,spinning:false},{open:true,spinning:false}]);
+
+ // Whitespace-only assistant placeholder and hidden approvalNotice do not close the preceding group.
+ assert.deepEqual(render([
+  ...liveGroup('completed'),
+  {turnKey:'live',id:'blank',historyId:'blank',kind:'assistant',text:'   ',status:'inProgress',artifacts:[]},
+  {turnKey:'live',id:'hidden-approval',historyId:'hidden-approval',kind:'approvalNotice',text:'approval',status:'pending',interactionAfter:'cur-o'},
+  tool('live','next-r','read','d.ts','completed'),
+  tool('live','next-e','execute','echo hi','inProgress'),
+ ]),[{open:false,spinning:false},{open:true,spinning:false},{open:true,spinning:true}]);
+
+ // The first visible assistant text, steer, or reasoning summary closes the preceding group.
+ for(const boundary of [
+  {turnKey:'live',id:'prose',historyId:'prose',kind:'assistant',text:'Summary incoming',status:'inProgress',workerPhase:'final_answer',artifacts:[]},
+  {turnKey:'live',id:'steer',historyId:'steer',kind:'user',text:'Also verify Linux',status:'completed',artifacts:[]},
+  {turnKey:'live',id:'reason',historyId:'reason',kind:'reasoningSummary',text:'Inspecting output',status:'completed',artifacts:[]},
+ ]){
+  assert.deepEqual(render([...liveGroup('completed'),boundary]),[{open:false,spinning:false},{open:false,spinning:false}],boundary.id);
+ }
+
+ // Ended turns collapse everything, including stale active tool rows.
+ for(const end of ['completed','failed','cancelled']){
+  assert.deepEqual(render(liveGroup('inProgress'),{turnStatus:end}),[{open:false,spinning:false},{open:false,spinning:false}],end);
+ }
 });
 
 test('sent followup keeps settled rows intact, allows disconnect demotion, and avoids attention flash',async t=>{

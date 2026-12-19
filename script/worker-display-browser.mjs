@@ -165,7 +165,7 @@ async page=>{
   const compact=pane.locator('.worker-tool-group.worker-tool-summary');
   check(!await compact.locator('button,.worker-tool-rows').count(),'expandable compact row');
   const group=pane.locator('.worker-tool-group > button');
-  await group.click();
+  check(await group.getAttribute('aria-expanded')==='true','running tool group did not default open');
   const script=pane.locator('[data-worker-message="observed:script"]');
   const labels=await pane.locator('.worker-tool-rows').innerText();
   check(index?labels.includes('js_exec')&&labels.includes('Task wait'):labels.includes('verify.js')&&labels.includes(zh?'等待后台任务':'Wait for background task'),labels);

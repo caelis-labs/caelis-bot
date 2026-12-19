@@ -19,29 +19,32 @@ import {workerDisplayPages,workerHistoryPageKey} from './worker-history-pages';
 import {interactionQueue} from './interaction-queue';
 import {observationForHistory,workerTerminal} from './worker-output-read';
 import {workerTitleDetails,workerTitleIdentity,type WorkerTitleTask} from './worker-title';
-import {classifyWorkerTerminalStatus,collapsedWorkerProcess,formatWorkerTurnDuration,partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel,retainWorkerToolGroupOverrides,workerToolGroupRunning} from './worker-turn-presentation';
+import {classifyWorkerTerminalStatus,collapsedWorkerProcess,formatWorkerTurnDuration,partitionWorkerTurn,workerFailureReason,workerTurnProcessLabel,workerToolGroupDefaultOpen,workerToolGroupRunning} from './worker-turn-presentation';
 import {workerObservationStatusKey,type useWorkerOutput} from './WorkerOutput';
 
 const emptyExpanded:Record<string,boolean>={};
 const readingAnchorSelector='.worker-turn > [data-worker-message],.worker-turn-process > .worker-disclosure,.worker-turn-process-body > [data-worker-message],.worker-turn-process-body > .worker-tool-group,.worker-turn-terminal';
 type WorkerHistoryWithTurnStatuses=NonNullable<TaskConversation['history']>&{turnStatuses?:Record<string,string>};
 
-// Track every group, including those hidden by a folded turn. Their execution
-// can finish and restart before the user opens the turn again.
+// Track every group, including those hidden by a folded turn. Running state
+// drives the spinner; visible message boundaries govern default disclosure.
 function workerTimeline(messages:WorkerMessage[],history:WorkerHistoryWithTurnStatuses|null|undefined,
  {activeTurn,taskStatus,historic=false}:{activeTurn?:string;taskStatus?:string;historic?:boolean}){
  const runningGroups=new Set<string>();
+ const defaultOpenGroups=new Set<string>();
  const turns=workerTurns(messages).map((turn,index,all)=>{
   const isLatestTurn=!historic&&index===all.length-1;
   const part=partitionWorkerTurn(turn,{activeTurn,taskStatus,isLatestTurn,historic,turnStatus:history?.turnStatuses?.[turn.turnKey]});
   const groups=groupWorkerTimeline(part.process);
-  for(const group of groups){
-   if(group[0].tool&&workerToolGroupRunning(group,{turnRunning:part.running,historic}))runningGroups.add(group[0].id);
+  for(const [groupIndex,group] of groups.entries()){
+   if(!group[0].tool)continue;
+   if(workerToolGroupRunning(group,{turnRunning:part.running,historic}))runningGroups.add(group[0].id);
+   if(workerToolGroupDefaultOpen(groups,groupIndex,{turnRunning:part.running,historic}))defaultOpenGroups.add(group[0].id);
   }
   const ms=turn.first?history?.elapsedMs?.[turn.turnKey]:undefined;
   return {turn,part,groups,isLatestTurn,ms};
  });
- return {turns,runningGroups};
+ return {turns,runningGroups,defaultOpenGroups};
 }
 
 // Both split panes and the standalone native window present the original
@@ -85,11 +88,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  const activeTurn=output.observation?.activeTurnKey;
  const timeline=useMemo(()=>workerTimeline(messages,history,{activeTurn,taskStatus:status}),[messages,history,activeTurn,status]);
  const [groupOverrides,setGroupOverrides]=useState<Record<string,Record<string,boolean>>>({});
- const savedGroups=groupOverrides[id]??emptyExpanded;
- const expandedGroups=useMemo(()=>retainWorkerToolGroupOverrides(savedGroups,timeline.runningGroups),[savedGroups,timeline]);
- useLayoutEffect(()=>{
-  if(savedGroups!==expandedGroups)setGroupOverrides(old=>({...old,[id]:expandedGroups}));
- },[id,savedGroups,expandedGroups]);
+ const expandedGroups=groupOverrides[id]??emptyExpanded;
  const toggleGroup=useCallback((key:string,next:boolean)=>{
   setGroupOverrides(old=>({...old,[id]:{...old[id],[key]:next}}));
  },[id]);
@@ -170,7 +169,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
   scrollbar.current?.sync();
   wasAt.current=element.scrollTop;
   captureAnchor(element,scroll.current);
- },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,expandedTurns,expandedGroups,historyLoadFailed,captureAnchor]);
+ },[id,active,messages,output.earlier,status,output.observation?.activeTurnKey,history?.turnStatuses,expandedTurns,expandedGroups,historyLoadFailed,captureAnchor]);
  const remember=useCallback((intent:ChatScroll,element:HTMLElement)=>{
   setFollowing(intent.following);
   if(intent.following)viewAnchor.current=undefined;
@@ -281,7 +280,7 @@ const WorkerTimeline=memo(function WorkerTimeline({timeline,failure,expandedTurn
  live?:ReadonlySet<string>;observing?:boolean;report:(message:string)=>void;onInteract:()=>void;
 }){
  const {t}=useI18n();
- const {turns,runningGroups}=timeline;
+ const {turns,runningGroups,defaultOpenGroups}=timeline;
  const inputStatus=(message:WorkerMessage)=>{
   if(message.status!=='unknown'&&message.status!=='rejected'&&message.status!=='failed')return null;
   if(message.requestId&&message.turnKey){
@@ -317,8 +316,9 @@ const WorkerTimeline=memo(function WorkerTimeline({timeline,failure,expandedTurn
   const first=group[0];
   if(!first.tool)return renderMessage(first);
   const running=runningGroups.has(first.id);
+  const defaultOpen=defaultOpenGroups.has(first.id);
   return <WorkerTools key={first.id} rows={group} observing={observing} running={running}
-   open={expandedGroups[first.id]??running} onToggleGroup={next=>onToggleGroup(first.id,next)}
+   open={expandedGroups[first.id]??defaultOpen} onToggleGroup={next=>onToggleGroup(first.id,next)}
    report={report} onInteract={onInteract}/>;
  };
 
