@@ -5,6 +5,12 @@ description: Manage Caelis Bot Worker tasks, approvals, follow-ups, reminders, N
 
 # Caelis Bot tool manual
 
+Use this built-in manual quietly in everyday work. If the user asks or
+the host requires disclosure, briefly explain what you use it for.
+Once you have introduced it in this conversation, a new task, a Worker
+notification, recovery or context compaction alone does not count as
+first use again. Follow any host requirement to repeat the disclosure.
+
 Open only the references needed for your task. Discover the current schema
 on the private `caelis_bot` server. Use only its own tools. Rediscover stale
 names after a restart.
