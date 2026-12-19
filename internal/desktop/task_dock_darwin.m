@@ -431,7 +431,7 @@ static NSPanel *taskPanel(NSString *title) {
         NSString *status=button.tag>=0 && (NSUInteger)button.tag<self.tasks.count ? self.tasks[button.tag][@"status"] : @"";
         NSString *phase=button.tag>=0 ? self.transitions[self.tasks[button.tag][@"id"]] : nil;
         BOOL opening=button.tag<0 ? (self.transitions.count>0 || self.opening.length>0) : (phase.length>0 || [self.tasks[button.tag][@"id"] isEqual:self.opening]);
-        NSString *statusKey=[self activeStatus:status] ? @"taskRunning" : ([status isEqual:@"completed"] ? @"taskFinished" : ([status isEqual:@"approval"] || [status isEqual:@"waiting_approval"] || [status isEqual:@"awaiting_approval"] ? @"taskApproval" : ([status isEqual:@"unknown"] ? @"taskUnknown" : ([status isEqual:@"unavailable"] ? @"taskUnavailable" : ([status isEqual:@"failed"] ? @"taskFailed" : ([status isEqual:@"interrupted"] ? @"taskInterrupted" : @"taskIdle"))))));
+        NSString *statusKey=[self activeStatus:status] ? @"taskRunning" : ([status isEqual:@"completed"] ? @"taskFinished" : ([status isEqual:@"approval"] || [status isEqual:@"waiting_approval"] || [status isEqual:@"awaiting_approval"] ? @"taskApproval" : ([status isEqual:@"unknown"] || [status isEqual:@"unconfirmed"] ? @"taskUnknown" : ([status isEqual:@"unavailable"] ? @"taskUnavailable" : ([status isEqual:@"failed"] ? @"taskFailed" : ([status isEqual:@"interrupted"] ? @"taskInterrupted" : @"taskIdle"))))));
         button.statusText=opening?[self text:[phase isEqual:@"closing"]?@"taskClosing":([phase isEqual:@"opening"]?@"taskOpening":@"taskSwitching")]:[self text:statusKey];
         if(button.tag>=0) {
             button.detail=[self promptAt:button.tag];

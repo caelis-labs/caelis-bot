@@ -845,6 +845,7 @@ func (s *Session) ensureStreamLocked(sid string) {
 			s.mu.Lock()
 			if s.generation == generation && s.client == c {
 				s.observeWorkerActivityLocked(sid, wire.SessionState{})
+				s.bumpLocked()
 			}
 			s.mu.Unlock()
 			s.componentError("session_observation", sid, err)

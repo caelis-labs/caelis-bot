@@ -370,6 +370,7 @@ func (s *Session) connect(ctx context.Context, selection ...api.WorkExecutionSet
 	}
 	for id, w := range s.state.Workers {
 		w.Activity = ""
+		w.Unconfirmed = true
 		s.state.Workers[id] = w
 	}
 	if s.streamCancel != nil {

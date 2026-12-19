@@ -1319,3 +1319,21 @@ test('sent followup keeps settled rows intact, allows disconnect demotion, and a
  assert.equal(workerObservationStatusKey({task:{id:'w',status:'running',statusCurrent:true},pendingFollowup:'r1',followupReceipt:{id:'r1',outcome:'sent'}}),'native.taskRunning');
  assert.equal(workerObservationStatusKey({task:{id:'w',status:'running',statusCurrent:true},pendingFollowup:'r1',followupReceipt:{id:'r1',outcome:'unknown'}}),'chat.statusAttention');
 });
+
+test('unconfirmed task status never spins stale active rows without a live activeTurn',async()=>{
+ const {partitionWorkerTurn}=await import('../frontend/src/worker-turn-presentation.ts');
+ const turn={
+  turnKey:'t1',
+  first:true,
+  rows:[
+   {id:'u1',role:'user',turnKey:'t1',status:'completed',text:'deliver attachment',artifacts:[]},
+   {id:'tool1',role:'assistant',turnKey:'t1',status:'inProgress',text:'',artifacts:[],tool:{id:'tool1',kind:'activity',status:'inProgress'}},
+  ],
+ };
+ for(const taskStatus of ['unknown','unconfirmed','unavailable']){
+  const result=partitionWorkerTurn(turn,{taskStatus,isLatestTurn:true});
+  assert.equal(result.running,false,`${taskStatus} must not infer running from stale tool rows`);
+ }
+ const live=partitionWorkerTurn(turn,{taskStatus:'working',activeTurn:'t1',isLatestTurn:true});
+ assert.equal(live.running,true,'genuinely running activeTurn stays running');
+});

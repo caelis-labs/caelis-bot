@@ -298,9 +298,10 @@ export function partitionWorkerTurn(turn: WorkerTurn, options: {
  const turnTerminal = classifyWorkerTerminalStatus(options.turnStatus);
  const terminalState = turnTerminal ?? taskTerminal;
  const latestActive = !!options.isLatestTurn && activeTaskStatuses.has(options.taskStatus ?? '');
+ const unconfirmed = options.taskStatus === 'unknown' || options.taskStatus === 'unconfirmed' || options.taskStatus === 'unavailable';
  const running = !options.historic && !terminalState && (options.activeTurn
   ? turn.turnKey === options.activeTurn || (!turn.turnKey && latestActive)
-  : !workerTerminal.has(options.taskStatus ?? '') && (latestActive || turn.rows.some(row => workerItemActive(row.status))));
+  : !workerTerminal.has(options.taskStatus ?? '') && !unconfirmed && (latestActive || turn.rows.some(row => workerItemActive(row.status))));
 
  if (running) {
   return {input, process: body, running: true};
