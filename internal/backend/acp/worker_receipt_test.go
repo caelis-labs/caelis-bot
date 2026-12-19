@@ -79,8 +79,8 @@ func TestACPWorkerInputReceiptThroughBot(t *testing.T) {
 					return slices.ContainsFunc(v.Items, func(row api.Item) bool { return row.Kind == "assistant" })
 				})
 				v, _ := e.ObserveWork(t.Context(), id)
-				if v.State.Task.Status != "running" || v.State.Task.CanPromptWhileActive || !v.State.InputReceipt.Pending || v.State.InputReceipt.Outcome != "unknown" {
-					t.Fatalf("v1 output changed receipt or admission: %+v", v.State)
+				if v.State.Task.Status != "running" || !v.State.Task.CanPromptWhileActive || !v.State.InputReceipt.Pending || v.State.InputReceipt.Outcome != "unknown" {
+					t.Fatalf("v1 output changed receipt or lost live steerability: %+v", v.State)
 				}
 				releaseReceipt(t, workspace, "start.finish", "complete")
 			}
@@ -134,7 +134,7 @@ func TestACPV1LateSessionUpdateCannotConfirmContinuation(t *testing.T) {
 			}
 			before := service.WorkerTaskReceipt(t.Context(), first.ID, id)
 			view, err := service.WorkerTaskObservation(t.Context(), first.ID)
-			if err != nil || view.CanContinue || view.SteerToken != "" || view.StopToken == "" {
+			if err != nil || !view.Task.CanPromptWhileActive || !view.CanContinue || view.SteerToken == "" || view.StopToken == "" {
 				t.Fatal(view, err)
 			}
 			if before.ID != id || before.Outcome != "unknown" || !before.Pending {

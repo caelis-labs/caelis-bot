@@ -13,12 +13,11 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-const antigravityServerName = "Antigravity ACP Server"
-
 // v1TurnPrompt tracks one session/prompt RPC sharing an active ACP v1 turn.
-// The observed Antigravity server hands off an active turn's wait to a newly
-// sent session/prompt and resolves the earlier RPC with end_turn immediately,
-// without emitting a live read receipt when the model absorbs the steer.
+// Some v1 servers (including observed Antigravity builds) hand off an active
+// turn's wait to a newly sent session/prompt and resolve the earlier RPC with
+// end_turn immediately, without emitting a live read receipt when the model
+// absorbs the steer. Others may queue the prompt behind the active one.
 type v1TurnPrompt struct {
 	request           string
 	initial           bool
@@ -30,23 +29,23 @@ type v1TurnPrompt struct {
 	priorStillRunning bool
 }
 
-// AGY does not negotiate a v1 steering capability. Keep this exception
-// pinned to the target and the build observed in the original wire probes.
-// A version range would silently enable untested peers and prereleases.
-func supportsAntigravityV1Steer(agentID string, response wire.InitializeResponse) bool {
-	info := response.AgentInfo
-	if agentID != Antigravity || response.ProtocolVersion != wire.WireProtocolVersion ||
-		info == nil || info.Name != antigravityServerName || (info.Version != "1.5.27" && info.Version != "1.6.0") {
+// v1 does not standardize a mid-turn steering capability. Allow overlapping
+// session/prompt calls on any v1 Worker unless the server explicitly opts out
+// in its capability metadata, and let the real peer response decide.
+func supportsV1WorkerSteer(response wire.InitializeResponse) bool {
+	if response.ProtocolVersion != wire.WireProtocolVersion {
 		return false
 	}
 	if raw, ok := response.AgentCapabilities.Meta["antigravity"]; ok {
 		var meta map[string]json.RawMessage
-		if json.Unmarshal(raw, &meta) != nil || meta == nil {
-			return false
-		}
-		for _, key := range []string{"midTurnSteering", "steering"} {
-			if v, present := meta[key]; present && string(v) != "true" {
-				return false
+		if json.Unmarshal(raw, &meta) == nil && meta != nil {
+			for _, key := range []string{"midTurnSteering", "steering"} {
+				if v, present := meta[key]; present {
+					var enabled bool
+					if json.Unmarshal(v, &enabled) == nil && !enabled {
+						return false
+					}
+				}
 			}
 		}
 	}

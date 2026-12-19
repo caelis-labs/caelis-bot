@@ -214,23 +214,27 @@ A successful `session/cancel` write requests a stop. The original foreground's
 receive `-32800`. A newer prompt can follow a successful cancellation write
 before idle. Keep the fence on uncertain writes and turn-bound steering.
 
-The direct Antigravity Worker has a narrow v1 exception. The configured
-Antigravity adapter must negotiate v1 with `Antigravity ACP Server` 1.5.27
-or 1.6.0. [AGY documents overlapping prompts](https://antigravity.google/docs/changelog.md).
-The [wire observations](https://discuss.ai.google.dev/t/210161) explain the
-missing read boundary. The original local probes used 1.6.0. Coverage for
-1.5.27 uses a controlled peer without message IDs.
+ACP v1 does not standardize a mid-turn steering capability. For any v1 Worker
+connection (unless the peer explicitly sets `midTurnSteering` or `steering` to
+`false` in `agentCapabilities.meta.antigravity`), no version or harness-name
+allowlist gates admission. After live activity, an authorized follow-up can send
+another `session/prompt` on the same connection, Session and execution, and the
+peer's actual response decides. [AGY documents overlapping prompts](https://antigravity.google/docs/changelog.md),
+and [wire observations](https://discuss.ai.google.dev/t/210161) explain the
+missing read boundary. Other v1 servers may queue the prompt behind the active
+one. The resident stays single-prompt on v1.
 
-After live activity, an authorized follow-up can send another `session/prompt`
-on the same connection, Session and execution. Stop and pending decisions
-block admission. An earlier `end_turn` can precede trailing chunks. Keep
-the execution open until all RPCs settle, retain native message IDs where
-available, and treat unkeyed segments as display order only. Only clean
-completion confirms the steered RPCs. Acceptance does not establish when
-or whether the model read an input. An explicit waiting-for-decision refusal
-rejects only its request. Cancellation, loss or ambiguous errors leave
-unconfirmed inputs unknown. Reconcile by original request without replay.
-Other v1 peers and the resident keep one prompt at a time.
+Stop and pending decisions block admission. An earlier `end_turn` (whether an
+immediate handoff or completion before a queued follow-up starts) can precede
+trailing chunks or later steered work. Keep the execution open until all RPCs
+settle, retain native message IDs where available, and treat unkeyed segments as
+display order only. Only clean completion across all non-rejected RPCs confirms
+the steered prompts. Acceptance does not establish when or whether the model
+read an input, and queueing never counts as read. Explicit pre-admission
+refusals (`-32601`, `-32602`, `-32000`, and Antigravity's waiting-for-decision
+`-32603`) reject only that request without disturbing the active turn.
+Cancellation, transport loss or ambiguous errors leave unconfirmed inputs
+unknown and reconcile by original request without replay.
 
 A proven refusal before Worker dispatch returns its phase and cause. If the
 original submission has crossed the dispatch boundary, retain its task and
@@ -764,10 +768,11 @@ Turn. Caelis checks the Session, handle and run before posting to `/steer`.
 Codex checks its live thread and run before issuing `turn/steer` with
 `expectedTurnId`. A changed target cannot start an idle prompt or redirect a
 draft. Direct ACP v2 supports concurrent prompts on the negotiated Session. Direct
-ACP v1 keeps single-prompt admission except for the gated Antigravity
-Worker above. Both workbench and delegated Antigravity v1 steering
-are fenced to the observed execution. Receipt checks read the
-original operation. Stop requires an empty editor.
+ACP v1 Workers allow overlapping `session/prompt` after live activity without
+version or harness-name pre-checks (unless explicitly opted out), letting the
+peer's real response decide while keeping the resident single-prompt. Both
+workbench and delegated v1 steering are fenced to the observed execution.
+Receipt checks read the original operation. Stop requires an empty editor.
 
 [WorkRuntime](../internal/backend/api/work_service.go) is shared by local adapters and
 Bot peers. `tasks.Manager` owns product ordering/visibility, routing and finite reports;

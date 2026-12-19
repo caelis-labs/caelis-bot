@@ -124,8 +124,7 @@ func (c *connection) initialize(ctx context.Context) error {
 		return errors.New("ACP agent selected an unsupported protocol")
 	}
 	c.capabilities = response.AgentCapabilities
-	c.v1SteerSupported = c.worker && c.engine != nil && c.engine.options.Agent.v1WorkerSteering &&
-		supportsAntigravityV1Steer(c.engine.options.Agent.ID, response)
+	c.v1SteerSupported = c.worker && supportsV1WorkerSteer(response)
 	c.build = "ACP " + wire.SchemaTag
 	if info := response.AgentInfo; info != nil {
 		c.agentName = advertisedAgentName(info.Name, info.Title)

@@ -41,7 +41,7 @@ type agyV1SteerSlot struct {
 }
 
 func runAGYV1SteerFixture() {
-	serverName := antigravityServerName
+	serverName := "Antigravity ACP Server"
 	if v := os.Getenv("BOT_TEST_AGY_SERVER_NAME"); v != "" {
 		serverName = v
 	}
@@ -132,8 +132,17 @@ func toFixtureErr(err error) *wire.RequestError {
 }
 
 func (a *agyV1SteerFixture) Initialize(_ context.Context, _ wire.InitializeRequest) (wire.InitializeResponse, error) {
-	meta := map[string]json.RawMessage{
-		"antigravity": json.RawMessage(`{"tier":true,"systemPrompt":{"append":true},"autoReview":true,"turnUsage":true}`),
+	var meta map[string]json.RawMessage
+	switch {
+	case os.Getenv("BOT_TEST_AGY_NO_META") == "1":
+	case os.Getenv("BOT_TEST_AGY_META") != "":
+		meta = map[string]json.RawMessage{
+			"antigravity": json.RawMessage(os.Getenv("BOT_TEST_AGY_META")),
+		}
+	default:
+		meta = map[string]json.RawMessage{
+			"antigravity": json.RawMessage(`{"tier":true,"systemPrompt":{"append":true},"autoReview":true,"turnUsage":true}`),
+		}
 	}
 	return wire.InitializeResponse{
 		ProtocolVersion: wire.WireProtocolVersion,
@@ -242,6 +251,26 @@ func (a *agyV1SteerFixture) Prompt(ctx context.Context, in wire.PromptRequest) (
 	}
 	if mode == "generic-internal-error" {
 		return wire.PromptResponse{}, wire.NewInternalError(nil)
+	}
+	if mode == "invalid-params-refusal" {
+		return wire.PromptResponse{}, wire.NewInvalidParams(nil)
+	}
+	if mode == "method-not-found-refusal" {
+		return wire.PromptResponse{}, wire.NewMethodNotFound(wire.AgentMethodSessionPrompt)
+	}
+	if mode == "auth-required-refusal" {
+		return wire.PromptResponse{}, wire.NewAuthRequired(nil)
+	}
+	if mode == "queued-followup" {
+		// Accept the RPC over the wire without handing off or interrupting the
+		// active prompt. Wait until the test releases this queued prompt.
+		if _, err := waitGateFile(ctx, name+".release"); err != nil {
+			return wire.PromptResponse{}, err
+		}
+		if err := a.sendChunk(ctx, in.SessionId, "step-3", "P2 queued final"); err != nil {
+			return wire.PromptResponse{}, err
+		}
+		return wire.PromptResponse{StopReason: wire.StopReasonEndTurn}, nil
 	}
 
 	a.mu.Lock()
@@ -525,98 +554,122 @@ func agyWorkerServices(t *testing.T, e *Engine) (*tasks.Manager, *backend.Servic
 	return m, service, sink, callTool
 }
 
-func TestAntigravityV1SteerCapabilityGating(t *testing.T) {
+func TestV1WorkerSteerCapabilityNegotiation(t *testing.T) {
+	const agyServer = "Antigravity ACP Server"
 	cases := []struct {
-		name    string
-		agentID string
-		resp    wire.InitializeResponse
-		want    bool
+		name string
+		resp wire.InitializeResponse
+		want bool
 	}{
 		{
-			name:    "official 1.5.0",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: antigravityServerName, Version: "1.5.0"}},
-			want:    false,
+			name: "official 1.5.0",
+			resp: wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: agyServer, Version: "1.5.0"}},
+			want: true,
 		},
 		{
-			name:    "official 1.5.27",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: antigravityServerName, Version: "1.5.27"}},
-			want:    true,
+			name: "official 1.5.27",
+			resp: wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: agyServer, Version: "1.5.27"}},
+			want: true,
 		},
 		{
-			name:    "official 1.6.0 with meta",
-			agentID: Antigravity,
+			name: "official 1.6.0 with meta",
 			resp: wire.InitializeResponse{
 				ProtocolVersion:   1,
-				AgentInfo:         &wire.Implementation{Name: antigravityServerName, Version: "1.6.0"},
+				AgentInfo:         &wire.Implementation{Name: agyServer, Version: "1.6.0"},
 				AgentCapabilities: wire.AgentCapabilities{Meta: map[string]json.RawMessage{"antigravity": json.RawMessage(`{"tier":true,"autoReview":true}`)}},
 			},
 			want: true,
 		},
 		{
-			name:    "official v1.6.0-rc.1",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: antigravityServerName, Version: "v1.6.0-rc.1"}},
-			want:    false,
-		},
-		{
-			name:    "official future 2.0.0",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: antigravityServerName, Version: "2.0.0"}},
-			want:    false,
-		},
-		{
-			name:    "older 1.4.9",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: antigravityServerName, Version: "1.4.9"}},
-			want:    false,
-		},
-		{
-			name:    "malformed version",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: antigravityServerName, Version: "1"}},
-			want:    false,
-		},
-		{
-			name:    "missing agent info",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 1},
-			want:    false,
-		},
-		{
-			name:    "other ACP v1 server",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: "Other ACP Server", Version: "1.6.0"}},
-			want:    false,
-		},
-		{
-			name:    "non-antigravity registered agent ID",
-			agentID: "other-acp",
-			resp:    wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: antigravityServerName, Version: "1.6.0"}},
-			want:    false,
-		},
-		{
-			name:    "explicit meta opt-out",
-			agentID: Antigravity,
+			name: "official 1.6.1 undeclared",
 			resp: wire.InitializeResponse{
 				ProtocolVersion:   1,
-				AgentInfo:         &wire.Implementation{Name: antigravityServerName, Version: "1.6.0"},
+				AgentInfo:         &wire.Implementation{Name: agyServer, Version: "1.6.1"},
+				AgentCapabilities: wire.AgentCapabilities{Meta: map[string]json.RawMessage{"antigravity": json.RawMessage(`{"tier":true,"autoReview":true}`)}},
+			},
+			want: true,
+		},
+		{
+			name: "official v1.6.1-rc.1",
+			resp: wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: agyServer, Version: "v1.6.1-rc.1"}},
+			want: true,
+		},
+		{
+			name: "official future 2.0.0",
+			resp: wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: agyServer, Version: "2.0.0"}},
+			want: true,
+		},
+		{
+			name: "older 1.4.9",
+			resp: wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: agyServer, Version: "1.4.9"}},
+			want: true,
+		},
+		{
+			name: "malformed version",
+			resp: wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: agyServer, Version: "1"}},
+			want: true,
+		},
+		{
+			name: "missing agent info",
+			resp: wire.InitializeResponse{ProtocolVersion: 1},
+			want: true,
+		},
+		{
+			name: "other ACP v1 server",
+			resp: wire.InitializeResponse{ProtocolVersion: 1, AgentInfo: &wire.Implementation{Name: "Other ACP Server", Version: "0.9.0"}},
+			want: true,
+		},
+		{
+			name: "explicit midTurnSteering true",
+			resp: wire.InitializeResponse{
+				ProtocolVersion:   1,
+				AgentInfo:         &wire.Implementation{Name: agyServer, Version: "1.6.1"},
+				AgentCapabilities: wire.AgentCapabilities{Meta: map[string]json.RawMessage{"antigravity": json.RawMessage(`{"midTurnSteering":true}`)}},
+			},
+			want: true,
+		},
+		{
+			name: "non-boolean meta does not invent opt-out",
+			resp: wire.InitializeResponse{
+				ProtocolVersion:   1,
+				AgentInfo:         &wire.Implementation{Name: agyServer, Version: "1.6.1"},
+				AgentCapabilities: wire.AgentCapabilities{Meta: map[string]json.RawMessage{"antigravity": json.RawMessage(`{"midTurnSteering":"unknown"}`)}},
+			},
+			want: true,
+		},
+		{
+			name: "explicit midTurnSteering opt-out",
+			resp: wire.InitializeResponse{
+				ProtocolVersion:   1,
+				AgentInfo:         &wire.Implementation{Name: agyServer, Version: "1.6.1"},
 				AgentCapabilities: wire.AgentCapabilities{Meta: map[string]json.RawMessage{"antigravity": json.RawMessage(`{"midTurnSteering":false}`)}},
 			},
 			want: false,
 		},
 		{
-			name:    "non-v1 protocol",
-			agentID: Antigravity,
-			resp:    wire.InitializeResponse{ProtocolVersion: 2, AgentInfo: &wire.Implementation{Name: antigravityServerName, Version: "1.6.0"}},
-			want:    false,
+			name: "explicit steering opt-out",
+			resp: wire.InitializeResponse{
+				ProtocolVersion:   1,
+				AgentInfo:         &wire.Implementation{Name: agyServer, Version: "1.6.1"},
+				AgentCapabilities: wire.AgentCapabilities{Meta: map[string]json.RawMessage{"antigravity": json.RawMessage(`{"steering":false}`)}},
+			},
+			want: false,
+		},
+		{
+			name: "non-v1 protocol",
+			resp: wire.InitializeResponse{ProtocolVersion: 2, AgentInfo: &wire.Implementation{Name: agyServer, Version: "1.6.1"}},
+			want: false,
+		},
+		{
+			name: "zero protocol",
+			resp: wire.InitializeResponse{ProtocolVersion: 0},
+			want: false,
 		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := supportsAntigravityV1Steer(tc.agentID, tc.resp); got != tc.want {
-				t.Fatalf("supportsAntigravityV1Steer = %t, want %t", got, tc.want)
+			if got := supportsV1WorkerSteer(tc.resp); got != tc.want {
+				t.Fatalf("supportsV1WorkerSteer = %t, want %t", got, tc.want)
 			}
 		})
 	}
@@ -1416,38 +1469,300 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		}
 	})
 
-	t.Run("non-agy-v1-server-same-version-rejects-busy-steer", func(t *testing.T) {
-		e, _, service, _, callTool := agyV1SteerHarness(t, "BOT_TEST_AGY_SERVER_NAME=Other ACP Server", "BOT_TEST_AGY_VERSION=1.6.0")
+	t.Run("generic-v1-peer-allows-mid-turn-steer", func(t *testing.T) {
+		t.Setenv("BOT_TEST_AGY_SERVER_NAME", "Other ACP Server")
+		t.Setenv("BOT_TEST_AGY_VERSION", "0.9.0")
+		t.Setenv("BOT_TEST_AGY_NO_META", "1")
+		options := fixtureOptions(t, "")
+		options.Agent = Agent{ID: "other-acp", Name: "Other ACP", Command: options.Agent.Command, Args: []string{"--acp-agy-v1-steer-fixture"}}
+		e := fixtureEngine(t, options, true)
+		sink := &recordingReportSink{}
+		m, err := tasks.Open(filepath.Join(options.Directory, "tasks.json"), filepath.Join(options.Directory, "Tasks"), "other-acp", e, sink, func() api.Snapshot {
+			return api.Snapshot{Connection: "ready", Phase: "idle", CanSend: true}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		service := backend.NewService(e, nil, nil, nil, nil)
+		service.ConfigureWorkerTaskView(m)
+		t.Cleanup(func() {
+			if err := service.Shutdown(); err != nil {
+				t.Error(err)
+			}
+		})
 		workspace := t.TempDir()
+		start, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "generic-start", Prompt: "agy-steer:p1:stream-initial", Workspace: workspace})
+		if err != nil || start.Outcome != "unknown" || !start.InputPending {
+			t.Fatalf("start: %+v %v", start, err)
+		}
+		waitFor(t, e, func(api.Snapshot) bool {
+			return e.WorkStates()[0].Task.CanPromptWhileActive
+		})
+		obs, err := service.WorkerTaskObservation(t.Context(), start.ID)
+		if err != nil || !obs.Task.CanPromptWhileActive || obs.SteerToken == "" || !obs.CanContinue {
+			t.Fatalf("generic v1 peer did not expose steer: %+v %v", obs, err)
+		}
+		r2 := service.SteerWorkerTask(t.Context(), start.ID, "generic-steer-p2", "agy-steer:p2:hold", obs.SteerToken)
+		if r2.Outcome != "unknown" || !r2.Pending {
+			t.Fatalf("generic steer = %+v, want unknown+pending", r2)
+		}
+		waitReceiptMarker(t, filepath.Join(workspace, "p2.entered"))
+		waitReceiptMarker(t, filepath.Join(workspace, "p1.handed_off"))
+		if string(readSessionMarker(t, workspace, "p1.entered")) != string(readSessionMarker(t, workspace, "p2.entered")) {
+			t.Fatal("generic v1 steer changed native session")
+		}
+		waitFor(t, e, func(api.Snapshot) bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			tr := e.workers[start.ID].active
+			return tr != nil && len(tr.v1Prompts) == 2 && !tr.v1Prompts[0].inflight && tr.v1Prompts[1].inflight
+		})
+		if err := m.DeliverTaskReport(t.Context()); err != nil || sink.count() != 0 {
+			t.Fatalf("early handoff emitted report: %d %v", sink.count(), err)
+		}
+		assertNativeReceipt(t, e, start.ID, r2.ID, "unknown")
+		releaseReceipt(t, workspace, "p2", "trailing+finish:P1 tail|P2 generic final")
+		waitFor(t, e, func(api.Snapshot) bool {
+			return e.WorkStates()[0].Task.Status == "completed"
+		})
+		if err := m.DeliverTaskReport(t.Context()); err != nil || sink.count() != 1 {
+			t.Fatalf("expected 1 report after generic steer, got %d %v", sink.count(), err)
+		}
+		assertNativeReceipt(t, e, start.ID, r2.ID, "accepted")
+		final, err := service.WorkerTaskObservation(t.Context(), start.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var text strings.Builder
+		for _, item := range final.Items {
+			if item.Kind == "assistant" {
+				text.WriteString(item.Text)
+			}
+		}
+		for _, want := range []string{"P1 part1 ", "P1 tail", "P2 generic final"} {
+			if !strings.Contains(text.String(), want) {
+				t.Fatalf("missing %q in generic v1 transcript %q", want, text.String())
+			}
+		}
+	})
 
-		start := callTool(t.Context(), "delegate", "start-other", map[string]string{
+	t.Run("generic-v1-queued-prompt-not-treated-as-read", func(t *testing.T) {
+		e, m, service, sink, callTool := agyV1SteerHarness(t, "BOT_TEST_AGY_SERVER_NAME=Queue Peer", "BOT_TEST_AGY_VERSION=2.1.0", "BOT_TEST_AGY_NO_META=1")
+		workspace := t.TempDir()
+		start := callTool(t.Context(), "delegate", "start-queue", map[string]string{
 			"prompt": "agy-steer:p1:stream-initial", "workspace": workspace,
 		})
 		if start.IsError {
 			t.Fatalf("start failed: %v", start.StructuredContent)
 		}
 		taskID := start.StructuredContent["data"].(map[string]any)["id"].(string)
-
 		waitFor(t, e, func(api.Snapshot) bool {
-			return e.WorkStates()[0].Activity == "active"
+			return e.WorkStates()[0].Task.CanPromptWhileActive
 		})
-		obs, err := service.WorkerTaskObservation(t.Context(), taskID)
-		if err != nil || obs.Task.CanPromptWhileActive || obs.CanContinue {
-			t.Fatalf("non-AGY v1 peer exposed steer: %+v %v", obs, err)
+		r2 := service.ContinueWorkerTask(t.Context(), taskID, "queued-p2", "agy-steer:p2:queued-followup")
+		if r2.Outcome != "unknown" || !r2.Pending {
+			t.Fatalf("queued P2 receipt = %+v", r2)
 		}
-		del := callTool(t.Context(), "delegate", "steer-other", map[string]string{
-			"task": taskID, "prompt": "agy-steer:p2:hold",
+		waitReceiptMarker(t, filepath.Join(workspace, "p2.entered"))
+
+		// Finish P1 before the queued P2 even begins replying.
+		releaseReceipt(t, workspace, "p1", "trailing+finish:P1 tail|")
+		waitFor(t, e, func(api.Snapshot) bool {
+			e.mu.Lock()
+			defer e.mu.Unlock()
+			tr := e.workers[taskID].active
+			return tr != nil && len(tr.v1Prompts) == 2 && !tr.v1Prompts[0].inflight && tr.v1Prompts[1].inflight
 		})
-		if !del.IsError {
-			t.Fatalf("non-AGY v1 peer accepted mid-turn steer: %v", del.StructuredContent)
+		if err := m.DeliverTaskReport(t.Context()); err != nil || sink.count() != 0 {
+			t.Fatalf("queued P2 triggered premature report: %d %v", sink.count(), err)
 		}
-		if _, err := os.Stat(filepath.Join(workspace, "p2.entered")); !errors.Is(err, os.ErrNotExist) {
-			t.Fatalf("non-AGY v1 peer received second prompt on wire: %v", err)
+		if st := e.WorkStates()[0]; st.Activity != "active" || st.Task.Status != "running" {
+			t.Fatalf("turn closed while queued P2 still pending: %+v", st)
 		}
-		releaseReceipt(t, workspace, "p1", "finish")
+		if op, err := m.ReconcileTaskRequest(t.Context(), taskID, r2.ID); err != nil || op.Outcome != "unknown" || !op.Pending {
+			t.Fatalf("queued P2 treated as read before its own response: %+v %v", op, err)
+		}
+		assertNativeReceipt(t, e, taskID, r2.ID, "unknown")
+
+		// Now allow queued P2 to execute and complete.
+		releaseReceipt(t, workspace, "p2", "go")
 		waitFor(t, e, func(api.Snapshot) bool {
 			return e.WorkStates()[0].Task.Status == "completed"
 		})
+		if err := m.DeliverTaskReport(t.Context()); err != nil || sink.count() != 1 {
+			t.Fatalf("expected 1 report after queued P2 finished, got %d %v", sink.count(), err)
+		}
+		assertNativeReceipt(t, e, taskID, r2.ID, "accepted")
+		final, err := service.WorkerTaskObservation(t.Context(), taskID)
+		if err != nil || !final.Task.StatusCurrent {
+			t.Fatalf("final queued observation invalid: %+v %v", final.Task, err)
+		}
+		var text strings.Builder
+		for _, item := range final.Items {
+			if item.Kind == "assistant" {
+				text.WriteString(item.Text)
+			}
+		}
+		for _, want := range []string{"P1 part1 ", "P1 tail", "P2 queued final"} {
+			if !strings.Contains(text.String(), want) {
+				t.Fatalf("missing %q in queued transcript %q", want, text.String())
+			}
+		}
+	})
+
+	t.Run("generic-v1-explicit-rpc-rejections-keep-p1-healthy", func(t *testing.T) {
+		for _, tc := range []struct {
+			name, mode, wantCode string
+		}{
+			{"invalid-params", "invalid-params-refusal", "native_rejected"},
+			{"method-not-found", "method-not-found-refusal", "native_rejected"},
+			{"auth-required", "auth-required-refusal", "worker_auth_required"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				e, m, service, _, callTool := agyV1SteerHarness(t, "BOT_TEST_AGY_SERVER_NAME=Generic Peer", "BOT_TEST_AGY_VERSION=1.6.1", "BOT_TEST_AGY_NO_META=1")
+				workspace := t.TempDir()
+				start := callTool(t.Context(), "delegate", "start-"+tc.name, map[string]string{
+					"prompt": "agy-steer:p1:stream-initial", "workspace": workspace,
+				})
+				if start.IsError {
+					t.Fatalf("start failed: %v", start.StructuredContent)
+				}
+				taskID := start.StructuredContent["data"].(map[string]any)["id"].(string)
+				waitFor(t, e, func(api.Snapshot) bool {
+					return e.WorkStates()[0].Task.CanPromptWhileActive
+				})
+				reqID := "reject-" + tc.name
+				_ = service.ContinueWorkerTask(t.Context(), taskID, reqID, "agy-steer:p2:"+tc.mode)
+				waitWorkerInput(t, e, m, taskID, reqID, "rejected")
+				op, err := m.ReconcileTaskRequest(t.Context(), taskID, reqID)
+				if err != nil || op.Outcome != "rejected" || op.Rejection != tc.wantCode {
+					t.Fatalf("unexpected rejection receipt: %+v %v (want %s)", op, err, tc.wantCode)
+				}
+				if _, err := os.Stat(filepath.Join(workspace, "p2.replayed")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("rejected prompt replayed: %v", err)
+				}
+				st := e.WorkStates()[0]
+				if st.Activity != "active" || st.Task.Status != "running" || !st.Task.CanPromptWhileActive {
+					t.Fatalf("explicit RPC refusal disrupted P1: %+v", st)
+				}
+				releaseReceipt(t, workspace, "p1", "finish")
+				waitFor(t, e, func(api.Snapshot) bool {
+					return e.WorkStates()[0].Task.Status == "completed"
+				})
+				obs, err := service.WorkerTaskObservation(t.Context(), taskID)
+				if err != nil || !obs.Task.StatusCurrent || obs.Task.Outcome != "accepted" {
+					t.Fatalf("completed task after RPC refusal not healthy: %+v %v", obs.Task, err)
+				}
+				if !slices.ContainsFunc(obs.Items, func(i api.Item) bool {
+					return i.Kind == "assistant" && i.WorkerPhase == "final_answer" && strings.Contains(i.Text, "P1 part1")
+				}) {
+					t.Fatalf("rejected steer masked P1 final_answer: %+v", obs.Items)
+				}
+			})
+		}
+	})
+
+	t.Run("generic-v1-explicit-meta-opt-out-blocks-wire-send", func(t *testing.T) {
+		for _, meta := range []string{`{"midTurnSteering":false}`, `{"steering":false}`} {
+			t.Run(meta, func(t *testing.T) {
+				e, _, service, _, callTool := agyV1SteerHarness(t, "BOT_TEST_AGY_VERSION=1.6.1", "BOT_TEST_AGY_META="+meta)
+				workspace := t.TempDir()
+				start := callTool(t.Context(), "delegate", "start-opt-out", map[string]string{
+					"prompt": "agy-steer:p1:stream-initial", "workspace": workspace,
+				})
+				if start.IsError {
+					t.Fatalf("start failed: %v", start.StructuredContent)
+				}
+				taskID := start.StructuredContent["data"].(map[string]any)["id"].(string)
+				waitFor(t, e, func(api.Snapshot) bool {
+					return e.WorkStates()[0].Activity == "active"
+				})
+				obs, err := service.WorkerTaskObservation(t.Context(), taskID)
+				if err != nil || obs.Task.CanPromptWhileActive || obs.CanContinue {
+					t.Fatalf("explicit opt-out exposed steer: %+v %v", obs, err)
+				}
+				del := callTool(t.Context(), "delegate", "steer-opt-out", map[string]string{
+					"task": taskID, "prompt": "agy-steer:p2:hold",
+				})
+				if !del.IsError {
+					t.Fatalf("explicit opt-out accepted steer: %v", del.StructuredContent)
+				}
+				if _, err := os.Stat(filepath.Join(workspace, "p2.entered")); !errors.Is(err, os.ErrNotExist) {
+					t.Fatalf("explicit opt-out sent P2 on wire: %v", err)
+				}
+				releaseReceipt(t, workspace, "p1", "finish")
+				waitFor(t, e, func(api.Snapshot) bool {
+					return e.WorkStates()[0].Task.Status == "completed"
+				})
+			})
+		}
+	})
+
+	t.Run("generic-v1-concurrent-steers-serialize-on-same-session", func(t *testing.T) {
+		e, m, service, sink, callTool := agyV1SteerHarness(t, "BOT_TEST_AGY_SERVER_NAME=Concurrent Peer", "BOT_TEST_AGY_VERSION=1.6.1", "BOT_TEST_AGY_NO_META=1")
+		workspace := t.TempDir()
+		start := callTool(t.Context(), "delegate", "start-conc", map[string]string{
+			"prompt": "agy-steer:p1:stream-initial", "workspace": workspace,
+		})
+		if start.IsError {
+			t.Fatalf("start failed: %v", start.StructuredContent)
+		}
+		taskID := start.StructuredContent["data"].(map[string]any)["id"].(string)
+		waitFor(t, e, func(api.Snapshot) bool {
+			return e.WorkStates()[0].Task.CanPromptWhileActive
+		})
+		obs, err := service.WorkerTaskObservation(t.Context(), taskID)
+		if err != nil || obs.SteerToken == "" {
+			t.Fatalf("missing steer token: %+v %v", obs, err)
+		}
+		wbDone := make(chan api.Receipt, 1)
+		delDone := make(chan api.ToolResult, 1)
+		go func() {
+			wbDone <- service.SteerWorkerTask(t.Context(), taskID, "conc-wb-p2", "agy-steer:p2:hold", obs.SteerToken)
+		}()
+		go func() {
+			delDone <- callTool(t.Context(), "delegate", "conc-del", map[string]string{"task": taskID, "prompt": "agy-steer:p3:hold"})
+		}()
+		wb := waitReceiptResult(t, wbDone)
+		del := waitReceiptResult(t, delDone)
+		delData, _ := del.StructuredContent["data"].(map[string]any)
+		delReq, _ := delData["requestId"].(string)
+		if wb.Outcome != "unknown" || !wb.Pending || del.IsError || delReq == "" || delData["outcome"] != "pending" {
+			t.Fatalf("concurrent steers failed: wb=%+v del=%v", wb, del.StructuredContent)
+		}
+		waitReceiptMarker(t, filepath.Join(workspace, "p2.entered"))
+		waitReceiptMarker(t, filepath.Join(workspace, "p3.entered"))
+		p1Sess := string(readSessionMarker(t, workspace, "p1.entered"))
+		if p1Sess != string(readSessionMarker(t, workspace, "p2.entered")) || p1Sess != string(readSessionMarker(t, workspace, "p3.entered")) {
+			t.Fatal("concurrent steers switched session")
+		}
+		e.mu.Lock()
+		tr := e.workers[taskID].active
+		var tailName string
+		if tr != nil && len(tr.v1Prompts) == 3 {
+			if tr.v1Prompts[2].request == delReq {
+				tailName = "p3"
+			} else {
+				tailName = "p2"
+			}
+		}
+		e.mu.Unlock()
+		if tailName == "" {
+			t.Fatalf("expected 3 prompts on active turn")
+		}
+		releaseReceipt(t, workspace, tailName, "concurrent final")
+		waitFor(t, e, func(api.Snapshot) bool {
+			return e.WorkStates()[0].Task.Status == "completed"
+		})
+		if err := m.DeliverTaskReport(t.Context()); err != nil || sink.count() != 1 {
+			t.Fatalf("expected 1 report after concurrent steers, got %d %v", sink.count(), err)
+		}
+		for _, reqID := range []string{wb.ID, delReq} {
+			op, err := m.ReconcileTaskRequest(t.Context(), taskID, reqID)
+			if err != nil || op.Outcome != "accepted" || op.Pending {
+				t.Fatalf("%s did not settle accepted: %+v %v", reqID, op, err)
+			}
+		}
 	})
 
 	t.Run("pending-host-question-blocks-workbench-steer", func(t *testing.T) {
