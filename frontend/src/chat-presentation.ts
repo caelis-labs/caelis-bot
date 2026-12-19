@@ -1,4 +1,5 @@
-import type { Item, Snapshot } from './backend/contract';
+import type { Item, QuestionCard, Snapshot } from './backend/contract';
+import { questionExpiredInQueue } from './interaction-queue.ts';
 
 export function canSubmit(snapshot: Snapshot | null, originalConversation = false) {
  return !!snapshot && snapshot.connectionIssue!=='setup_required' && (originalConversation || snapshot.canSend || snapshot.canSteer);
@@ -73,11 +74,52 @@ export function liveReplyIDs(previous: Snapshot | null, next: Snapshot, live: Re
  return result;
 }
 
+function pendingConversationApproval(snapshot: Snapshot): boolean {
+ return snapshot.approvals.some(p =>
+  p.status !== 'resolved' &&
+  !p.historyOnly &&
+  p.owner !== 'task' &&
+  p.owner !== 'previousConversation' &&
+  belongsToTurn(p, snapshot.currentTurn)
+ );
+}
+
+function pendingConversationQuestion(snapshot: Snapshot): boolean {
+ const cards: readonly QuestionCard[] = snapshot.interactionQuestions != null
+  ? snapshot.interactionQuestions
+  : snapshot.currentTurn
+   ? snapshot.items.flatMap(item => item.turnKey === snapshot.currentTurn ? item.questionCards ?? [] : [])
+   : [];
+ return cards.some(card =>
+  !!card.shortId &&
+  !!card.binding &&
+  !card.workerSource &&
+  (card.state === '' || card.state === 'dispatching') &&
+  !questionExpiredInQueue(card)
+ );
+}
+
+// Only explicit protocol phase marks a completed message as the turn's final
+// answer before the turn-level terminal event arrives. Progress/commentary and
+// unmarked segments remain resumable while the resident turn is working.
+function hasCompletedFinalAnswer(snapshot: Snapshot): boolean {
+ if (!snapshot.currentTurn || snapshot.activity) return false;
+ for (let i = snapshot.items.length - 1; i >= 0; i--) {
+  const item = snapshot.items[i];
+  if (item.turnKey !== snapshot.currentTurn) continue;
+  if (item.kind === 'user') return false;
+  if (item.kind === 'assistant' && !item.task?.id && !item.questionCards?.length && !item.questionReply) {
+   return item.status === 'completed' && item.workerPhase === 'final_answer' && visibleAssistant(item);
+  }
+ }
+ return false;
+}
+
 export function activeReplyID(snapshot: Snapshot | null): string | null {
- if(!snapshot||snapshot.quiet||snapshot.connection!=='ready'||!['sending','working'].includes(snapshot.phase)||snapshot.approvals.some(p=>p.status!=='resolved'&&belongsToTurn(p,snapshot.currentTurn)))return null;
+ if(!snapshot||snapshot.quiet||snapshot.connection!=='ready'||!['sending','working'].includes(snapshot.phase)||pendingConversationApproval(snapshot))return null;
  for(let n=snapshot.items.length-1;n>=0;n--){
   const i=snapshot.items[n];
-  if(i.turnKey===snapshot.currentTurn&&i.kind==='assistant'&&i.text.trim()&&i.status==='inProgress')return i.id;
+  if(i.turnKey===snapshot.currentTurn&&i.kind==='assistant'&&!i.task?.id&&!i.questionCards?.length&&!i.questionReply&&i.text.trim()&&(i.status==='inProgress'||i.status==='running'))return i.id;
  }
  return null;
 }
@@ -85,19 +127,15 @@ export function visibleAssistant(item: Item) {
  return item.kind === 'assistant' && !!(item.text.trim() || item.artifacts?.length || item.questionCards?.length);
 }
 
-// Main Chat's waiting row yields once to conversational content or the end
-// of the resident turn. A settled message segment, tool, or Worker receipt
-// conveys no information about whether the turn has ended.
+// Main Chat retires a resident turn's waiting row only when that turn ends.
+// Visible progress text, settled message segments, tools, and Worker receipts
+// do not prove that the turn has ended.
 export function settledChatWaitingTurn(previous: Snapshot | null, next: Snapshot, settled: string): string {
  const sameEpoch = previous?.processEpoch === next.processEpoch;
  const turn = next.currentTurn || (sameEpoch ? previous?.currentTurn : '');
  const returnedToIdle = next.phase === 'idle' && sameEpoch && previous?.currentTurn === turn &&
   (previous?.phase === 'working' || previous?.phase === 'interrupting');
  if (turn && (returnedToIdle || ['completed', 'interrupted', 'failed'].includes(next.phase))) return turn;
- if (next.currentTurn && next.items.some(item => item.turnKey === next.currentTurn &&
-  visibleAssistant(item) && !item.task?.id && !item.questionCards?.length && !item.questionReply)) {
-  return next.currentTurn;
- }
  return sameEpoch ? settled : '';
 }
 
@@ -107,7 +145,7 @@ export function chatActivity(snapshot: Snapshot | null, outgoing: Item[] = [], s
  if (!snapshot || snapshot.connection !== 'ready') return null;
  const settled = !!snapshot.currentTurn && snapshot.currentTurn === settledTurn;
  if (snapshot.phase === 'interrupting') return settled ? null : 'stopping';
- if (snapshot.approvals.some(p => p.status !== 'resolved' && belongsToTurn(p,snapshot.currentTurn))) return null;
+ if (pendingConversationApproval(snapshot) || pendingConversationQuestion(snapshot)) return null;
  // The visible outbox can precede the first Runtime snapshot. A local send
  // belongs to the same waiting row, without inventing execution capabilities.
  const known=new Set(snapshot.items.filter(item=>item.kind==='user').map(item=>item.requestId));
@@ -123,7 +161,10 @@ export function chatActivity(snapshot: Snapshot | null, outgoing: Item[] = [], s
  if (settledTurn !== undefined) {
   // Aggregate Runtime work can include child execution without a resident turn.
   if (snapshot.phase === 'working' && !snapshot.currentTurn) return null;
-  return snapshot.activity ? 'tool' : 'thinking';
+  if (activeReplyID(snapshot)) return null;
+  if (snapshot.activity) return 'tool';
+  if (!sending && hasCompletedFinalAnswer(snapshot)) return null;
+  return 'thinking';
  }
  // An item may settle before the turn does. Keep explicit tool activity,
  // and do not restart the first-response indicator for the same turn.

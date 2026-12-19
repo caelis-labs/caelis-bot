@@ -132,26 +132,47 @@ async page => {
  const firstText = await poll('assistant takes over', {items:[...state.items.slice(0,-1),first]});
  await item('progress-1').waitFor();
  check(await page.evaluate(() => window.waitingHandoffVisible), 'waiting was removed without visible assistant prose in the same update');
+ check(!firstText.waiting && firstText.removals===1 && !firstText.additions, 'assistant takeover left or remounted a waiting row');
  await page.evaluate(() => {window.progressNode=document.querySelector('[data-message-id=progress-1]');});
  const text = 'First visible progress. '+('A streamed paragraph grows while the chat follows. '.repeat(28));
  await poll('same assistant receives a delta', {items:[...state.items.slice(0,-1),{...first,text}]});
  await item('progress-1').getByText(text.trim()).waitFor();
  await waitForBottom();
  const streamed = await measure('same assistant grows');
+ check(!streamed.waiting && streamed.removals===1 && !streamed.additions, 'streaming prose left or remounted a waiting row');
  check(streamed.max>firstText.max && Math.abs(streamed.top-streamed.max)<=1, 'scroll did not follow visible prose growth');
+
+ const toolAfterText = await poll('progress settles and a tool starts', {
+  activity:read, items:[...state.items.slice(0,-1),{...first,text,status:'completed',workerPhase:'commentary'}],
+ });
+ check(toolAfterText.waiting && toolAfterText.summary?.includes('README.md'), 'progress completion did not restore active tool bubble');
+ await waitForBottom();
+ await page.evaluate(() => {
+  window.resumedWaitingNode = document.querySelector('.working-message');
+ });
+ const toolGap = await poll('tool finishes while turn still working', {activity:null});
+ check(toolGap.waiting && toolGap.dots && toolGap.summary !== toolAfterText.summary &&
+  await page.evaluate(() => window.resumedWaitingNode===document.querySelector('.working-message')),
+  'tool gap did not switch back to thinking on the same waiting node');
+ const execute = {kind:'execute', target:'git status'};
+ const secondTool = await poll('second tool starts in the same resumed bubble', {activity:execute});
+ check(secondTool.waiting && secondTool.summary?.includes('git status') &&
+  Math.abs(secondTool.height-toolAfterText.height)<=1 &&
+  await page.evaluate(() => window.resumedWaitingNode===document.querySelector('.working-message')),
+  'second tool did not reuse the resumed waiting node at constant height');
+ await waitForBottom();
 
  const scroller = page.locator('.chat-scroll');
  await scroller.hover({position:{x:50,y:60}});
  await page.mouse.wheel(0,-500);
  await page.waitForFunction(() => !document.querySelector('.chat-scroll').hasAttribute('data-following'));
  const readingHistory = await measure('manual scroll');
- const toolAfterText = await poll('progress settles and a tool starts', {
-  activity:read, items:[...state.items.slice(0,-1),{...first,text,status:'completed'}],
- });
  const second = message('progress-2', 'assistant', 'Second visible progress', {status:'inProgress'});
  const secondText = await poll('another assistant item streams', {activity:null, items:[...state.items,second]});
+ check(!secondText.waiting, 'streaming assistant item did not hide waiting bubble');
  const lateTool = await poll('tool after multiple assistant messages', {activity:delegate,
-  items:[...state.items.slice(0,-1),{...second,status:'completed'}]});
+  items:[...state.items.slice(0,-1),{...second,status:'completed',workerPhase:'commentary'}]});
+ check(lateTool.waiting && lateTool.dots, 'tool after progress did not restore waiting bubble');
  check(Math.abs(readingHistory.top-lateTool.top)<=1 && Math.abs(readingHistory.anchor-lateTool.anchor)<=1 &&
   readingHistory.viewport===lateTool.viewport, 'manual reading position moved');
  check(await page.evaluate(() => window.progressNode===document.querySelector('[data-message-id=progress-1]')), 'assistant replaced its DOM node');
@@ -159,21 +180,24 @@ async page => {
  await page.locator('.new-messages').click();
  await waitForBottom();
 
- const answer = message('answer', 'assistant', 'Answer without any final marker');
- const lastText = await poll('plain completed reply while turn still working', {items:[...state.items,answer]});
+ const answer = message('answer', 'assistant', 'Final answer', {workerPhase:'final_answer'});
+ const lastText = await poll('final answer completes before turn completion', {activity:null, items:[...state.items,answer]});
+ check(!lastText.waiting, 'completed final_answer flashed waiting before turn completion');
  const stale = {...state, items:[...history,input,task], activity:read};
  const done = await poll('resident completes; Worker still running', {phase:'completed',currentTurn:'',canInterrupt:false,canSteer:false,canSend:true});
  const completedRevision = state.revision;
+ const settledAdditions = done.additions;
+ const settledRemovals = done.removals;
  await page.locator('[data-message-id=answer]').waitFor();
  const older = await poll('outdated working snapshot', stale, stale.revision-1);
  check(await item('answer').count()===1, 'outdated snapshot rolled back the answer');
  const late = await poll('late status and tool for the answered turn', {
   phase:'working', currentTurn:'one', activity:read,
-  items:[...history,input,task,{...first,text,status:'completed'},{...second,status:'completed'},answer],
+  items:[...history,input,task,{...first,text,status:'completed',workerPhase:'commentary'},{...second,status:'completed',workerPhase:'commentary'},answer],
  }, completedRevision+1);
  const childOnly = await poll('aggregate working status without a resident turn', {currentTurn:'',activity:null});
- for (const sample of [firstText,streamed,toolAfterText,secondText,lateTool,lastText,done,older,late,childOnly]) {
-  check(!sample.waiting && sample.removals===1 && !sample.additions, sample.label+' left or remounted an extra waiting row');
+ for (const sample of [done,older,late,childOnly]) {
+  check(!sample.waiting && sample.removals===settledRemovals && sample.additions===settledAdditions, sample.label+' left or remounted an extra waiting row');
  }
 
  let revision = state.revision;
