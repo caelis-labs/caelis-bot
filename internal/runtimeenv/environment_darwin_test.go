@@ -9,8 +9,20 @@ import (
 	"testing"
 )
 
-func TestFinderEnvironmentLoadsLoginAndInteractiveTools(t *testing.T) {
+// A temporary HOME alone still runs /etc/zprofile and /etc/zshrc on macOS.
+// Disable subsequent global files while keeping the fixture's login and
+// interactive startup files and the production probe intact.
+func zshConfigDir(t *testing.T) string {
+	t.Helper()
 	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".zshenv"), []byte("unsetopt GLOBAL_RCS\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func TestFinderEnvironmentLoadsLoginAndInteractiveTools(t *testing.T) {
+	dir := zshConfigDir(t)
 	bin := filepath.Join(dir, "bin")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
@@ -57,7 +69,7 @@ func TestShellFailureIsBoundedAndRetainsInheritedConfiguration(t *testing.T) {
 }
 
 func TestLegacyNotebookEnvironmentRestoresAccountAndSeparatesCWD(t *testing.T) {
-	home, notebook := t.TempDir(), t.TempDir()
+	home, notebook := zshConfigDir(t), t.TempDir()
 	bin := filepath.Join(home, "custom-tools")
 	if err := os.Mkdir(bin, 0700); err != nil {
 		t.Fatal(err)
@@ -89,7 +101,7 @@ func TestLegacyNotebookEnvironmentRestoresAccountAndSeparatesCWD(t *testing.T) {
 }
 
 func TestCustomShellConfigurationAndInheritedToolsSurviveProbe(t *testing.T) {
-	home, dotdir, inheritedBin := t.TempDir(), t.TempDir(), t.TempDir()
+	home, dotdir, inheritedBin := t.TempDir(), zshConfigDir(t), t.TempDir()
 	if err := os.WriteFile(filepath.Join(dotdir, ".zshrc"), []byte("export PATH=/usr/bin:/bin\nexport TOOL_SETTING=custom-dotdir\nexport CODEX_CUSTOM_CONFIG=retained\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
