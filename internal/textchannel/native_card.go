@@ -133,8 +133,29 @@ func disclosureLines(a api.Approval) []string {
 // look it up again without issuing replacement references for expired prompts.
 type NativeButton struct {
 	Label, Command string
+	QuestionID     string
 	IssuedAt       int64
 	fingerprint    string
+}
+
+func (s *Store) AnsweredFields(a api.Approval) map[string]bool {
+	if a.ID == "" || len(a.Questions) == 0 {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	schema := catalogFingerprint(a)
+	key := answerKey(a.ID, schema)
+	var answered map[string]bool
+	for _, q := range a.Questions {
+		if _, filled := s.answerLocked(key, q.ID); filled {
+			if answered == nil {
+				answered = make(map[string]bool)
+			}
+			answered[q.ID] = true
+		}
+	}
+	return answered
 }
 
 func (s *Store) NativeButtons(a api.Approval) []NativeButton {
@@ -168,7 +189,7 @@ func (s *Store) NativeButtons(a api.Approval) []NativeButton {
 				if !readableOption(name) {
 					return nil
 				}
-				buttons = append(buttons, NativeButton{Label: name, Command: fmt.Sprintf("%s %s %d", cmd, id, j+1), IssuedAt: p.IssuedAt, fingerprint: p.Fingerprint})
+				buttons = append(buttons, NativeButton{Label: name, Command: fmt.Sprintf("%s %s %d", cmd, id, j+1), QuestionID: field, IssuedAt: p.IssuedAt, fingerprint: p.Fingerprint})
 			}
 			break
 		}

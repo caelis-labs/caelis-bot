@@ -912,6 +912,51 @@ func (s *Store) BindCard(channel, conversation, messageID string, a api.Approval
 	return nil
 }
 
+// BindCardQuestion binds a confirmed message that displays exactly one
+// question field of a native approval so direct replies target that field.
+func (s *Store) BindCardQuestion(channel, conversation, messageID string, a api.Approval, questionID string) error {
+	if channel == "" || conversation == "" || messageID == "" || a.ID == "" || a.Status != "pending" || questionID == "" {
+		return errors.New("invalid card delivery")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	binding := cardBinding{NativeID: a.ID, Schema: catalogFingerprint(a), IssuedAt: time.Now().Unix()}
+	for _, q := range a.Questions {
+		if q.ID == questionID {
+			binding.Secret = q.Secret
+			break
+		}
+	}
+	for id, p := range s.state.Prompts {
+		if p.NativeID != a.ID || p.Schema != binding.Schema || p.QuestionID != questionID || shortIDExpired(p.IssuedAt) {
+			continue
+		}
+		binding.ShortID = id
+		break
+	}
+	if binding.ShortID == "" {
+		return errors.New("card has no question prompt")
+	}
+	key := cardKey(channel, conversation, messageID)
+	old, existed := s.state.Cards[key]
+	if existed && old.Schema == binding.Schema && old.ShortID == binding.ShortID {
+		binding.IssuedAt = old.IssuedAt
+	}
+	if existed && old == binding {
+		return nil
+	}
+	s.state.Cards[key] = binding
+	if err := s.save(); err != nil {
+		if existed {
+			s.state.Cards[key] = old
+		} else {
+			delete(s.state.Cards, key)
+		}
+		return err
+	}
+	return nil
+}
+
 func (s *Store) referencedPrompt(in Inbound) (cardBinding, prompt, bool) {
 	if in.Reference == nil || in.Reference.MessageID == "" || in.Reference.Conversation == "" {
 		return cardBinding{}, prompt{}, false

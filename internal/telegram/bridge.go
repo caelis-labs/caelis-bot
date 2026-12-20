@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -1542,9 +1543,89 @@ func asyncQuestionCallbackID(q textchannel.AsyncButtonQuestion, index int) strin
 	return "q:" + digest(q.Fingerprint + "\x00" + q.ShortID + "\x00" + fmt.Sprint(index))[:40]
 }
 
-// TG renders ordered choices as buttons. The shared text card remains the
-// fallback for free input or any option that TG cannot display faithfully.
+// asyncQuestionCardMessage renders a single async question cleanly for
+// Telegram without [Qxxx], /answer, or internal option numbers.
+func asyncQuestionCardMessage(q textchannel.AsyncButtonQuestion) (string, *tg.InlineKeyboardMarkup, bool) {
+	line := q.Title
+	var keys *tg.InlineKeyboardMarkup
+	switch q.State {
+	case "answered", "accepted":
+		line += "\n回答已提交。"
+	case "expired":
+		line += "\n问题已过期。"
+	case "dismissed":
+		line += "\n问题已关闭。"
+	case "superseded":
+		line += "\n问题已失效。"
+	case "dispatching", "unknown":
+		line += "\n回答投递结果待核对；不会自动重发。"
+	case "":
+		if len(q.Options) == 0 {
+			line += "\n请直接回复此消息输入你的回答。"
+			break
+		}
+		if len(q.Options) > 90 {
+			return "", nil, false
+		}
+		for _, option := range q.Options {
+			if !utf8.ValidString(option) || strings.TrimSpace(option) == "" {
+				return "", nil, false
+			}
+			for _, r := range option {
+				if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
+					return "", nil, false
+				}
+			}
+		}
+		labels, overflow := cleanButtonLabels(q.Options)
+		for _, full := range overflow {
+			line += "\n• " + full
+		}
+		keys = &tg.InlineKeyboardMarkup{}
+		for index, label := range labels {
+			keys.InlineKeyboard = append(keys.InlineKeyboard, []tg.InlineKeyboardButton{{Text: label, CallbackData: asyncQuestionCallbackID(q, index)}})
+		}
+	default:
+		return "", nil, false
+	}
+	return line, keys, utf16Length(line) <= 4000
+}
+
+// asyncQuestionButtons renders clean ordered questions without [Qxxx],
+// /answer hints, or internal option numbers. Used for single-question cards
+// and in-place updates of legacy single-message multi-question cards.
 func asyncQuestionButtons(questions []textchannel.AsyncButtonQuestion) (string, *tg.InlineKeyboardMarkup, bool) {
+	if len(questions) == 0 {
+		return "", nil, false
+	}
+	if len(questions) == 1 {
+		return asyncQuestionCardMessage(questions[0])
+	}
+	keys := &tg.InlineKeyboardMarkup{}
+	var lines []string
+	for _, q := range questions {
+		line, qKeys, ok := asyncQuestionCardMessage(q)
+		if !ok {
+			return "", nil, false
+		}
+		if qKeys != nil {
+			if len(keys.InlineKeyboard)+len(qKeys.InlineKeyboard) > 90 {
+				return "", nil, false
+			}
+			keys.InlineKeyboard = append(keys.InlineKeyboard, qKeys.InlineKeyboard...)
+		}
+		lines = append(lines, line)
+	}
+	body := strings.Join(lines, "\n\n")
+	if len(keys.InlineKeyboard) == 0 {
+		return body, nil, utf16Length(body) <= 4000
+	}
+	return body, keys, utf16Length(body) <= 4000
+}
+
+// asyncQuestionButtonsLegacy preserves the pre-fix keyboard layout solely so
+// already-delivered Telegram messages remain clickable after upgrade.
+func asyncQuestionButtonsLegacy(questions []textchannel.AsyncButtonQuestion) (string, *tg.InlineKeyboardMarkup, bool) {
 	if len(questions) == 0 {
 		return "", nil, false
 	}
@@ -1609,7 +1690,8 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 		if !ok {
 			continue
 		}
-		for _, question := range questions {
+		_, legacyKeys, _ := asyncQuestionButtonsLegacy(questions)
+		for qIdx, question := range questions {
 			if question.State != "" {
 				continue
 			}
@@ -1617,12 +1699,27 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 				if query.Data != asyncQuestionCallbackID(question, index) {
 					continue
 				}
+				_, qKeys, _ := asyncQuestionCardMessage(question)
+				perQuestionKey := asyncQuestionKey("item:"+itemID, qIdx)
+				legacyKey := "item:" + itemID
 				b.mu.Lock()
-				record := b.state.Messages["item:"+itemID]
+				editKey := perQuestionKey
+				record := b.state.Messages[perQuestionKey]
+				validDigests := []string{keyboardDigest(qKeys)}
+				original := []textchannel.AsyncButtonQuestion{question}
+				if !(len(record.IDs) == 1 && message.MessageID > 0 && record.IDs[0] == message.MessageID) {
+					editKey = legacyKey
+					record = b.state.Messages[legacyKey]
+					validDigests = []string{keyboardDigest(keys)}
+					if legacyKeys != nil {
+						validDigests = append(validDigests, keyboardDigest(legacyKeys))
+					}
+					original = questions
+				}
 				bound := !record.Skip && record.AsyncPair == b.endpointLocked().Binding && record.AsyncBinding == question.Fingerprint &&
-					slices.Contains(record.AsyncButtons, query.Data) && record.Keyboard != "" && record.Keyboard == keyboardDigest(keys) &&
+					slices.Contains(record.AsyncButtons, query.Data) && record.Keyboard != "" && slices.Contains(validDigests, record.Keyboard) &&
 					len(record.IDs) == 1 && message.MessageID > 0 && record.IDs[0] == message.MessageID
-				edit := asyncEdit{bridge: b, pair: b.endpointLocked().Binding, key: "item:" + itemID, chat: chat, message: message.MessageID, keyboard: record.Keyboard, original: questions}
+				edit := asyncEdit{bridge: b, pair: b.endpointLocked().Binding, key: editKey, chat: chat, message: message.MessageID, keyboard: record.Keyboard, original: original}
 				b.mu.Unlock()
 				if !bound {
 					b.answer(ctx, c, query.ID, b.text("This question was handled or changed.", "问题已处理或已变化。"))
@@ -1875,6 +1972,135 @@ func (b *Bridge) mirror(ctx context.Context, c client, s api.Snapshot) {
 	b.mirrorApprovals(ctx, c, chat, s)
 }
 
+func approvalQuestionKey(approvalID string, index int) string {
+	return fmt.Sprintf("approval-q:%s:%d", approvalID, index)
+}
+
+func (b *Bridge) hasApprovalQuestionChildrenLocked(approvalID string) bool {
+	prefix := "approval-q:" + approvalID + ":"
+	for key := range b.state.Messages {
+		if strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// telegramApprovalHeader reuses the shared approval context without exposing
+// short IDs like [A1] or raw protocol action names like "question".
+func telegramApprovalHeader(a api.Approval) string {
+	raw := textchannel.ButtonCard(a, "")
+	if raw == "" {
+		return ""
+	}
+	lines := strings.Split(raw, "\n")
+	if len(lines) > 1 && lines[1] == "question" && a.Action == "question" {
+		lines = append(lines[:1], lines[2:]...)
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
+}
+
+func (b *Bridge) mirrorNativeForm(ctx context.Context, c client, chat int64, a api.Approval, buttons []textchannel.NativeButton) {
+	answered := b.host.TextControl.AnsweredFields(a)
+	approvalKeys, approvalOverflow, _ := nativeQuestionKeyboard(a, buttons, "")
+	hasApprovalButtons := approvalKeys != nil && len(approvalKeys.InlineKeyboard) > 0
+	header := telegramApprovalHeader(a)
+
+	for i, q := range a.Questions {
+		qKey := approvalQuestionKey(a.ID, i)
+		if !hasApprovalButtons && i == len(a.Questions)-1 {
+			qKey = "approval:" + a.ID
+		}
+		qTitle := strings.TrimSpace(q.Title)
+		if qTitle == "" {
+			qTitle = q.ID
+		}
+		body := qTitle
+		if i == 0 && header != "" && header != qTitle {
+			body = header + "\n\n" + qTitle
+		}
+		var qKeys *tg.InlineKeyboardMarkup
+		switch {
+		case answered[q.ID]:
+			body += "\n已回答。"
+		case q.Secret:
+			body += "\n敏感字段：请直接回复此消息填写，内容不会进入普通对话。"
+		case q.Multiple:
+			for _, o := range q.Options {
+				name := o.Label
+				if name == "" && o.LabelKey != "" {
+					if v, ok := i18n.Lookup(i18n.Chinese, o.LabelKey, nil); ok {
+						name = v
+					}
+				}
+				if name != "" {
+					body += "\n• " + textchannel.ScopedLabel(name, o.Scope)
+				}
+			}
+			body += "\n请直接回复此消息输入你的选择（可多选）。"
+		default:
+			var overflow []string
+			qKeys, overflow, _ = nativeQuestionKeyboard(a, buttons, q.ID)
+			for _, full := range overflow {
+				body += "\n• " + full
+			}
+			if qKeys == nil || len(qKeys.InlineKeyboard) == 0 {
+				body += "\n请直接回复此消息输入你的回答。"
+			} else if q.Type == "text" || q.Type == "string" || q.Type == "number" || q.Type == "integer" {
+				body += "\n也可以直接回复此消息输入其他回答。"
+			}
+		}
+		ids := b.sendApprovalText(ctx, c, qKey, chat, body, body, qKeys)
+		for _, id := range ids {
+			_ = b.host.TextControl.BindCardQuestion("telegram", fmt.Sprint(chat), fmt.Sprint(id), a, q.ID)
+		}
+		b.mu.Lock()
+		confirmed := b.state.Messages[qKey].hasConfirmedMessage()
+		b.mu.Unlock()
+		if b.backingOff() || !confirmed {
+			return
+		}
+	}
+	if hasApprovalButtons {
+		body := b.text("Choose how to handle this request.", "请选择如何处理此请求。")
+		for _, full := range approvalOverflow {
+			body += "\n• " + full
+		}
+		ids := b.sendApprovalText(ctx, c, "approval:"+a.ID, chat, body, body, approvalKeys)
+		for _, id := range ids {
+			_ = b.host.TextControl.BindCard("telegram", fmt.Sprint(chat), fmt.Sprint(id), a)
+		}
+	}
+}
+
+func (b *Bridge) legacySingleFormBody(a api.Approval, buttons []textchannel.NativeButton, answered map[string]bool) (string, *tg.InlineKeyboardMarkup) {
+	header := telegramApprovalHeader(a)
+	var sections []string
+	if header != "" {
+		sections = append(sections, header)
+	}
+	for _, q := range a.Questions {
+		qTitle := strings.TrimSpace(q.Title)
+		if qTitle == "" {
+			qTitle = q.ID
+		}
+		line := qTitle
+		if answered[q.ID] {
+			line += "\n已回答。"
+		} else if q.Secret {
+			line += "\n敏感字段：请前往桌面填写。"
+		} else if q.Multiple {
+			line += "\n请前往桌面选择。"
+		}
+		sections = append(sections, line)
+	}
+	keys, overflow, _ := nativeKeyboardWithOverflow(a, buttons)
+	for _, full := range overflow {
+		sections = append(sections, "• "+full)
+	}
+	return strings.Join(sections, "\n\n"), keys
+}
+
 func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s api.Snapshot) {
 	// Polling and callback feedback can overlap. Read the current owners
 	// after waiting for prior edits, including the original send and binding.
@@ -1895,11 +2121,12 @@ func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s ap
 	for _, a := range s.Approvals {
 		visible[a.ID] = true
 		if a.Terminal() || a.HistoryOnly {
-			b.closeApproval(ctx, c, chat, a, textchannel.ButtonCard(a, ""))
+			b.closeApproval(ctx, c, chat, a, telegramApprovalHeader(a))
 			continue
 		}
 		b.mu.Lock()
 		card := b.state.Messages["approval:"+a.ID]
+		hasChildren := b.hasApprovalQuestionChildrenLocked(a.ID)
 		decision := b.state.Inputs["approval-decision:"+a.ID]
 		b.mu.Unlock()
 		// A private Worker notice can suppress a new prompt, never remove
@@ -1927,7 +2154,7 @@ func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s ap
 			b.editApprovalTail(ctx, c, "approval:"+a.ID, chat, card, feedback)
 			continue
 		}
-		original := textchannel.ButtonCard(a, "")
+		original := telegramApprovalHeader(a)
 		var short string
 		if decision != "" {
 			// Keep transient claim feedback out of the saved original. A
@@ -1936,10 +2163,28 @@ func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s ap
 				original = strings.Join(card.ApprovalBody, "")
 			}
 		} else if b.host.TextControl != nil {
-			if card, ref, err := b.host.TextControl.Card(a); err == nil && card != "" {
+			if _, ref, err := b.host.TextControl.Card(a); err == nil {
 				short = ref
-				original = card
 			}
+		}
+		if a.Status == "pending" && decision == "" && len(a.Questions) > 0 && a.URL == "" && b.host.TextControl != nil && short != "" && textchannel.ChannelActionable(a) {
+			buttons := b.host.TextControl.NativeButtons(a)
+			// Preserve an already-delivered legacy single-message multi-question
+			// card in place instead of sending duplicate messages on upgrade.
+			if len(a.Questions) > 1 && card.hasConfirmedMessage() && !hasChildren {
+				answered := b.host.TextControl.AnsweredFields(a)
+				if len(answered) == 0 {
+					continue
+				}
+				body, remaining := b.legacySingleFormBody(a, buttons, answered)
+				ids := b.sendApprovalText(ctx, c, "approval:"+a.ID, chat, body, body, remaining)
+				for _, id := range ids {
+					_ = b.host.TextControl.BindCard("telegram", fmt.Sprint(chat), fmt.Sprint(id), a)
+				}
+				continue
+			}
+			b.mirrorNativeForm(ctx, c, chat, a, buttons)
+			continue
 		}
 		text := original
 		if text == "" {
@@ -1957,15 +2202,17 @@ func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s ap
 			b.setIssue("approval_unavailable")
 			if b.host.TextControl == nil {
 				text += "\n" + b.text("Approval options are unavailable here. Complete this request in Caelis Bot on your Mac.", "请在桌面核对完整请求并处理。")
+			} else {
+				text += "\n" + b.text("Complete this request in Caelis Bot on your Mac.", "请在桌面核对完整请求并处理。")
 			}
 		} else if a.Status == "pending" && a.URL == "" && b.host.TextControl != nil {
 			if short != "" {
-				var compact bool
-				keys, compact = nativeKeyboard(a, b.host.TextControl.NativeButtons(a))
-				if compact {
-					original = textchannel.ButtonCard(a, short)
-					text = original
+				var overflow []string
+				keys, overflow, _ = nativeKeyboardWithOverflow(a, b.host.TextControl.NativeButtons(a))
+				for _, full := range overflow {
+					original += "\n• " + full
 				}
+				text = original
 			}
 		} else if a.Status == "pending" && len(a.Questions) == 0 && a.URL == "" && len(a.Choices) > 0 {
 			var valid bool
@@ -1980,8 +2227,6 @@ func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s ap
 			text += "\n" + b.submittedDecisionText()
 		} else if a.Status == "unknown" {
 			text += "\n" + b.text("The decision result is uncertain. Check the original request on your Mac; do not submit it again.", "决定结果暂不确定。请在 Mac 核对原请求，不要再次提交。")
-		} else if a.Status == "pending" && len(a.Questions) > 0 && b.host.TextControl != nil {
-			// The shared text card above owns the answer commands.
 		} else if a.Status == "pending" && len(a.Choices) == 0 {
 			text += "\n" + b.text("The Runtime did not provide an actionable option here. Check the original request in the Runtime.", "Runtime 未提供此处可操作的选项，请在 Runtime 中核对原请求。")
 		} else {
@@ -1998,13 +2243,26 @@ func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s ap
 	// disconnected snapshot is not an authoritative absence.
 	if ready(s) {
 		b.mu.Lock()
+		seenVanished := map[string]bool{}
 		var vanished []string
 		for key := range b.state.Messages {
-			if strings.HasPrefix(key, "approval:") && !visible[strings.TrimPrefix(key, "approval:")] {
-				vanished = append(vanished, strings.TrimPrefix(key, "approval:"))
+			var id string
+			switch {
+			case strings.HasPrefix(key, "approval:"):
+				id = strings.TrimPrefix(key, "approval:")
+			case strings.HasPrefix(key, "approval-q:"):
+				rest := strings.TrimPrefix(key, "approval-q:")
+				if idx := strings.LastIndex(rest, ":"); idx > 0 {
+					id = rest[:idx]
+				}
+			}
+			if id != "" && !visible[id] && !seenVanished[id] {
+				seenVanished[id] = true
+				vanished = append(vanished, id)
 			}
 		}
 		b.mu.Unlock()
+		sort.Strings(vanished)
 		for _, id := range vanished {
 			b.closeApproval(ctx, c, chat, api.Approval{ID: id}, "")
 		}
@@ -2107,7 +2365,23 @@ func (b *Bridge) unconfirmedDecisionText() string {
 }
 
 func (b *Bridge) closeApproval(ctx context.Context, c client, chat int64, a api.Approval, original string) {
-	key := "approval:" + a.ID
+	b.mu.Lock()
+	prefix := "approval-q:" + a.ID + ":"
+	var childKeys []string
+	for key := range b.state.Messages {
+		if strings.HasPrefix(key, prefix) {
+			childKeys = append(childKeys, key)
+		}
+	}
+	b.mu.Unlock()
+	sort.Strings(childKeys)
+	for _, childKey := range childKeys {
+		b.closeApprovalRecord(ctx, c, chat, childKey, a, "")
+	}
+	b.closeApprovalRecord(ctx, c, chat, "approval:"+a.ID, a, original)
+}
+
+func (b *Bridge) closeApprovalRecord(ctx context.Context, c client, chat int64, key string, a api.Approval, original string) {
 	// HistoryOnly fences a second decision. It says nothing about whether
 	// the first decision reached the Worker. Absence cannot prove that either.
 	resolved := a.Status == "resolved" && a.Resolution != nil
@@ -2521,7 +2795,7 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 			record.Rejected[part] = ""
 			if part == len(messages)-1 {
 				record.Keyboard = keyboard
-				if strings.HasPrefix(key, "approval:") {
+				if strings.HasPrefix(key, "approval:") || strings.HasPrefix(key, "approval-q:") {
 					record.ApprovalPair = pair
 				}
 				record.AsyncEditRejected = false
