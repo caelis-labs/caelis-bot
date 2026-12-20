@@ -87,7 +87,6 @@ func workerActivityEnvelope(v *view, e wire.Envelope, sid string) bool {
 
 func (s *Session) presentScheduled(out api.Snapshot, v *view) api.Snapshot {
 	turns := map[string]string{}
-	dreams := map[string]string{}
 	notices := map[string]bool{}
 	path := "/sessions/" + idPath(s.state.Session.SessionId)
 	for id, j := range s.state.Operations {
@@ -115,13 +114,10 @@ func (s *Session) presentScheduled(out api.Snapshot, v *view) api.Snapshot {
 			if status == "cancelled" {
 				status = "interrupted"
 			}
-			if !j.Dream && succeeded(wire.Outcome(j.Outcome)) {
+			if succeeded(wire.Outcome(j.Outcome)) {
 				for _, request := range j.OriginRequests {
 					out.ScheduledSources = append(out.ScheduledSources, api.ScheduledSource{RuntimeOwner: j.OriginOwner, TurnKey: j.TurnID, RequestID: request, Phase: status})
 				}
-			}
-			if j.Dream {
-				dreams[j.TurnID] = status
 			}
 		}
 	}
@@ -140,5 +136,5 @@ func (s *Session) presentScheduled(out api.Snapshot, v *view) api.Snapshot {
 	if pending && out.CurrentTurn != s.scheduledPreviousTurn {
 		turns[out.CurrentTurn] = "running"
 	}
-	return activation.Dream(activation.Present(out, turns, pending), dreams, pending && s.state.Operations[s.sendingScheduled].Dream)
+	return activation.Present(out, turns, pending)
 }

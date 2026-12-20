@@ -23,13 +23,7 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 	}
 	e, s := c.engine, c.session
 	e.mu.Lock()
-	var consume bool
-	defer func() {
-		e.mu.Unlock()
-		if consume {
-			e.consumeSeed(s, c.tools)
-		}
-	}()
+	defer e.mu.Unlock()
 	// Load can replay history before its response. Only a live, loaded owner
 	// with an admitted turn may project output into this transcript.
 	if s.connection != c || in.SessionId != c.id {
@@ -66,7 +60,6 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 		if err := e.confirm(s, t); err != nil {
 			return err
 		}
-		consume = s.PendingSeed != nil
 	}
 	switch {
 	case u.AgentMessageChunk != nil:

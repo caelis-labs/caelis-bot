@@ -37,12 +37,10 @@ type journal struct {
 	OriginRequests    []string           `json:"originRequests,omitempty"`
 	OriginOwner       string             `json:"originOwner,omitempty"`
 	ReceiptID         string             `json:"receiptID,omitempty"`
-	Dream             bool               `json:"dream,omitempty"`
 	HostNotice        bool               `json:"hostNotice,omitempty"`
 	PendingInput      *pendingInput      `json:"pendingInput,omitempty"`
 	TurnID            string             `json:"turnID,omitempty"`
 	Scheduled         bool               `json:"scheduled,omitempty"`
-	WorkspaceRules    bool               `json:"workspaceRules,omitempty"`
 	SelectionHash     string             `json:"selectionHash,omitempty"`
 	Digest            string             `json:"digest"`
 	Path              string             `json:"path"`
@@ -63,7 +61,13 @@ func (j journal) hostNotice() bool {
 // A deferred empty-session create has no prompt or effect in the source
 // conversation. Keep reconciling its original receipt without freezing chat.
 func (j journal) deferredRenewal(id string) bool {
-	return j.Path == "/sessions" && (strings.HasPrefix(id, "idle-renew-") || j.RenewalDeferred && strings.HasPrefix(id, "tool-renew-"))
+	return j.Path == "/sessions" && strings.HasPrefix(id, "idle-renew-")
+}
+
+// Historical Dream and tool-handoff session creations are retired and must not
+// freeze idle conversation state or block later idle renewals.
+func (j journal) legacyRenewal(id string) bool {
+	return j.Path == "/sessions" && (strings.HasPrefix(id, "tool-renew-") || strings.HasPrefix(id, "dream-renew-"))
 }
 
 type view struct {
@@ -107,11 +111,6 @@ type callRecord struct {
 	Call    wire.SessionToolCall        `json:"call"`
 	Phase   string                      `json:"phase"`
 	Receipt *wire.SessionToolCallResult `json:"receipt,omitempty"`
-}
-
-func (r callRecord) handoffFrom(id, session, turn string) bool {
-	return r.Call.Name == "bot_dream" && r.Call.Id == id && r.Call.SessionId == session && r.Call.TurnId == turn &&
-		r.Receipt != nil && r.Receipt.Outcome == "succeeded"
 }
 
 type binding struct {

@@ -136,9 +136,6 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := resident.ConfigureDream(vault, ""); err != nil {
-		t.Fatal(err)
-	}
 	bridge, err := bot.Serve(resident)
 	if err != nil {
 		t.Fatal(err)
@@ -153,17 +150,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	tools.Env["CAELIS_BOT_MCP_HELPER"] = "1"
 	tools.Env["FIXTURE_AUTH"] = "synthetic-only"
 	tools.NotebookDirectory = vault.Path()
-	tools.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
-		seed, err := vault.PrepareContext(ctx)
-		if err != nil {
-			return api.ContextSeed{}, err
-		}
-		handoff := resident.PrepareHandoffContext()
-		seed.Text += handoff.Text
-		seed.HandoffDigest = handoff.HandoffDigest
-		return seed, nil
-	}
-	tools.ConsumeContext = resident.ConsumeHandoffContext
+	tools.PrepareContext = vault.PrepareContext
 	s := NewSession(SessionOptions{Binary: binary, Directory: vault.Path(), StateFile: filepath.Join(dir, "binding.json"), BotTools: tools})
 	resident.Start(s)
 	defer resident.Stop()
@@ -292,14 +279,11 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		strings.Contains(nextRequests[3], skillMarkers["SKILL.md"]) {
 		t.Fatal("new native thread lost workspace discovery or eagerly loaded the manual")
 	}
-	if resident.PrepareHandoffContext().HandoffDigest != "" {
-		t.Fatal("idle renewal fabricated a handoff")
-	}
 	workerDir := filepath.Join(dir, "Tasks", "isolated")
 	if err = os.MkdirAll(workerDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	workerParams := s.workerParams(workerDir, "Complete the assigned task.", &taskRecord{})
+	workerParams := s.workerParams(workerDir, &taskRecord{})
 	if contextTool := workerParams["config"].(map[string]any)["mcp_servers.caelis_context"].(map[string]any); contextTool["enabled"] != false {
 		t.Fatal("legacy context service was not disabled for the Worker")
 	}

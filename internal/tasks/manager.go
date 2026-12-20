@@ -20,7 +20,6 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/botpolicy"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
@@ -887,7 +886,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	if m.paused {
 		return m.rejectStartBeforeDispatch(in.RequestID, "updater_paused", errors.New(m.text("host.installingUpdateRetryLater")))
 	}
-	nativeStart := api.WorkStart{TaskStart: in, ID: id, Workspace: workspace, Instructions: botpolicy.WorkerInstructions}
+	nativeStart := api.WorkStart{TaskStart: in, ID: id, Workspace: workspace}
 	nativeIntent := nativeStart
 	nativeIntent.Machine = ""
 	m.mu.Lock()

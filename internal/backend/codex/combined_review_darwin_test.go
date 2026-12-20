@@ -100,9 +100,6 @@ func TestNativeCombinedReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := resident.ConfigureDream(vault, ""); err != nil {
-		t.Fatal(err)
-	}
 	bridge, err := bot.Serve(resident)
 	if err != nil {
 		t.Fatal(err)
@@ -118,17 +115,7 @@ func TestNativeCombinedReview(t *testing.T) {
 	config.Args = []string{"-test.run=^TestDreamMCPHelper$"}
 	config.Env["CAELIS_BOT_MCP_HELPER"] = "1"
 	config.Env["FIXTURE_AUTH"] = "synthetic-only"
-	config.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
-		seed, err := vault.PrepareContext(ctx)
-		if err != nil {
-			return api.ContextSeed{}, err
-		}
-		handoff := resident.PrepareHandoffContext()
-		seed.Text += handoff.Text
-		seed.HandoffDigest = handoff.HandoffDigest
-		return seed, nil
-	}
-	config.ConsumeContext = resident.ConsumeHandoffContext
+	config.PrepareContext = vault.PrepareContext
 	s := NewSession(SessionOptions{Binary: binary, Directory: root, StateFile: filepath.Join(root, "binding.json"), BotTools: config})
 	resident.Start(s)
 	defer resident.Stop()
@@ -158,7 +145,7 @@ func TestNativeCombinedReview(t *testing.T) {
 		}
 	}
 	awaitState(t, s, func(v api.Snapshot) bool { return v.CanSend && v.Quiet })
-	if s.ConversationState().Session != old || resident.PrepareHandoffContext().HandoffDigest != "" {
+	if s.ConversationState().Session != old {
 		t.Fatal("healthy deferral renewed")
 	}
 	mu.Lock()

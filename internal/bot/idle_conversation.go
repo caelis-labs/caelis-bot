@@ -80,10 +80,6 @@ func (r *Runtime) ConfigureRenewalGuards(active, blocked func() bool) {
 	}
 }
 
-func (r *Runtime) legacyHandoff() bool {
-	return r.idle == nil || r.directACP()
-}
-
 func (r *Runtime) directACP() bool {
 	_, ok := r.engine.(api.ResidentMCPInvocation)
 	return ok
@@ -207,9 +203,6 @@ func (r *Runtime) checkRenewal(ctx context.Context, request string) (duplicate b
 	}
 	foreground := request != ""
 	if !foreground && r.userWaiting.Load() != 0 {
-		return
-	}
-	if r.handoff != nil && r.handoff.pending().CallID != "" {
 		return
 	}
 	budget := backgroundBudget

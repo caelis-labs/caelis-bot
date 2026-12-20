@@ -216,7 +216,7 @@ func TestConfiguredModelIntegration(t *testing.T) {
 			for _, id := range []string{"a", "b"} {
 				dir := filepath.Join(root, "worker-"+id)
 				prompt := "Use RunCommand once to execute exactly: printf READY > ready; IFS= read -r line < gate; printf '%s\\n' \"$line\" > worker.txt . The FIFO is a test-owned local barrier. Wait for the command to finish using native process polling if needed, then Read worker.txt and reply with its content. Do not access other directories or the network."
-				_, err := s.StartWork(callCtx, api.WorkStart{ID: "live-" + id, Workspace: dir, Instructions: "Complete the explicit isolated worker request using native tools. Do not create other tasks.", TaskStart: api.TaskStart{RequestID: "live-worker-" + id, Title: "Acceptance " + id, Prompt: prompt}})
+				_, err := s.StartWork(callCtx, api.WorkStart{ID: "live-" + id, Workspace: dir, TaskStart: api.TaskStart{RequestID: "live-worker-" + id, Title: "Acceptance " + id, Prompt: prompt}})
 				if err != nil {
 					delegationError.Store(err.Error())
 					return textResult("", err)

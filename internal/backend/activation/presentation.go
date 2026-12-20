@@ -14,6 +14,7 @@ import (
 // A human steering that turn restores normal live presentation. Callers
 // supply a detached projection. Ordinary conversations keep its item slice.
 func Present(v api.Snapshot, scheduled map[string]string, pending bool) api.Snapshot {
+	v.Maintenance = ""
 	if !pending && len(scheduled) == 0 {
 		v.Quiet, v.Scheduled = false, false
 		if v.Items == nil {

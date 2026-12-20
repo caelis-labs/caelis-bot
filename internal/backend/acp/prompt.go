@@ -76,22 +76,19 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		return api.Receipt{ID: in.ID, Outcome: "rejected"}, err
 	}
 	prefix := ""
-	var seed api.ContextSeed
 	if tools != nil {
-		e.consumeSeed(s, tools)
 		if tools.PrepareTurn != nil {
 			if err := tools.PrepareTurn(ctx); err != nil {
 				return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
 			}
 		}
 		if prepareContext {
-			var err error
-			seed, err = tools.PrepareContext(api.WithContextSession(ctx, s.Session, s.RenewedBy))
+			seed, err := tools.PrepareContext(ctx)
 			if err != nil {
 				return api.Receipt{ID: in.ID, Outcome: "rejected", Deferred: true}, err
 			}
+			prefix = seed.Text
 		}
-		prefix = seed.Text
 		if !c.workspaceRulesOnce && c.promptInstructions != "" {
 			prefix = c.promptInstructions + "\n\n" + prefix
 		}
@@ -111,7 +108,7 @@ func (e *Engine) Submit(ctx context.Context, in api.Submission, files []api.Inpu
 		kind = "hostNotice"
 	}
 	item := api.Item{ID: in.ID, RequestID: in.ID, Kind: kind, Text: in.Text, Quoted: in.Quoted}
-	receipt, err := e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks, seed)
+	receipt, err := e.dispatch(ctx, s, c, in.ID, fp, "submit", in.SystemSource, in.OriginRequests, item, blocks)
 	e.mu.Lock()
 	receipt.ChatOwner = e.owner(s)
 	e.mu.Unlock()
@@ -215,7 +212,7 @@ func inputBlock(c *connection, file api.InputFile) (wire.ContentBlock, error) {
 	return wire.ContentBlock{ResourceLink: &wire.ContentBlockResourceLink{Type: "resource_link", Name: file.Name, Uri: uri, MimeType: &media}}, nil
 }
 
-func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp, kind string, source api.SystemSource, origins []string, item api.Item, blocks []wire.ContentBlock, seed api.ContextSeed) (api.Receipt, error) {
+func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp, kind string, source api.SystemSource, origins []string, item api.Item, blocks []wire.ContentBlock) (api.Receipt, error) {
 	rejected := api.Receipt{ID: id, Outcome: "rejected"}
 	if ctx.Err() != nil {
 		return rejected, ctx.Err()
@@ -256,7 +253,6 @@ func (e *Engine) dispatch(ctx context.Context, s *session, c *connection, id, fp
 		initialV1 = &v1TurnPrompt{request: id, initial: true, inflight: true}
 		t.v1Prompts = []*v1TurnPrompt{initialV1}
 	}
-	t.seed = seed
 	t.tools = c.tools
 	s.active = t
 	s.Turn, s.Phase, s.IdleConfirmed = t.id, "working", false
@@ -401,9 +397,6 @@ func (e *Engine) accept(s *session, t *turn) {
 	if s.LastReceipt.ID == t.request {
 		s.LastReceipt.Outcome = "accepted"
 	}
-	if t.seed.HandoffDigest != "" {
-		s.PendingSeed = &t.seed
-	}
 	op := s.Operations[t.request]
 	op.Outcome = "accepted"
 	s.Operations[t.request] = op
@@ -546,7 +539,6 @@ func (e *Engine) settleLocked(s *session, t *turn, reason wire.StopReason, err e
 	e.signal()
 	tools := t.tools
 	e.mu.Unlock()
-	e.consumeSeed(s, tools)
 	if tools != nil && tools.FinishTurn != nil {
 		tools.FinishTurn()
 	}

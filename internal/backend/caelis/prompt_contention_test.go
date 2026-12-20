@@ -555,13 +555,13 @@ func TestSendingNotificationMatchesCanonicalState(t *testing.T) {
 	}
 }
 
-func TestSendingDuringDreamRecomputesPresentation(t *testing.T) {
+func TestSendingDuringScheduledTurnRecomputesPresentation(t *testing.T) {
 	s := fixtureSession(t, nil)
 	v := s.state.Views["main"]
 	v.State.Run = wire.RunState{Active: pointer(true), Status: pointer("running"), HandleId: pointer("h"), RunId: pointer("r"), TurnId: pointer("active")}
-	s.state.Operations["dream"] = journal{Path: "/sessions/main/prompt", Outcome: "committed", Scheduled: true, Dream: true, TurnID: "active"}
+	s.state.Operations["wake"] = journal{Path: "/sessions/main/prompt", Outcome: "committed", Scheduled: true, TurnID: "active"}
 	s.bumpLocked()
-	if cached := s.cached.Load(); cached.Maintenance != "dreaming" || !cached.CanSteer {
+	if cached := s.cached.Load(); !cached.Scheduled || !cached.Quiet || !cached.CanSteer {
 		t.Fatal("missing active scheduled fixture")
 	}
 	s.state.Operations["human"] = journal{Path: "/sessions/main/steer", Outcome: "unknown", TurnID: "active"}

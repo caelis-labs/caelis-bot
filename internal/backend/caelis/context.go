@@ -6,7 +6,6 @@ import (
 	"errors"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
@@ -14,17 +13,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
 
-func (s *Session) cleanupContextLocked() {
-	if p := s.state.Context.Pending; p == nil || !p.Accepted {
-		return
-	}
-	if s.saveLocked() != nil {
-		return
-	}
-	if s.state.Context.Cleanup(s.tools) == nil {
-		_ = s.saveLocked()
-	}
-}
 func (s *Session) conversationLocked() api.ConversationState {
 	id := s.state.Session.SessionId
 	out := api.ConversationState{Session: id, ChatOwner: s.chatOwner(id)}
@@ -60,7 +48,8 @@ func (s *Session) conversationLocked() api.ConversationState {
 			}
 		}
 		for id, operation := range s.state.Operations {
-			if operation.Outcome == "unknown" && operation.Path != workspaceTrustPath && !operation.deferredRenewal(id) &&
+			if operation.Outcome == "unknown" && operation.Path != workspaceTrustPath &&
+				!operation.deferredRenewal(id) && !operation.legacyRenewal(id) &&
 				!s.workerOperationLocked(operation) && !s.pastResidentOperationLocked(operation.Path) {
 				out.Idle = false
 			}
@@ -103,117 +92,13 @@ func (s *Session) ConversationState() api.ConversationState {
 	defer s.mu.Unlock()
 	return s.conversationLocked()
 }
-func (s *Session) DreamResult(id string) (api.Receipt, api.ConversationState) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	j := s.state.Operations[id]
-	out := api.Receipt{ID: id, Outcome: "unknown"}
-	result := api.ConversationState{Turn: j.TurnID}
-	if !j.Dream {
-		out.Outcome = "rejected"
-		return out, result
-	}
-	out.Outcome = productOutcome(wire.Outcome(j.Outcome))
-	for sid, v := range s.state.Views {
-		if j.Path != "/sessions/"+idPath(sid)+"/prompt" {
-			continue
-		}
-		result.Session, result.Status = sid, v.Turns[j.TurnID]
-		if result.Status == "" && observedTurn(v) == j.TurnID {
-			result.Status = value(v.State.Run.Status)
-		}
-		if result.Status == "completed" {
-			hasRecap := false
-			for _, i := range v.Items {
-				if i.TurnKey == j.TurnID && i.Kind == "assistant" && strings.TrimSpace(i.Text) != "" {
-					hasRecap = true
-				}
-			}
-			if !hasRecap {
-				result.Status = "failed"
-			}
-		}
-	}
-	return out, result
-}
-func (s *Session) CancelDream(ctx context.Context, id string) error {
-	unlock, lockErr := s.lockNativeStep(ctx, "resident")
-	if lockErr != nil {
-		return lockErr
-	}
-	defer unlock()
-	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-	defer cancel()
-	s.mu.Lock()
-	j := s.state.Operations[id]
-	sid := s.state.Session.SessionId
-	v := s.state.Views[sid]
-	if j.Dream && v != nil && j.TurnID != "" && terminalDream(v.Turns[j.TurnID]) {
-		s.mu.Unlock()
-		return nil
-	}
-	if !j.Dream || v == nil || j.Path != "/sessions/"+idPath(sid)+"/prompt" || j.TurnID == "" || j.TurnID != value(v.State.Run.TurnId) {
-		s.mu.Unlock()
-		return errors.New("整理请求尚未确认，请恢复连接核对")
-	}
-	target := wire.TurnTarget{HandleId: value(v.State.Run.HandleId), RunId: value(v.State.Run.RunId), TurnId: j.TurnID}
-	s.mu.Unlock()
-	op := "dream-cancel-" + digest([]byte(id))
-	out, err := s.command(ctx, op, "/sessions/"+idPath(sid)+"/cancel", wire.CancelRequest{OperationId: &op, SessionId: &sid, Target: target})
-	if err != nil {
-		return err
-	}
-	if !succeeded(out.Outcome) {
-		return errors.New("整理停止结果尚未确认")
-	}
-	for {
-		s.mu.Lock()
-		v = s.state.Views[sid]
-		done := v != nil && !value(v.State.Run.Active) && terminalDream(value(v.State.Run.Status))
-		ch := s.changed
-		s.mu.Unlock()
-		if done {
-			return nil
-		}
-		select {
-		case <-ch:
-		case <-ctx.Done():
-			return ctx.Err()
-		}
-	}
-}
-func terminalDream(status string) bool {
-	return status == "completed" || status == "failed" || status == "interrupted" || status == "cancelled" || status == "stopped"
-}
-
-func (s *Session) RenewConversation(ctx context.Context, id, source string) error {
-	return s.renewConversation(ctx, id, source, "", nil)
-}
 
 func (s *Session) RenewIdleConversation(ctx context.Context, id string, head api.ConversationState) error {
-	return s.renewConversation(ctx, id, head.Session, "", &head.Turn)
-}
-
-func (s *Session) RenewAfterTool(ctx context.Context, invocation api.ToolInvocation) (string, error) {
-	if invocation.Provider != "caelis" || invocation.CallID == "" || invocation.Session == "" || invocation.Turn == "" {
-		return "", errors.New("original application callback is unavailable")
-	}
-	if err := s.renewConversation(ctx, invocation.CallID, invocation.Session, invocation.Turn, nil); err != nil {
-		return "", err
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.state.Operations[toolRenewalID(invocation.CallID)].Resource, nil
-}
-
-func toolRenewalID(id string) string { return "tool-renew-" + digest([]byte(id)) }
-
-func (s *Session) renewConversation(ctx context.Context, id, source, toolTurn string, idleTurn *string) error {
 	if err := lockwait.WriteLock(ctx, &s.step); err != nil {
 		return err
 	}
 	defer s.step.Unlock()
-	return s.renewConversationLocked(ctx, id, source, toolTurn, idleTurn, nil)
+	return s.renewConversationLocked(ctx, id, head.Session, head.Turn, nil)
 }
 
 type residentModelChange struct {
@@ -221,22 +106,17 @@ type residentModelChange struct {
 	settings api.ExecutionSettings
 }
 
-func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolTurn string, idleTurn *string, modelChange *residentModelChange) error {
+func (s *Session) renewConversationLocked(ctx context.Context, id, source, boundTurn string, modelChange *residentModelChange) error {
 	s.mu.Lock()
 	if s.state.RenewedBy == id {
 		s.mu.Unlock()
 		return nil
 	}
-	op := "dream-renew-" + digest([]byte(id))
-	if idleTurn != nil {
-		operationDigest := digest([]byte(id))
-		op = "idle-renew-" + operationDigest
-		// Keep using an earlier build's ID if it already dispatched this choice.
-		if _, legacyReceipt := s.state.Operations[op]; modelChange != nil && !legacyReceipt {
-			op = "model-renew-" + operationDigest
-		}
-	} else if toolTurn != "" {
-		op = toolRenewalID(id)
+	operationDigest := digest([]byte(id))
+	op := "idle-renew-" + operationDigest
+	// Keep using an earlier build's ID if it already dispatched this choice.
+	if _, legacyReceipt := s.state.Operations[op]; modelChange != nil && !legacyReceipt {
+		op = "model-renew-" + operationDigest
 	}
 	recordOutcome := func(err error) error {
 		if modelChange != nil {
@@ -246,13 +126,11 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		}
 		return s.recordDeferredRenewal(op, err)
 	}
-	if pending, exists := s.state.Operations[op]; toolTurn != "" && exists {
+	if pending, exists := s.state.Operations[op]; exists && modelChange == nil {
 		if !pending.RenewalDeferred && succeeded(wire.Outcome(pending.Outcome)) && slices.Contains(s.state.PastSessions, pending.Resource) {
 			s.mu.Unlock()
-			return nil // An earlier successful handoff has its own binding receipt.
+			return nil
 		}
-		// Original create receipts precede current-Turn admission. Recovery
-		// reads the same operation; it cannot dispatch another create.
 		if pending.Outcome == "unknown" {
 			s.mu.Unlock()
 			if err := s.recoverOperation(ctx, op); err != nil {
@@ -267,33 +145,24 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		}
 	}
 	current := s.conversationLocked()
-	j := s.state.Operations[id]
 	pending, exists := s.state.Operations[op]
-	boundTurn := j.TurnID
-	if idleTurn != nil {
-		boundTurn = *idleTurn
-	}
 	matchesBoundary := func(current api.ConversationState) bool {
 		// An unbound approval can arrive without advancing the resident turn.
 		// Explicit model changes may still need to recover their own receipt.
-		if idleTurn != nil && modelChange == nil && !current.Idle {
+		if modelChange == nil && !current.Idle {
 			return false
 		}
-		return current.Observed && current.Turn == boundTurn && (idleTurn != nil || current.Status == "completed")
+		return current.Observed && current.Turn == boundTurn
 	}
 	if current.Session != source {
 		s.mu.Unlock()
 		return api.ErrConversationRenewalRejected
 	}
-	if toolTurn != "" && current.Turn != "" && current.Turn != toolTurn {
+	if !matchesBoundary(current) {
 		s.mu.Unlock()
-		if exists {
+		if exists && modelChange == nil {
 			return s.recordDeferredRenewal(op, api.ErrConversationRenewalDeferred)
 		}
-		return api.ErrConversationRenewalRejected
-	}
-	if toolTurn == "" && (idleTurn == nil && !j.Dream || !matchesBoundary(current)) {
-		s.mu.Unlock()
 		return errors.New("对话已有新活动，暂不能交接")
 	}
 	for original, operation := range s.state.Operations {
@@ -304,23 +173,14 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 	}
 	c, principal := s.client, s.state.PrincipalID
 	grants := clone(s.state.Grants)
-	ready := s.connected && !s.closed && c != nil && s.renewalReadyLocked(source, op, toolTurn != "")
+	inherit := clone(s.profile.Inherit)
+	ready := s.connected && !s.closed && c != nil && s.renewalReadyLocked(source, op)
 	s.mu.Unlock()
 	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
 	if !ready {
 		return errors.New("对话暂不能交接")
-	}
-	if toolTurn != "" {
-		// A pre-upgrade Dream can finish using an already acknowledged
-		// handoff. An unfinished callback is never claimed or replayed.
-		s.mu.Lock()
-		record := s.state.Calls[id]
-		s.mu.Unlock()
-		if record.Phase != "completed" || !record.handoffFrom(id, source, toolTurn) {
-			return api.ErrConversationRenewalRejected
-		}
 	}
 	var renewalErr error
 	if !exists {
@@ -352,6 +212,9 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		if modelChange == nil {
 			s.configureApproval(&profile)
 		}
+		if inherit != nil {
+			profile.Inherit = inherit
+		}
 		profile.Tools = nil
 		profile.ToolsVersion = nil
 		profile.ToolSets = s.residentToolSets()
@@ -372,7 +235,7 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 		return api.ErrConversationRenewalRejected
 	}
 	s.mu.Unlock()
-	if (toolTurn != "" || idleTurn != nil) && pending.Path == "/sessions" && pending.Outcome == "unknown" {
+	if pending.Path == "/sessions" && pending.Outcome == "unknown" {
 		if modelChange == nil {
 			if err := s.deferRenewal(op); err != nil {
 				return err
@@ -434,35 +297,29 @@ func (s *Session) renewConversationLocked(ctx context.Context, id, source, toolT
 	if err := recordOutcome(api.CheckRenewalGuard(ctx)); err != nil {
 		return err
 	}
-	if idleTurn != nil {
-		// The stream may lag behind an accepted native turn or approval.
-		// Recheck the original head before publishing the replacement.
-		var original wire.SessionState
-		if err := c.json(ctx, "GET", "/sessions/"+idPath(source)+"/state", nil, &original, "", ""); err != nil {
+	// The stream may lag behind an accepted native turn or approval.
+	// Recheck the original head before publishing the replacement.
+	var original wire.SessionState
+	if err := c.json(ctx, "GET", "/sessions/"+idPath(source)+"/state", nil, &original, "", ""); err != nil {
+		return err
+	}
+	if turn := value(original.Run.TurnId); original.SessionId != source || nativeRunActive(original) || original.Approval.Active != nil ||
+		value(original.Run.Status) == "unknown" || turn != "" && turn != boundTurn {
+		return api.ErrConversationRenewalRejected
+	}
+	if modelChange != nil {
+		config, err := s.configuration(ctx, source)
+		if err != nil {
 			return err
 		}
-		if turn := value(original.Run.TurnId); original.SessionId != source || nativeRunActive(original) || original.Approval.Active != nil ||
-			value(original.Run.Status) == "unknown" || turn != "" && turn != boundTurn {
+		if config.Revision != modelChange.revision {
 			return api.ErrConversationRenewalRejected
-		}
-		if modelChange != nil {
-			config, err := s.configuration(ctx, source)
-			if err != nil {
-				return err
-			}
-			if config.Revision != modelChange.revision {
-				return api.ErrConversationRenewalRejected
-			}
 		}
 	}
 	s.mu.Lock()
 	current = s.conversationLocked()
-	if toolTurn != "" && current.Turn != "" && current.Turn != toolTurn {
-		s.mu.Unlock()
-		return s.recordDeferredRenewal(op, api.ErrConversationRenewalDeferred)
-	}
-	if current.Session != source || !s.connected || s.closed || s.client != c || !s.renewalReadyLocked(source, op, toolTurn != "") ||
-		toolTurn == "" && !matchesBoundary(current) {
+	if current.Session != source || !s.connected || s.closed || s.client != c || !s.renewalReadyLocked(source, op) ||
+		!matchesBoundary(current) {
 		s.mu.Unlock()
 		return errors.New("原对话已有新活动，交接未切换")
 	}
@@ -535,29 +392,28 @@ func (s *Session) deferRenewal(op string) error {
 
 // Renewal changes only the resident binding. Durable Worker requests and
 // reports keep their owners; their activity is not a global-quiescence gate.
-func (s *Session) renewalReadyLocked(source, renewal string, toolHandoff bool) bool {
+func (s *Session) renewalReadyLocked(source, renewal string) bool {
 	v := s.state.Views[source]
-	if v == nil || !toolHandoff && (nativeRunActive(v.State) || v.State.Approval.Active != nil) {
+	if v == nil || nativeRunActive(v.State) || v.State.Approval.Active != nil {
 		return false
 	}
 	for id, operation := range s.state.Operations {
-		if operation.Outcome == "unknown" && id != renewal && !s.workerOperationLocked(operation) && !s.pastResidentOperationLocked(operation.Path) {
+		if operation.Outcome == "unknown" && id != renewal && !operation.legacyRenewal(id) && !s.workerOperationLocked(operation) && !s.pastResidentOperationLocked(operation.Path) {
 			return false
 		}
 	}
 	// Native commands yielded by the resident still require their original
-	// completion observation before its terminal handoff can be committed.
-	if !toolHandoff {
-		for _, followup := range s.state.CommandFollowups {
-			if !followup.Done && followup.belongsTo(source) {
-				return false
-			}
+	// completion observation before renewal can be committed.
+	for _, followup := range s.state.CommandFollowups {
+		if !followup.Done && followup.belongsTo(source) {
+			return false
 		}
 	}
 	return true
 }
 
-var _ api.ConversationRuntime = (*Session)(nil)
+var _ api.ConversationStateSource = (*Session)(nil)
+var _ api.IdleConversationRenewal = (*Session)(nil)
 
 func (s *Session) reattachGrants(ctx context.Context, sid string, grants map[string]grantRecord) error {
 	// Reattach the same existing authorization to the new internal session.

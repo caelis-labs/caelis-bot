@@ -158,12 +158,16 @@ func nativeWorkerInactive(ctx context.Context, c *client, sid string) bool {
 		ctx.Err() == nil && value(status.SessionId) == sid && value(status.ControllerKind) != "" && !value(status.HasActiveTurn)
 }
 
+func terminalRunStatus(status string) bool {
+	return status == "completed" || status == "failed" || status == "interrupted" || status == "cancelled" || status == "stopped"
+}
+
 func retainWorkerLifecycle(next, prior *view) {
 	turn := observedTurn(next)
 	if turn == "" || turn != observedTurn(prior) || retiredRunHead(next, turn) || nativeRunActive(next.State) || value(next.State.Run.Status) != "" || next.Turns[turn] != "" {
 		return
 	}
-	if status := prior.Turns[turn]; terminalDream(status) {
+	if status := prior.Turns[turn]; terminalRunStatus(status) {
 		if next.Turns == nil {
 			next.Turns = make(map[string]string)
 		}
@@ -259,7 +263,7 @@ func (s *Session) rawWorkerViewLocked(w worker) api.Task {
 		// An idle v0.83.1 snapshot can omit the finished run. Its exact
 		// lifecycle remains in the canonical feed after reconnect.
 		if status == "" && !nativeRunActive(p.State) && currentTurn != "" && currentTurn == operationTurn {
-			if lifecycle := p.Turns[currentTurn]; terminalDream(lifecycle) {
+			if lifecycle := p.Turns[currentTurn]; terminalRunStatus(lifecycle) {
 				status = lifecycle
 			}
 		}

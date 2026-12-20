@@ -85,7 +85,7 @@ func (s *Session) watchChild(c *Client, epoch uint64, id string) bool {
 	revision := s.childRevision[id]
 	params := map[string]any{"threadId": id, "excludeTurns": true}
 	if task := s.taskByThread(id); task != nil {
-		params = s.workerParams(task.View.Workspace, task.Instructions, task)
+		params = s.workerParams(task.View.Workspace, task)
 		params["threadId"] = id
 		params["excludeTurns"] = true
 	}
@@ -389,14 +389,6 @@ func (s *Session) ConfigureBotTools(config *api.ToolConnection) error {
 	}
 	s.workspaceMCPRevision = revision
 	s.opts.BotTools = config.Clone()
-	for _, t := range s.binding.Tasks {
-		if t != nil && t.Instructions == "" {
-			t.Instructions = config.WorkerInstructions
-		}
-	}
-	if len(s.binding.Tasks) > 0 {
-		return s.save()
-	}
 	return nil
 }
 

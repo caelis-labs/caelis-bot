@@ -17,6 +17,7 @@ import (
 	v2 "github.com/caelis-labs/acp-go-sdk/experimental/v2"
 	"github.com/caelis-labs/caelis-bot/internal/backend/activation"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 )
@@ -44,7 +45,6 @@ type savedSession struct {
 	Version                                 int
 	RenewedBy                               string
 	Renewals                                map[string]renewal
-	PendingSeed                             *api.ContextSeed
 	Session, Workspace, Prompt, Turn, Phase string
 	Task                                    api.Task
 	Execution                               api.WorkExecutionSettings
@@ -94,7 +94,6 @@ type turn struct {
 	draftTerminalBytes  map[v2.TerminalId][]byte
 	unconfirmedBytes    int
 	artifactBytes       int
-	seed                api.ContextSeed
 	tools               *api.ToolConnection
 }
 
@@ -273,15 +272,28 @@ func (e *Engine) ApplicationCapabilities() api.ApplicationCapabilities {
 }
 func (e *Engine) ConfigureBotTools(config *api.ToolConnection) error {
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.retained || e.resident.connection != nil || config == nil || config.PublishCaelisMCP == nil {
+		e.mu.Unlock()
 		return errors.New("ACP resident tools must be configured before connecting")
 	}
-	e.tools = config.Clone()
-	e.options.Notebook = config.NotebookDirectory
+	cloned := config.Clone()
+	nativeDiscovery := e.options.Agent.nativeWorkspaceDiscovery
+	e.mu.Unlock()
+	if nativeDiscovery && cloned.NotebookDirectory != "" {
+		if err := botworkspace.SyncSkillLinks(cloned.NotebookDirectory, cloned.BuiltinSkillRoots, cloned.Plugins.SkillRoots); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.retained || e.resident.connection != nil {
+		return errors.New("ACP resident tools must be configured before connecting")
+	}
+	e.tools = cloned
+	e.options.Notebook = cloned.NotebookDirectory
 	return nil
 }
-func (e *Engine) signal()      { e.revision++; close(e.changed); e.changed = make(chan struct{}) }
+func (e *Engine) signal() { e.revision++; close(e.changed); e.changed = make(chan struct{}) }
 func (s *session) save() error {
 	snapshot := s.savedSession
 	var ops map[string]operation

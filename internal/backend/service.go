@@ -1163,7 +1163,7 @@ func (s *Service) Decide(ctx context.Context, d api.Decision) error {
 
 // DecideWorkerApproval preserves the original native decision route. The Bot's
 // Worker interaction owner validates the target and choices; this Agent action
-// is not new human ingress and must not invalidate a resident handoff.
+// is not new human ingress and must not invalidate a resident renewal.
 func (s *Service) DecideWorkerApproval(ctx context.Context, d api.Decision) error {
 	return s.decide(ctx, d)
 }

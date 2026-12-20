@@ -10,6 +10,7 @@ import (
 
 	wire "github.com/caelis-labs/acp-go-sdk"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
@@ -35,12 +36,25 @@ func (e *Engine) updateBotPlugins(ctx context.Context, selection plugins.Selecti
 		return err
 	}
 	e.mu.Lock()
-	defer e.mu.Unlock()
 	if e.retained || e.closed || e.tools == nil {
+		e.mu.Unlock()
 		return errors.New("ACP resident configuration is unavailable")
 	}
 	next := e.tools.Clone()
 	next.Plugins = selection.Clone()
+	dir := next.NotebookDirectory
+	nativeDiscovery := e.options.Agent.nativeWorkspaceDiscovery
+	e.mu.Unlock()
+	if nativeDiscovery && dir != "" {
+		if err := botworkspace.SyncSkillLinks(dir, next.BuiltinSkillRoots, next.Plugins.SkillRoots); err != nil {
+			return err
+		}
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.retained || e.closed || e.tools == nil {
+		return errors.New("ACP resident configuration is unavailable")
+	}
 	e.tools = next
 	return nil
 }
@@ -89,13 +103,15 @@ func (c *connection) pluginServers() ([]wire.McpServer, []plugins.Issue) {
 func residentInstructions(tools *api.ToolConnection, nativeDiscovery bool) string {
 	var out strings.Builder
 	out.WriteString(tools.Instructions)
-	if !nativeDiscovery && tools.SkillInstructions != "" {
-		out.WriteString(tools.SkillInstructions)
-	}
-	if len(tools.Plugins.SkillRoots) > 0 {
-		out.WriteString("\nSelected Bot skills. Read the named SKILL.md only when relevant.\n")
-		for _, root := range tools.Plugins.SkillRoots {
-			fmt.Fprintf(&out, "- %s: %s\n", filepath.Base(root), filepath.Join(root, "SKILL.md"))
+	if !nativeDiscovery {
+		if tools.SkillInstructions != "" {
+			out.WriteString(tools.SkillInstructions)
+		}
+		if len(tools.Plugins.SkillRoots) > 0 {
+			out.WriteString("\nSelected Bot skills. Read the named SKILL.md only when relevant.\n")
+			for _, root := range tools.Plugins.SkillRoots {
+				fmt.Fprintf(&out, "- %s: %s\n", filepath.Base(root), filepath.Join(root, "SKILL.md"))
+			}
 		}
 	}
 	return out.String()

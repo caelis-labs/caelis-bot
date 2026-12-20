@@ -3,14 +3,13 @@ package acp
 import (
 	"errors"
 	"path/filepath"
-	"slices"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
 
-func TestACPRepeatedHandoffKeepsOriginalDecisionsAndUsesNewBotConfiguration(t *testing.T) {
+func TestACPIdleRenewalKeepsHistoryAndUsesNewBotConfiguration(t *testing.T) {
 	options := fixtureOptions(t, "bridge")
 	e := fixtureEngine(t, options, false)
 	tools := &api.ToolConnection{
@@ -27,15 +26,11 @@ func TestACPRepeatedHandoffKeepsOriginalDecisionsAndUsesNewBotConfiguration(t *t
 	old := e.resident
 	oldConnection := old.connection
 	oldOwner := e.Snapshot().RuntimeOwner
-	input := api.Submission{ID: "old-user", Text: "needs-permission needs-answer"}
-	if _, err := e.Submit(t.Context(), input, nil); err != nil {
+	if _, err := e.Submit(t.Context(), api.Submission{ID: "old-user", Text: "first"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	oldApproval := waitFor(t, e, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
-	call, ok := e.ResidentMCPInvocation(oldConnection.scope, "dream-call")
-	if !ok {
-		t.Fatal("original stdio owner missing")
-	}
+	waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "completed" })
+	head := e.ConversationState()
 	if err := e.UpdateBotPlugins(t.Context(), plugins.Selection{Revision: 7, SkillRoots: []string{filepath.Join(options.Notebook, "plugin")}}); err != nil {
 		t.Fatal(err)
 	}
@@ -44,20 +39,16 @@ func TestACPRepeatedHandoffKeepsOriginalDecisionsAndUsesNewBotConfiguration(t *t
 		commits++
 		return adopt()
 	})
-	id, err := e.RenewAfterTool(ctx, call)
-	if err != nil || id == old.Session {
-		t.Fatalf("renewal = %q %v", id, err)
+	if err := e.RenewIdleConversation(ctx, "idle-1", head); err != nil || e.ConversationState().Session == old.Session {
+		t.Fatalf("renewal = %q %v", e.ConversationState().Session, err)
 	}
-	again, err := e.RenewAfterTool(ctx, call)
-	if err != nil || again != id || commits != 1 {
-		t.Fatalf("original renewal replay: %s %v, commits=%d", again, err, commits)
+	nextID := e.ConversationState().Session
+	if err := e.RenewIdleConversation(ctx, "idle-1", head); err != nil || e.ConversationState().Session != nextID || commits != 1 {
+		t.Fatalf("original renewal replay: %s %v, commits=%d", e.ConversationState().Session, err, commits)
 	}
 	view := e.Snapshot()
-	if !view.CanSend || view.RuntimeOwner == oldOwner || len(view.Approvals) != 1 || view.Approvals[0].ID != oldApproval.ID {
-		t.Fatalf("handoff lost original approval or new ingress: %+v", view)
-	}
-	if got, ok := e.ResidentMCPInvocation(oldConnection.scope, "old-followup"); !ok || got.Session != old.Session || got.Turn != call.Turn {
-		t.Fatal("old stdio call moved to the successor")
+	if !view.CanSend || view.RuntimeOwner == oldOwner {
+		t.Fatalf("renewal lost new ingress: %+v", view)
 	}
 	if oldConnection.tools.Plugins.Revision != 0 || e.resident.connection.tools.Plugins.Revision != 7 {
 		t.Fatal("Bot selection changed old running configuration or was lost on rotation")
@@ -65,28 +56,13 @@ func TestACPRepeatedHandoffKeepsOriginalDecisionsAndUsesNewBotConfiguration(t *t
 	if _, err := e.Submit(t.Context(), api.Submission{ID: "new-user", Text: "new request"}, nil); err != nil {
 		t.Fatal(err)
 	}
-	waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "completed" })
-	if err := e.Decide(t.Context(), api.Decision{ID: oldApproval.ID, Choice: "allow-original"}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, e, func(v api.Snapshot) bool {
-		return approvalByAction(v.Approvals, "question").ID != ""
-	})
-	oldQuestion := approvalByAction(e.Snapshot().Approvals, "question")
-	if err := e.Decide(t.Context(), api.Decision{ID: oldQuestion.ID, Choice: "accept", Answers: map[string][]string{"value": {"one"}}}); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, e, func(v api.Snapshot) bool {
-		return slices.ContainsFunc(v.Items, func(i api.Item) bool {
-			return i.Kind == "assistant" && i.ChatOwner == oldOwner && i.Status == "completed"
-		})
-	})
+	waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "completed" && v.LastReceipt.ID == "new-user" })
 	if err := e.Close(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	reopened := fixtureEngine(t, options, false)
-	if got, err := reopened.RenewAfterTool(t.Context(), call); err != nil || got != id {
-		t.Fatalf("restart lost the original handoff receipt: %q %v", got, err)
+	if err := reopened.RenewIdleConversation(t.Context(), "idle-1", head); err != nil || reopened.ConversationState().Session != nextID {
+		t.Fatalf("restart lost the original renewal receipt: %q %v", reopened.ConversationState().Session, err)
 	}
 }
 

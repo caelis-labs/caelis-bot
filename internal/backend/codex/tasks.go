@@ -48,7 +48,6 @@ type taskRecord struct {
 	ReportID       string                 `json:"reportId,omitempty"`
 	ReportState    string                 `json:"reportState,omitempty"`
 	SuppressReport bool                   `json:"suppressReport,omitempty"`
-	Instructions   string                 `json:"instructions,omitempty"`
 	Activity       string                 `json:"-"`
 
 	StopPendingRequest string `json:"stopPendingRequest,omitempty"` // original request to stop after an uncertain retry dispatch
@@ -151,10 +150,10 @@ func (s *Session) WorkMessageRecorded(in api.TaskMessage) bool {
 	return ok
 }
 
-func (s *Session) workerParams(workspace, instructions string, t *taskRecord) map[string]any {
+func (s *Session) workerParams(workspace string, t *taskRecord) map[string]any {
 	// Codex validates transport even for disabled MCP servers. Supply an inert
 	// stdio transport, never the secretary's endpoint/token or approved tool list.
-	params := map[string]any{"cwd": workspace, "runtimeWorkspaceRoots": []string{workspace}, "developerInstructions": instructions, "config": map[string]any{
+	params := map[string]any{"cwd": workspace, "runtimeWorkspaceRoots": []string{workspace}, "config": map[string]any{
 		"mcp_servers.caelis_bot":      map[string]any{"command": os.Args[0], "enabled": false},
 		"mcp_servers.caelis_context":  map[string]any{"command": os.Args[0], "enabled": false},
 		"mcp_servers.caelis_tasks":    map[string]any{"command": os.Args[0], "enabled": false},
@@ -385,8 +384,8 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	if len(digests) > 0 {
 		fingerprint = opaque(fingerprint, api.WorkFingerprint(digests))
 	}
-	if !validWorkID(id) || !filepath.IsAbs(in.Workspace) || strings.TrimSpace(in.Instructions) == "" {
-		return api.Task{}, errors.New("工作需要宿主分配的目录与角色")
+	if !validWorkID(id) || !filepath.IsAbs(in.Workspace) {
+		return api.Task{}, errors.New("工作需要宿主分配的目录")
 	}
 	s.mu.Lock()
 	if t := s.binding.Tasks[id]; t != nil {
@@ -424,7 +423,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		return workerSubscriptionRefusal()
 	}
 	workspace := in.Workspace
-	t := &taskRecord{View: api.Task{ID: id, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Owner: s.workOwnerLocked(), Build: s.workBuildLocked(), StartRequest: in.RequestID, StartIntent: api.WorkFingerprint(in), Fingerprint: fingerprint, Requests: map[string]taskReceipt{}, Instructions: in.Instructions, Execution: &execution}
+	t := &taskRecord{View: api.Task{ID: id, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}, Owner: s.workOwnerLocked(), Build: s.workBuildLocked(), StartRequest: in.RequestID, StartIntent: api.WorkFingerprint(in), Fingerprint: fingerprint, Requests: map[string]taskReceipt{}, Execution: &execution}
 	if in.Effort != "" && t.View.Profile == "" {
 		// Pin a resolved default too, so resume checks the original effort.
 		t.View.Profile = api.WorkerProfileID("codex", execution.Model)
@@ -448,7 +447,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 	if s.opts.BotTools != nil && withinBotWorkspace(s.opts.BotTools.NotebookDirectory, workspace) {
 		return s.taskRejected(t, errors.New("Worker 工作目录不能使用 Bot 私有工作区"))
 	}
-	params := s.workerParams(workspace, in.Instructions, t)
+	params := s.workerParams(workspace, t)
 	var response threadExecutionResponse
 	started := time.Now()
 	err = callDecode(ctx, c, "thread/start", params, &response)
@@ -774,7 +773,7 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 	params["input"] = input
 	// Reattach an owned, idle thread after reconnect. This never imports App tasks.
 	if resume && !wasActive {
-		p := s.workerParams(t.View.Workspace, t.Instructions, t)
+		p := s.workerParams(t.View.Workspace, t)
 		p["threadId"] = t.Thread
 		p["excludeTurns"] = true
 		var response threadExecutionResponse

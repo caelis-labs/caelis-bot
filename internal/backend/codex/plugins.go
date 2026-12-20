@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/caelis-labs/caelis-bot/internal/dirlink"
 	"os"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -16,6 +14,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
+	"github.com/caelis-labs/caelis-bot/internal/dirlink"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
@@ -32,8 +31,6 @@ func (s *Session) BotPluginRecoveryPending() bool {
 	return s.binding.Pending != nil || s.state.Phase == "unknown"
 }
 
-var projectLinkName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,127}$`)
-
 func ensureProjectDir(path string) error {
 	if err := os.MkdirAll(path, 0700); err != nil {
 		return err
@@ -46,10 +43,6 @@ func ensureProjectDir(path string) error {
 		return errors.New("Bot project directory is not a real directory")
 	}
 	return nil
-}
-
-func safeProjectLink(name string) bool {
-	return projectLinkName.MatchString(name) && name != "." && name != ".." && filepath.Base(name) == name
 }
 
 func codexPluginConfigs(selection plugins.Selection, binary string) (map[string]map[string]any, []plugins.Issue) {
@@ -107,18 +100,16 @@ func projectCodexWorkspace(directory string, c *api.ToolConnection) error {
 			}
 		}
 	}
+	// Validate Skill link collisions before touching the MCP config. A failed
+	// Skill projection must leave the last confirmed config intact.
+	if err := botworkspace.ValidateSkillLinks(directory, c.BuiltinSkillRoots, c.Plugins.SkillRoots); err != nil {
+		return err
+	}
 	configDir := filepath.Join(directory, ".codex")
-	skillDir := filepath.Join(directory, ".agents", "skills")
 	if err := ensureProjectDir(directory); err != nil {
 		return err
 	}
 	if err := ensureProjectDir(configDir); err != nil {
-		return err
-	}
-	if err := ensureProjectDir(filepath.Join(directory, ".agents")); err != nil {
-		return err
-	}
-	if err := ensureProjectDir(skillDir); err != nil {
 		return err
 	}
 	configs, _ := codexPluginConfigs(c.Plugins, c.Command)
@@ -161,119 +152,10 @@ func projectCodexWorkspace(directory string, c *api.ToolConnection) error {
 		}
 		body.WriteString("startup_timeout_sec = 10\ntool_timeout_sec = 30\n")
 	}
-	// Stable links put metadata in the Bot cwd without copying package bodies.
-	desired := map[string]string{}
-	for _, root := range c.BuiltinSkillRoots {
-		desired[filepath.Base(root)] = root
-	}
-	for _, root := range c.Plugins.SkillRoots {
-		desired["plugin-"+filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(root))))+"-"+filepath.Base(root)] = root
-	}
-	for name, target := range desired {
-		if !safeProjectLink(name) || !filepath.IsAbs(target) {
-			return errors.New("unsafe Bot Skill link")
-		}
-	}
-	manifestPath := filepath.Join(skillDir, ".caelis-bot-links.json")
-	previous := map[string]string{}
-	if raw, err := os.ReadFile(manifestPath); err == nil {
-		if json.Unmarshal(raw, &previous) != nil {
-			return errors.New("invalid Bot Skill link manifest")
-		}
-	} else if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	for name, target := range previous {
-		if !safeProjectLink(name) || !filepath.IsAbs(target) {
-			return errors.New("unsafe Bot Skill link manifest")
-		}
-	}
-	// Resolve collisions before replacing the MCP config. A failed Skill
-	// projection must leave the last confirmed config intact.
-	for name, target := range previous {
-		if desired[name] == target {
-			continue
-		}
-		actual, err := os.Readlink(filepath.Join(skillDir, name))
-		if err != nil || actual != target {
-			return errors.New("Bot skill link was changed externally")
-		}
-	}
-	for name, target := range desired {
-		link := filepath.Join(skillDir, name)
-		if actual, err := os.Readlink(link); err == nil {
-			if actual != target {
-				// An installed plugin upgrade keeps the same discovery name but
-				// moves its Skill to a new verified package generation. The old
-				// link may be replaced only when the Bot manifest still owns it.
-				if previous[name] != actual {
-					return errors.New("Bot skill link collision")
-				}
-			}
-			continue
-		}
-		if _, err := os.Lstat(link); err == nil {
-			return errors.New("Bot skill path collision")
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-	}
 	if err := botworkspace.WriteCodexPlugins(directory, []byte(body.String())); err != nil {
 		return err
 	}
-	for name, target := range previous {
-		if desired[name] == target {
-			continue
-		}
-		link := filepath.Join(skillDir, name)
-		actual, err := os.Readlink(link)
-		if err != nil || actual != target {
-			return errors.New("Bot skill link was changed externally")
-		}
-		if err := os.Remove(link); err != nil {
-			return err
-		}
-	}
-	for name, target := range desired {
-		link := filepath.Join(skillDir, name)
-		if actual, err := os.Readlink(link); err == nil {
-			if actual != target {
-				return errors.New("Bot skill link collision")
-			}
-			continue
-		}
-		if _, err := os.Lstat(link); err == nil {
-			return errors.New("Bot skill path collision")
-		}
-		if err := createSkillLink(target, link); err != nil {
-			return err
-		}
-	}
-	raw, _ := json.Marshal(desired)
-	return writeProjectFile(manifestPath, raw)
-}
-func writeProjectFile(path string, body []byte) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".bot-project-")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err := f.Chmod(0600); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err = f.Write(body); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	return os.Rename(f.Name(), path)
+	return botworkspace.SyncSkillLinks(directory, c.BuiltinSkillRoots, c.Plugins.SkillRoots)
 }
 
 func (s *Session) BotWorkspaceMCPChanged() bool {
@@ -406,8 +288,7 @@ func (s *Session) BotPluginHealth(ctx context.Context) []plugins.Issue {
 					if canonical, err := filepath.EvalSymlinks(rootPath); err == nil {
 						rootPath = canonical
 					}
-					id := filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(root))))
-					link := "plugin-" + id + "-" + filepath.Base(root)
+					link := botworkspace.PluginSkillLinkName(root)
 					if strings.HasPrefix(failurePath, rootPath+string(os.PathSeparator)) || failurePath == rootPath || strings.Contains(failure.Path, string(os.PathSeparator)+link+string(os.PathSeparator)) {
 						issues = append(issues, plugins.Issue{Component: "skill", Name: root, Message: failure.Message})
 					}

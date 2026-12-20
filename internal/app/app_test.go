@@ -489,7 +489,7 @@ func TestNotebookSkillIsResidentOnlyAndRegeneratesExternalNotes(t *testing.T) {
 	binding := e.tools.Clone()
 	e.mu.Unlock()
 	if binding.NotebookDirectory != filepath.Join(root, "Notebook") || binding.Instructions != "" ||
-		binding.SkillInstructions != "" || strings.Contains(binding.WorkerInstructions, "bot-core") {
+		binding.SkillInstructions != "" {
 		t.Fatal("native resident injected rules or manual metadata")
 	}
 	rules, err := os.ReadFile(filepath.Join(binding.NotebookDirectory, "AGENTS.md"))
@@ -545,7 +545,7 @@ func TestRequiredNotebookReadFailureDoesNotBecomeEmptyContext(t *testing.T) {
 	if err := os.WriteFile(path, []byte{0xff}, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if seed, err := binding.PrepareContext(t.Context()); err == nil || seed.Text != "" || seed.HandoffDigest != "" {
+	if seed, err := binding.PrepareContext(t.Context()); err == nil || seed.Text != "" {
 		t.Fatal("unreadable required memory became a usable empty seed", seed, err)
 	}
 	if err := os.WriteFile(path, []byte("Corrected identity and authorization limits."), 0600); err != nil {

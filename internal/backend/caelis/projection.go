@@ -1501,7 +1501,6 @@ func (s *Session) recoverOperation(ctx context.Context, id string) error {
 		s.state.Context, s.state.LastReceipt = previousContext, previousReceipt
 		return err
 	}
-	s.cleanupContextLocked()
 	s.bumpLocked()
 	return nil
 }

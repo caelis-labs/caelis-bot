@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -15,7 +14,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/chatlog"
 	"github.com/caelis-labs/caelis-bot/internal/notebook"
-	"github.com/caelis-labs/caelis-bot/internal/testsupport/handofffixture"
 )
 
 func openRetirementResident(t *testing.T, options Options) (*Engine, *bot.Runtime) {
@@ -30,9 +28,6 @@ func openRetirementResident(t *testing.T, options Options) (*Engine, *bot.Runtim
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = vault.Close() })
-	if err := r.ConfigureDream(vault, ""); err != nil {
-		t.Fatal(err)
-	}
 	r.BindEngine(e)
 	r.ConfigureIdleConversation(nil)
 	bridge, err := bot.Serve(r)
@@ -42,10 +37,7 @@ func openRetirementResident(t *testing.T, options Options) (*Engine, *bot.Runtim
 	t.Cleanup(bridge.Close)
 	config := bridge.Config(options.Agent.Command)
 	config.NotebookDirectory = options.Notebook
-	config.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
-		return r.PrepareHandoffContextFor(api.ContextSession(ctx)), nil
-	}
-	config.ConsumeContext = r.ConsumeHandoffContext
+	config.PrepareContext = vault.PrepareContext
 	if err := e.ConfigureBotTools(config); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +83,7 @@ func TestACPResidentRejectsRetiredDreamWithoutRotating(t *testing.T) {
 		}
 		var result api.ToolResult
 		if err := json.Unmarshal(reply.Result, &result); err != nil || result.IsError != (id == 2) || len(result.Content) == 0 {
-			t.Errorf("unexpected tool disposition for request %d", id)
+			t.Errorf("unexpected tool disposition for request %d: err=%v result=%+v", id, err, result)
 		}
 	}
 	after := e.Snapshot()
@@ -107,57 +99,12 @@ func TestACPResidentRejectsRetiredDreamWithoutRotating(t *testing.T) {
 	waitFor(t, e, func(s api.Snapshot) bool { return s.Phase == "completed" })
 }
 
-// Simulate an upgrade after native adoption, before the private journal
-// records its successor. The fixture Agent echoes what it receives.
-func TestACPRecoverOriginalHandoffAfterNativeCommit(t *testing.T) {
-	options := fixtureOptions(t, "resident-input")
-	original := fixtureEngine(t, options, false)
-	if err := original.Connect(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := original.Submit(t.Context(), api.Submission{ID: "prior", Text: "prior request"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, original, func(s api.Snapshot) bool { return s.Phase == "completed" })
-	head := original.ConversationState()
-	call := api.ToolInvocation{Provider: options.Agent.ID, Session: head.Session, Turn: head.Turn, CallID: "prior-call"}
-	const summary = "Verify the original receipt before continuing."
-	handofffixture.Pending(t, options.Directory, call, summary)
-	destination, err := original.RenewAfterTool(t.Context(), call)
-	if err != nil || destination == "" || destination == head.Session {
-		t.Fatal("could not stage the pre-upgrade native receipt", err)
-	}
-	if err := original.Close(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-
-	e, r := openRetirementResident(t, options)
-	if err := r.Tick(t.Context()); err != nil || r.PrepareHandoffContext().HandoffDigest == "" || r.PrepareHandoffContextFor(head.Session, call.CallID).Text != "" {
-		t.Fatal("original receipt did not restore the handoff for the successor alone", err)
-	}
-	for _, tc := range []struct {
-		id     string
-		copies int
-	}{{"first", 1}, {"second", 0}} {
-		id := tc.id
-		in := api.Submission{ID: id, Text: "continue " + id}
-		if receipt, err := r.SubmitUser(t.Context(), in, nil); err != nil || receipt.Outcome == "rejected" {
-			t.Fatal(receipt, err)
-		}
-		view := waitFor(t, e, func(v api.Snapshot) bool { return v.Phase == "completed" && v.LastReceipt.ID == id })
-		if view.LastReceipt.Outcome != "accepted" || e.ConversationState().Session != destination || !slices.ContainsFunc(view.Items, func(item api.Item) bool {
-			return item.Kind == "assistant" && strings.HasSuffix(item.Text, in.Text) && strings.Count(item.Text, summary) == tc.copies
-		}) {
-			t.Fatal("handoff changed destination or was not delivered exactly once", id)
-		}
-	}
-}
-
-func TestHistoricalBindingPreservesACPOperations(t *testing.T) {
+func TestHistoricalBindingPreservesACPOperationsAndIgnoresPendingSeed(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "acp-resident.json")
 	legacy, err := json.Marshal(map[string]any{
 		"Version": 1, "Session": "original", "Workspace": root,
+		"PendingSeed":         map[string]any{"text": "legacy handoff summary", "handoffDigest": "digest-1"},
 		"Operations":          map[string]operation{"pending": {Kind: "send", Outcome: "unknown"}},
 		"residentCompletions": map[string]any{"Session": "original", "Turns": map[string]bool{"old": true}},
 	})
@@ -171,7 +118,8 @@ func TestHistoricalBindingPreservesACPOperations(t *testing.T) {
 	if err != nil || s.Session != "original" || s.Operations["pending"].Outcome != "unknown" {
 		t.Fatal("lost old binding or pending input", err)
 	}
-	if data, err := json.Marshal(s.savedSession); err != nil || bytes.Contains(data, []byte(`"residentCompletions"`)) {
+	data, err := json.Marshal(s.savedSession)
+	if err != nil || bytes.Contains(data, []byte(`"residentCompletions"`)) || bytes.Contains(data, []byte(`"PendingSeed"`)) {
 		t.Fatal("obsolete data retained", err)
 	}
 }

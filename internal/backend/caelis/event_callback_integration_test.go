@@ -216,7 +216,6 @@ func TestNativeLegacyEventCallbackCrossTurn(t *testing.T) {
 	cfg := bridge.Config(executable)
 	cfg.Args = []string{"-test.run=^TestCaelisTaskStdioHelper$", "--"}
 	cfg.NotebookDirectory = notebook
-	cfg.ReadWorkspaceRules = func() (string, error) { return botworkspace.ReadNotebookRules(notebook) }
 	if err := s.ConfigureBotTools(cfg); err != nil {
 		t.Fatal(err)
 	}

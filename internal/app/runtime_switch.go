@@ -14,6 +14,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
+	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
 
 func (a *Application) activateRuntime(ctx context.Context, settings api.RuntimeSettings, first bool, model ...api.WorkExecutionSettings) error {
@@ -53,6 +54,28 @@ func (a *Application) activateRuntimeSelection(ctx context.Context, order uint64
 	if entry.engine.Snapshot().Connection != "ready" {
 		if source, ok := entry.engine.(api.RecoverySource); ok && source.RecoveryState().Automatic {
 			return errors.New(a.text("completeRuntimeConnectionFirst"))
+		}
+		if adapter, ok := entry.engine.(api.PluginConfigurator); ok {
+			a.pluginSyncMu.Lock()
+			entryRev := entry.pluginRevision
+			a.pluginSyncMu.Unlock()
+			if a.pluginSelection().Revision != entryRev {
+				if err := lockwait.Lock(ctx, &a.pluginAdmission); err != nil {
+					return err
+				}
+				var appliedRev uint64
+				syncErr := adapter.WithBotPluginAdmission(ctx, func(apply func(context.Context, plugins.Selection) error) error {
+					latest := a.pluginSelection()
+					appliedRev = latest.Revision
+					return apply(ctx, latest)
+				})
+				a.pluginAdmission.Unlock()
+				if syncErr == nil {
+					a.pluginSyncMu.Lock()
+					entry.pluginRevision = appliedRev
+					a.pluginSyncMu.Unlock()
+				}
+			}
 		}
 		connect := entry.engine.Connect
 		if resident, ok := entry.engine.(*caelis.Session); ok && len(model) != 0 {

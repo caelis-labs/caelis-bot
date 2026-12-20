@@ -49,7 +49,6 @@ type binding struct {
 	Context          contextseed.State            `json:"context,omitempty"`
 	UploadCaptions   map[string]string            `json:"uploadCaptions,omitempty"`
 	ContextInputs    map[string]int               `json:"contextInputs,omitempty"`
-	Dreams           map[string]dreamRecord       `json:"dreams,omitempty"`
 	PastThreads      []string                     `json:"pastThreads,omitempty"`
 	RenewedBy        string                       `json:"renewedBy,omitempty"`
 	ToolRenewal      *toolRenewalRecord           `json:"toolRenewal,omitempty"`
@@ -262,13 +261,6 @@ func NewSession(opts SessionOptions) *Session {
 	}
 	if s.binding.LastReceipt != nil {
 		s.state.LastReceipt = *s.binding.LastReceipt
-	}
-	if s.opts.BotTools != nil {
-		for _, t := range s.binding.Tasks {
-			if t != nil && t.Instructions == "" {
-				t.Instructions = s.opts.BotTools.WorkerInstructions
-			}
-		}
 	}
 	if err := validateExecution(opts.Execution); err != nil {
 		s.loadErr = err
@@ -965,7 +957,6 @@ func (s *Session) connect(ctx context.Context) error {
 	s.usageReason = "restore_requires_live_usage"
 	s.buffer = nil
 	s.bufferBytes = 0
-	s.cleanupContextLocked()
 	if s.binding.Pending != nil {
 		s.state.Phase = "unknown"
 		s.state.Message = "上次发送结果尚未确认。请重新连接核对，草稿已保留，不会自动重发。"
@@ -1448,7 +1439,6 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 		s.state.Message = "对话记录未能保存，请勿重复发送；下次启动需核对历史"
 	} else {
 		s.state.Message = r.Message
-		s.cleanupContextLocked()
 	}
 	s.state.LastReceipt = r
 	if r.Outcome != "unknown" {

@@ -109,9 +109,6 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		return task, rejectWork("native_rejected", "Original ACP Worker disconnected before input.")
 	}
 	text := in.Prompt
-	if in.Instructions != "" {
-		text = in.Instructions + "\n\n" + text
-	}
 	retained, err := e.retainInputs(ctx, s, in.RequestID, text, in.Files)
 	var blocks []wire.ContentBlock
 	if err == nil {
@@ -127,7 +124,7 @@ func (e *Engine) StartWork(ctx context.Context, in api.WorkStart) (api.Task, err
 		e.mu.Unlock()
 		return task, err
 	}
-	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "start", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks, api.ContextSeed{})
+	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "start", "", nil, api.Item{ID: in.RequestID, RequestID: in.RequestID, Kind: "user", Text: in.Prompt}, blocks)
 	return e.workerDispatchResult(s, receipt, err)
 }
 
@@ -249,7 +246,7 @@ func (e *Engine) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, er
 		receipt, err := e.dispatchV1WorkerSteer(ctx, s, c, target, fp, item, blocks)
 		return e.workerDispatchResult(s, receipt, err)
 	}
-	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, item, blocks, api.ContextSeed{})
+	receipt, err := e.dispatch(ctx, s, c, in.RequestID, fp, "send", "", nil, item, blocks)
 	return e.workerDispatchResult(s, receipt, err)
 }
 

@@ -98,12 +98,6 @@ func (r *Runtime) nextTick(now time.Time) time.Time {
 	if r.review != nil && r.review.err == nil && r.review.state.Pending != nil {
 		offer(retry)
 	}
-	if r.legacyHandoff() && r.handoff != nil {
-		pending := r.handoff.pending()
-		if pending.CallID != "" && pending.Turn != "" && pending.NewSession == "" {
-			offer(retry)
-		}
-	}
 	if scheduled && r.events != nil && !(legacyBlocked && wake.Runtime == r.provider && (wake.Status == "unknown" || wake.Status == "dispatching")) {
 		offer(r.events.NextCheck(now))
 	}

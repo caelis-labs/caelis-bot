@@ -48,12 +48,15 @@ func continuityFixture(t *testing.T, onCreate func(), extra ...http.HandlerFunc)
 				extra[0](w, r)
 				return
 			}
+			if r.Method == "GET" && r.URL.Path == "/api/control/v1/sessions/main/state" {
+				writeFixture(w, wire.SessionState{SessionId: "main", Run: wire.RunState{TurnId: pointer("turn"), Status: pointer("completed")}})
+				return
+			}
 			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
 			http.NotFound(w, r)
 		}
 	})
 	call := api.ToolInvocation{Provider: "caelis", CallID: "original", Session: "main", Turn: "turn"}
-	s.state.Calls[call.CallID] = callRecord{Phase: "completed", Call: wire.SessionToolCall{Name: "bot_dream", Id: call.CallID, SessionId: call.Session, TurnId: call.Turn}, Receipt: &wire.SessionToolCallResult{Outcome: "succeeded"}}
 	v := s.state.Views[call.Session]
 	v.CommandCaughtUp = true
 	v.State.Run.Status, v.State.Run.TurnId = pointer("completed"), pointer(call.Turn)
@@ -65,8 +68,11 @@ func continuityFixture(t *testing.T, onCreate func(), extra ...http.HandlerFunc)
 func TestGrantRevocationSharesRenewalAdmissionAndKeepsOriginalAuthority(t *testing.T) {
 	entered, release := make(chan struct{}), make(chan struct{})
 	var revoked atomic.Bool
+	var call api.ToolInvocation
 	s, _, call := continuityFixture(t, func() { close(entered); <-release }, func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
+		case "/sessions/main/state":
+			writeFixture(w, wire.SessionState{SessionId: "main", Run: wire.RunState{TurnId: pointer(call.Turn), Status: pointer("completed")}})
 		case "/sessions/next/background-grants":
 			var in wire.CreateSessionBackgroundGrantRequest
 			if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
@@ -89,8 +95,9 @@ func TestGrantRevocationSharesRenewalAdmissionAndKeepsOriginalAuthority(t *testi
 		}
 	})
 	s.state.Grants["original-schedule"] = grantRecord{Fingerprint: "original", Grant: wire.SessionBackgroundGrant{Id: "old-grant", SessionId: "main", Source: "original-source", AuthorizationOperationId: "original-user-operation"}}
+	head := s.ConversationState()
 	renewed := make(chan error, 1)
-	go func() { _, err := s.RenewAfterTool(t.Context(), call); renewed <- err }()
+	go func() { renewed <- s.RenewIdleConversation(t.Context(), "idle-grant", head) }()
 	<-entered
 	finished := make(chan error, 1)
 	go func() { finished <- s.RevokeBackground(t.Context(), "original-schedule") }()
@@ -113,13 +120,14 @@ func TestRenewalDeferralRetainsSourceAndUnusedNativeReceipt(t *testing.T) {
 			var allowed atomic.Bool
 			allowed.Store(duringCreate)
 			s, creates, call := continuityFixture(t, func() { allowed.Store(false) })
+			head := s.ConversationState()
 			ctx := api.WithRenewalGuard(t.Context(), func() error {
 				if !allowed.Load() {
 					return api.ErrConversationRenewalDeferred
 				}
 				return nil
 			})
-			if _, err := s.RenewAfterTool(ctx, call); !errors.Is(err, api.ErrConversationRenewalDeferred) {
+			if err := s.RenewIdleConversation(ctx, call.CallID, head); !errors.Is(err, api.ErrConversationRenewalDeferred) {
 				t.Fatal(err)
 			}
 			if s.state.Session.SessionId != call.Session || !s.state.Context.Injected || !s.Snapshot().CanSend {
@@ -131,13 +139,13 @@ func TestRenewalDeferralRetainsSourceAndUnusedNativeReceipt(t *testing.T) {
 				}
 				return
 			}
-			op := "tool-renew-" + digest([]byte(call.CallID))
+			op := "idle-renew-" + digest([]byte(call.CallID))
 			restored := New(Options{Directory: filepath.Dir(s.path)})
 			if j := restored.state.Operations[op]; j.Resource != "next" || !j.RenewalDeferred || j.Outcome != "committed" {
 				t.Fatal("original native receipt lost", j)
 			}
 			allowed.Store(true)
-			if _, err := s.RenewAfterTool(ctx, call); !errors.Is(err, api.ErrConversationRenewalDeferred) || creates.Load() != 1 {
+			if err := s.RenewIdleConversation(ctx, call.CallID, head); !errors.Is(err, api.ErrConversationRenewalDeferred) || creates.Load() != 1 {
 				t.Fatal("adopted or replayed superseded creation", err)
 			}
 		})
@@ -150,8 +158,8 @@ func TestRenewalKeepsPendingWorkerInteractionsAndOperations(t *testing.T) {
 	s.state.Views["worker"] = workerView
 	s.state.Workers["original-task"] = worker{Binding: wire.SessionBinding{SessionId: "worker"}, Task: api.Task{ID: "original-task"}}
 	s.state.Operations["original-worker-operation"] = journal{Path: "/sessions/worker/prompt", Outcome: "unknown", TurnID: "original-worker-turn", Digest: "original-bytes"}
-	if sid, err := s.RenewAfterTool(t.Context(), call); err != nil || sid != "next" || creates.Load() != 1 {
-		t.Fatal("unrelated durable work blocked handoff", sid, err)
+	if err := s.RenewIdleConversation(t.Context(), call.CallID, s.ConversationState()); err != nil || s.ConversationState().Session != "next" || creates.Load() != 1 {
+		t.Fatal("unrelated durable work blocked renewal", s.ConversationState().Session, err)
 	}
 	if s.state.Views["worker"] != workerView || workerView.State.Approval.Active.RequestId != "original-worker-approval" || s.state.Operations["original-worker-operation"].Digest != "original-bytes" || s.state.Operations["original-worker-operation"].Outcome != "unknown" || !s.Snapshot().CanSend {
 		t.Fatal("renewal answered, replayed or rebound original Worker records")
@@ -181,20 +189,22 @@ func TestIdleRenewalRechecksOriginalNativeHeadBeforePublishing(t *testing.T) {
 	}
 }
 
-func TestHandoffResumesOriginalPreparedBindingAfterStartupReadFails(t *testing.T) {
+func TestIdleRenewalResumesOriginalPreparedBindingAfterStartupReadFails(t *testing.T) {
 	s, creates, call := continuityFixture(t, nil)
+	head := s.ConversationState()
 	transport := s.client.http.Transport
 	s.client.http.Transport = unavailableHandoffState{transport}
-	_, err := s.RenewAfterTool(t.Context(), call)
+	err := s.RenewIdleConversation(t.Context(), call.CallID, head)
 	if err == nil || creates.Load() != 1 || s.ConversationState().Session != call.Session {
 		t.Fatal("incomplete preparation changed the original binding", err)
 	}
 	s.client.http.Transport = transport
 	restored := New(Options{Directory: filepath.Dir(s.path)})
 	restored.client, restored.connected = s.client, true
+	restored.state.Views[call.Session].CommandCaughtUp = true
 	for range 2 {
-		if sid, err := restored.RenewAfterTool(t.Context(), call); err != nil || sid != "next" || creates.Load() != 1 {
-			t.Fatal("reattachment did not use the original create receipt", sid, err, creates.Load())
+		if err := restored.RenewIdleConversation(t.Context(), call.CallID, head); err != nil || restored.ConversationState().Session != "next" || creates.Load() != 1 {
+			t.Fatal("reattachment did not use the original create receipt", restored.ConversationState().Session, err, creates.Load())
 		}
 	}
 }
@@ -212,19 +222,20 @@ func TestRenewalStillBlocksUnresolvedResidentAndUnownedEffects(t *testing.T) {
 	for _, path := range []string{"/sessions/main/prompt", "/plugins/example"} {
 		t.Run(path, func(t *testing.T) {
 			s, creates, call := continuityFixture(t, nil)
+			head := s.ConversationState()
 			s.state.Operations["original-effect"] = journal{Path: path, Outcome: "unknown"}
-			if _, err := s.RenewAfterTool(t.Context(), call); err == nil || creates.Load() != 0 || s.state.Session.SessionId != "main" {
+			if err := s.RenewIdleConversation(t.Context(), call.CallID, head); err == nil || creates.Load() != 0 || s.state.Session.SessionId != "main" {
 				t.Fatal("unresolved effect lost its admission fence", err)
 			}
 		})
 	}
 }
 
-func TestUnknownToolCreationKeepsOldChatWithoutReplayingOrAdoptingLateResult(t *testing.T) {
+func TestUnknownIdleCreationKeepsOldChatWithoutReplayingOrAdoptingLateResult(t *testing.T) {
 	var creates atomic.Int32
 	var known atomic.Bool
 	call := api.ToolInvocation{Provider: "caelis", CallID: "original", Session: "main", Turn: "turn"}
-	op := "tool-renew-" + digest([]byte(call.CallID))
+	op := "idle-renew-" + digest([]byte(call.CallID))
 	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
 		case "/sessions/main/configuration":
@@ -252,25 +263,20 @@ func TestUnknownToolCreationKeepsOldChatWithoutReplayingOrAdoptingLateResult(t *
 			http.NotFound(w, r)
 		}
 	})
-	s.state.Calls[call.CallID] = callRecord{Phase: "completed", Call: wire.SessionToolCall{Name: "bot_dream", Id: call.CallID, SessionId: call.Session, TurnId: call.Turn}, Receipt: &wire.SessionToolCallResult{Outcome: "succeeded"}}
 	v := s.state.Views[call.Session]
 	v.CommandCaughtUp = true
 	v.State.Run.Status, v.State.Run.TurnId = pointer("completed"), pointer(call.Turn)
 	v.Turns = map[string]string{call.Turn: "completed"}
 	s.state.Context.Injected = true
-	if _, err := s.RenewAfterTool(t.Context(), call); !errors.Is(err, api.ErrConversationRenewalUnknown) || creates.Load() != 1 || !s.Snapshot().CanSend {
+	head := s.ConversationState()
+	if err := s.RenewIdleConversation(t.Context(), call.CallID, head); !errors.Is(err, api.ErrConversationRenewalUnknown) || creates.Load() != 1 || !s.Snapshot().CanSend {
 		t.Fatal("unknown empty creation disabled the source", err, creates.Load(), s.Snapshot().CanSend)
 	}
 	restored := New(Options{Directory: filepath.Dir(s.path)})
 	if j := restored.state.Operations[op]; j.Outcome != "unknown" || !j.RenewalDeferred || restored.state.Session.SessionId != "main" {
 		t.Fatal("lost original unknown receipt", j)
 	}
-	other := call
-	other.CallID = "different-dream"
-	record := s.state.Calls[call.CallID]
-	record.Call.Id = other.CallID
-	s.state.Calls[other.CallID] = record
-	if _, err := s.RenewAfterTool(t.Context(), other); err == nil || creates.Load() != 1 {
+	if err := s.RenewIdleConversation(t.Context(), "different-idle", head); err == nil || creates.Load() != 1 {
 		t.Fatal("new ID bypassed unresolved original creation", err)
 	}
 	if receipt, err := s.Submit(t.Context(), api.Submission{ID: "user-correction", Text: "Cancel the original goal."}, nil); err != nil || receipt.Outcome != "accepted" {
@@ -288,14 +294,26 @@ func TestUnknownToolCreationKeepsOldChatWithoutReplayingOrAdoptingLateResult(t *
 func TestOriginalRenewalSettlesBeforeNewTurnAdmission(t *testing.T) {
 	for _, restart := range []bool{false, true} {
 		t.Run(fmt.Sprint("restart=", restart), func(t *testing.T) {
-			s, creates, call := continuityFixture(t, nil)
+			var s *Session
+			var creates *atomic.Int32
+			var call api.ToolInvocation
+			s, creates, call = continuityFixture(t, nil, func(w http.ResponseWriter, r *http.Request) {
+				if r.Method == "GET" && r.URL.Path == "/api/control/v1/sessions/main/state" {
+					turn := value(s.state.Views[call.Session].State.Run.TurnId)
+					writeFixture(w, wire.SessionState{SessionId: "main", Run: wire.RunState{TurnId: pointer(turn), Status: pointer("completed")}})
+					return
+				}
+				t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+				http.NotFound(w, r)
+			})
+			head := s.ConversationState()
 			path, invalid := s.path, t.TempDir()
 			ctx := api.WithRenewalCommit(t.Context(), func(_ string, adopt func() error) error {
 				s.path = invalid
 				defer func() { s.path = path }()
 				return adopt()
 			})
-			if _, err := s.RenewAfterTool(ctx, call); err == nil {
+			if err := s.RenewIdleConversation(ctx, call.CallID, head); err == nil {
 				t.Fatal("binding save failure not injected")
 			}
 			if restart {
@@ -307,20 +325,17 @@ func TestOriginalRenewalSettlesBeforeNewTurnAdmission(t *testing.T) {
 			v := s.state.Views[call.Session]
 			v.State.Run.TurnId = pointer("human-new-turn")
 			v.Turns["human-new-turn"] = "completed"
-			if _, err := s.RenewAfterTool(t.Context(), call); !errors.Is(err, api.ErrConversationRenewalDeferred) {
+			if err := s.RenewIdleConversation(t.Context(), call.CallID, head); !errors.Is(err, api.ErrConversationRenewalDeferred) {
 				t.Fatal("original known create not finalized", err)
 			}
 			restored := New(Options{Directory: filepath.Dir(s.path)})
-			op := "tool-renew-" + digest([]byte(call.CallID))
+			op := "idle-renew-" + digest([]byte(call.CallID))
 			if receipt := restored.state.Operations[op]; receipt.Resource != "next" || !receipt.RenewalDeferred || creates.Load() != 1 {
 				t.Fatal("lost or replayed original create", receipt, creates.Load())
 			}
-			next := call
-			next.CallID = "B"
-			next.Turn = "human-new-turn"
-			s.state.Calls[next.CallID] = callRecord{Phase: "completed", Call: wire.SessionToolCall{Name: "bot_dream", Id: next.CallID, SessionId: next.Session, TurnId: next.Turn}, Receipt: &wire.SessionToolCallResult{Outcome: "succeeded"}}
-			if id, err := s.RenewAfterTool(t.Context(), next); err != nil || id != "next" || creates.Load() != 2 {
-				t.Fatal("unused original blocked later Dream", id, err, creates.Load())
+			nextHead := s.ConversationState()
+			if err := s.RenewIdleConversation(t.Context(), "B", nextHead); err != nil || s.ConversationState().Session != "next" || creates.Load() != 2 {
+				t.Fatal("unused original blocked later renewal", s.ConversationState().Session, err, creates.Load())
 			}
 		})
 	}
@@ -374,12 +389,17 @@ func TestRebuildOnlyConfirmedCaelisLoss(t *testing.T) {
 	}
 }
 
-func TestResidentBindingIgnoresRetiredCompletionData(t *testing.T) {
+func TestResidentBindingIgnoresRetiredCompletionAndLegacyDreamState(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "private", "application.json")
 	legacy := json.RawMessage(`{
 		"version":2,"projectionVersion":10,"storeID":"store","principalID":"owner",
 		"session":{"session_id":"main"},"views":{"main":{"turns":{"original":"completed"}}},
-		"operations":{"unresolved":{"path":"/sessions/main/prompt","outcome":"unknown"}},
+		"operations":{
+			"unresolved":{"path":"/sessions/main/prompt","outcome":"unknown"},
+			"dream-prompt":{"path":"/sessions/main/prompt","outcome":"committed","scheduled":true,"dream":true,"turnID":"original"},
+			"tool-renew-legacy":{"path":"/sessions","outcome":"unknown"},
+			"dream-renew-legacy":{"path":"/sessions","outcome":"unknown"}
+		},
 		"residentCompletions":{"Session":"main","Turns":{"original":true}}
 	}`)
 	if err := privateWrite(path, legacy); err != nil {
@@ -392,9 +412,26 @@ func TestResidentBindingIgnoresRetiredCompletionData(t *testing.T) {
 	if v := b.Views["main"]; b.Session.SessionId != "main" || v == nil || v.Turns["original"] != "completed" || b.Operations["unresolved"].Outcome != "unknown" {
 		t.Fatal("lost native binding, turn history or unresolved receipt")
 	}
-	if raw, err := json.Marshal(b); err != nil || strings.Contains(string(raw), `"residentCompletions"`) {
+	if raw, err := json.Marshal(b); err != nil || strings.Contains(string(raw), `"residentCompletions"`) || strings.Contains(string(raw), `"dream"`) {
 		t.Fatal("retired data survived binding rewrite", err)
 	}
+}
+
+func TestLegacyRenewalReceiptsDoNotBlockIdleStateOrNewRenewal(t *testing.T) {
+	s, creates, call := continuityFixture(t, nil)
+	s.state.Operations["tool-renew-old"] = journal{Path: "/sessions", Outcome: "unknown"}
+	s.state.Operations["dream-renew-old"] = journal{Path: "/sessions", Outcome: "unknown"}
+	head := s.ConversationState()
+	if !head.Observed || !head.Idle {
+		t.Fatalf("legacy Dream/tool renewal blocked idle state: %+v", head)
+	}
+	if err := s.RenewIdleConversation(t.Context(), "idle-fresh", head); err != nil || s.ConversationState().Session != "next" || creates.Load() != 1 {
+		t.Fatalf("legacy Dream/tool renewal blocked RenewIdleConversation: session=%s creates=%d err=%v", s.ConversationState().Session, creates.Load(), err)
+	}
+	if s.state.Operations["tool-renew-old"].Outcome != "unknown" || s.state.Operations["dream-renew-old"].Outcome != "unknown" {
+		t.Fatal("legacy receipts were overwritten or deleted")
+	}
+	_ = call
 }
 
 func TestResidentRenewalReadyOnFeedSync(t *testing.T) {

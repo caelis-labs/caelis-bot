@@ -118,9 +118,6 @@ func (r *Runtime) callLegacyTool(ctx context.Context, name string, args json.Raw
 	if stopped {
 		return result(nil, errors.New("Bot 已停止"))
 	}
-	if r.handoffBlocksTool(ctx) {
-		return result(nil, errors.New("Bot context handoff is completing"))
-	}
 	available := false
 	for _, d := range r.LegacyDefinitions() {
 		if d.Name == name {
@@ -267,7 +264,7 @@ func Serve(r *Runtime) (*Bridge, error) {
 					callCtx = api.WithToolInvocation(callCtx, invocation)
 				} else if r.provider == "codex" {
 					r.mu.Lock()
-					runtime, ok := r.engine.(api.ConversationRuntime)
+					runtime, ok := r.engine.(api.ConversationStateSource)
 					r.mu.Unlock()
 					if ok {
 						state := runtime.ConversationState()
@@ -302,7 +299,7 @@ func (b *Bridge) authorizes(req toolRequest) bool {
 }
 
 func (b *Bridge) Config(executable string) *api.ToolConnection {
-	config := &api.ToolConnection{WorkerInstructions: botpolicy.WorkerInstructions, Command: executable, Args: []string{"--bot-tools"}}
+	config := &api.ToolConnection{Command: executable, Args: []string{"--bot-tools"}}
 	if b.caelisMCPToken != "" {
 		config.PublishCaelisMCP = b.publishCaelisMCP
 		if b.runtime.provider == "caelis" {
