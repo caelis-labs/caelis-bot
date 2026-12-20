@@ -244,56 +244,18 @@ func (s *Session) ensureSession(ctx context.Context, host *client, selection ...
 			}
 		}
 	}
-	// Read current configuration, not immutable creation profile. Rebind only the
-	// application-owned capabilities; preserve user model changes.
+	// Capability changes are submitted by explicit plugin/Skill operations or
+	// included while creating a new Session. Reconnecting and changing the
+	// resident model must never reconcile the local capability fingerprint by
+	// issuing an implicit rebind. In particular, a retired model on the Host
+	// must not block a valid model replacement with an unrelated mutation.
 	s.mu.Lock()
-	pendingPlugin := s.pluginConfigurationUnknownLocked()
 	pendingConfiguration := s.configurationRecoveryPendingLocked()
 	s.mu.Unlock()
 	if pendingConfiguration && s.tools != nil && s.tools.PublishCaelisMCP != nil {
 		if err := s.recoverConfigurations(ctx); err != nil {
 			return err
 		}
-		desired, e = s.configuration(ctx, b.SessionId)
-		if e != nil {
-			return e
-		}
-		pendingPlugin = false
-	}
-	if err := checkResidentMCP(desired.Profile.McpServers, s.profile.McpServers); err != nil {
-		return err
-	}
-	// An already running legacy Turn holds its original callback catalog.
-	// Core owns cancellation and the unknown outcome of any claimed effect.
-	// Retire that exact Turn before clearing the catalog; never claim or replay
-	// it, and never cancel a Worker or an ordinary native MCP Turn.
-	if len(desired.Profile.Tools) != 0 {
-		if e := s.retireCallbackTurn(ctx, b.SessionId, c); e != nil {
-			return e
-		}
-	}
-	profile := s.profile
-	servers := profile.McpServers
-	if !pendingPlugin && (s.residentToolSetsDiffer(desired.Profile) || len(desired.Profile.Tools) != 0 ||
-		!slices.EqualFunc(desired.Profile.McpServers, servers, sameMCPServer) || !slices.Equal(desired.Profile.SkillRoots, profile.SkillRoots) ||
-		!slices.Equal(desired.Profile.SkillDirs, profile.SkillDirs)) {
-		patch := map[string]any{"mcp_servers": servers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
-		clearLegacyCatalog(patch, desired.Profile)
-		s.applyResidentToolSets(patch)
-		// Operation IDs share the Host principal namespace. Include the Session
-		// and the exact structured intent; never rewrite retained receipt IDs.
-		intent, err := json.Marshal(struct {
-			SessionID string         `json:"session_id"`
-			Revision  string         `json:"revision"`
-			Patch     map[string]any `json:"patch"`
-		}{b.SessionId, string(desired.Revision), patch})
-		if err != nil {
-			return err
-		}
-		_, e = s.updateConfiguration(ctx, b.SessionId, "rebind-"+digest(intent), string(desired.Revision), patch)
-	}
-	if e != nil {
-		return e
 	}
 	return nil
 }

@@ -16,7 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
 
-func TestRebindOperationsAreScopedToSessionUnderSharedPrincipal(t *testing.T) {
+func TestReconnectDoesNotRebindCapabilitiesUnderSharedPrincipal(t *testing.T) {
 	var mu sync.Mutex
 	receipts := map[string]string{}
 	configs := map[string]wire.SessionConfiguration{}
@@ -86,17 +86,8 @@ func TestRebindOperationsAreScopedToSessionUnderSharedPrincipal(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(receipts) != 2 || len(configs) != 2 {
-		t.Fatalf("Sessions did not get separate receipts: %v", receipts)
-	}
-	for id, sid := range receipts {
-		bot := s
-		if sid == "other" {
-			bot = other
-		}
-		if bot.state.Typed[id].Outcome != "committed" {
-			t.Fatal("rebind did not retain its own committed receipt", sid, id)
-		}
+	if len(receipts) != 0 || len(configs) != 0 {
+		t.Fatalf("reconnect submitted implicit capability mutations: receipts=%v configs=%v", receipts, configs)
 	}
 }
 
