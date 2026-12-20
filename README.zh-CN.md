@@ -52,4 +52,4 @@ make run
 
 ## 许可
 
-Caelis Bot 自有代码、项目自有角色资产（含 Caelis、纸飞机、回退模型）、制作脚本与随仓库发布的自有内容统一使用 [MITNC-1.0](LICENSE)。例外：[鲸鱼娘署名与 CC BY-NC-SA 4.0 授权](art/whale-girl/LICENSE.md) · [第三方组件声明与 Apache-2.0 全文](ASSET-LICENSE.md) · [随包 Caelis 协议快照](protocol/caelis/LICENSE) · [角色制作工程](art/README.md)；Desktop World 及其他外部插件/依赖保留各自原始许可与随包声明。
+本项目采用 [MITNC-1.0](LICENSE) 许可证。

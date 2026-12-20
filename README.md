@@ -44,4 +44,4 @@ make run
 
 ## License
 
-Code, project-owned character assets, authoring scripts, and bundled own content are licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE). Third-party components and Whale Girl ([CC BY-NC-SA 4.0](art/whale-girl/LICENSE.md)) remain under their own licenses; see [ASSET-LICENSE.md](ASSET-LICENSE.md).
+This project is licensed under [MITNC-1.0](LICENSE).
