@@ -84,7 +84,7 @@ export function validateManifest(m){
   assert.ok(fixedPaths.has(f.path)||modelPath(f.path)||(m.contractVersion>=2&&f.path===animatedAvatar)||(m.contractVersion>=3&&portraitPath(f.path))||(m.contractVersion>=4&&noticePath(f.path)),`not an approved output path: ${f.path}`);
   assert.ok(!paths.has(f.path),'duplicate file');paths.add(f.path);
   assert.match(f.sha256,/^[a-f0-9]{64}$/);
-  assert.ok(['Apache-2.0','LicenseRef-Caelis-Character-1.0','LicenseRef-Caelis-Character-2.0'].includes(f.license)||(m.contractVersion>=4&&f.license==='CC-BY-NC-SA-4.0'));
+  assert.ok(['Apache-2.0','LicenseRef-Caelis-Character-1.0','LicenseRef-Caelis-Character-2.0','LicenseRef-MITNC-1.0'].includes(f.license)||(m.contractVersion>=4&&f.license==='CC-BY-NC-SA-4.0'));
  }
  const use=p=>assert.ok(paths.has(p),`missing referenced file: ${p}`);
  const model=p=>{assert.ok(modelPath(p),'expected model');use(p);};

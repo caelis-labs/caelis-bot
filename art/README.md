@@ -4,6 +4,12 @@ Caelis in the sage dress is the default. Choose a costume or Whale Girl in **Set
 The [built-in manifest](../resources/character-pack.json) pins their finished assets.
 Application builds use these files directly. Blender 5.2.1 is used for authoring.
 
+Project-owned character assets, rigs, props, authoring scripts and bundled own
+content are licensed under [MITNC-1.0](../LICENSE) (`LicenseRef-MITNC-1.0`).
+As an exception, Whale Girl retains [CC BY-NC-SA 4.0](whale-girl/LICENSE.md)
+and its original concept/adaptation attributions. Third-party references keep
+their original terms; see [ASSET-LICENSE.md](../ASSET-LICENSE.md).
+
 | Asset | Editable source and dependencies |
 | --- | --- |
 | Caelis, sage dress | [Shipped model](caelis/shipped-sage-dress.blend), [interaction poses](caelis/interaction-poses.json), [source notice](../frontend/public/models/caelis-SOURCES.md). The [shared sculpt](caelis/sage-dress.blend) also supplies the Whale Girl generator. |

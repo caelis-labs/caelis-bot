@@ -5,7 +5,7 @@ not renders. The source is the leftmost look on the owner's four-look sheet
 (SHA-256 `2e58727cafa4b87b4b28c541317314e42a7e23a5b91abe0443ae71046e6af506`).
 The original sheet stays with its owner. The other three looks are out of scope.
 The project’s [Caelis asset notice](../../../../frontend/public/models/caelis-SOURCES.md)
-and [character license](../../../../ASSET-LICENSE.md) apply to the character work.
+and [MITNC-1.0 license](../../../../LICENSE) apply to the project-owned character work.
 
 [Turnaround](turnaround.png) · [Obliques and back study](quarters.png) ·
 [Materials and details](details.png) · [Desktop sizes](desktop.png)

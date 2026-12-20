@@ -1,8 +1,12 @@
 # Character distribution notes
 
-Caelis wears the sage dress by default. Both Caelis models, their portraits and the brand icons use the
-Caelis Character Asset License (`ASSET-LICENSE.md`), separately from the app code.
-The stick fallback and generic paper-plane mesh are Apache-2.0.
+Caelis wears the sage dress by default. Project-owned Caelis models, their
+portraits, the brand icons, the stick fallback and the generic paper-plane mesh
+are licensed under the repository's [MITNC-1.0 license](../../../LICENSE)
+(`LicenseRef-MITNC-1.0`) starting with the next release after `v0.38.3`;
+releases through `v0.38.3` remain under their original Apache-2.0 /
+`LicenseRef-Caelis-Character-2.0` terms. See [ASSET-LICENSE.md](../../../ASSET-LICENSE.md)
+for third-party notices and exceptions.
 
 The Caelis costume was made for this project from a user-provided character sheet.
 The refined face, pink hair, body and rig retain earlier Xiaoai-derived design work;
@@ -16,7 +20,7 @@ model and shared skeleton are maintained under art/ in this repository.
 No downloaded third-party finished model, texture or font is embedded in these GLBs.
 Only finished runtime meshes, materials, rigs, morphs, animation and required pose
 metadata are distributed. Application bundles use the finished assets listed in the character pack.
-The separate asset license grants only rights controlled by the maintainer.
+The project license grants only rights controlled by the project contributors.
 
 The third sage revision refines the skirt, collar and cuffs, reshapes the hair
 locks and repaints the amber eyes and cheeks on the original rig.
@@ -25,7 +29,7 @@ The `portraits/caelis-sage-v3` finished bust atlas set is rendered from the fitt
 sage-dress GLB identified by `portrait.sourceSHA256` in the official pack manifest.
 Eight local expression/pose recipes produce 120 frames at 20fps per clip; all use
 the same neutral loop boundary. Static alpha WebP atlases and the neutral PNG
-retain the model's design lineage and Caelis Character Asset License.
+retain the model's design lineage and the project license (`LICENSE`, `LicenseRef-MITNC-1.0`).
 
 Star Witch v1 is a complete costume variant of the same Caelis model. Its
 silhouette and palette follow the first outfit in a user-provided design.

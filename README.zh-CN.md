@@ -6,7 +6,7 @@
 
 [![Checks](https://github.com/caelis-labs/caelis-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/caelis-labs/caelis-bot/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/caelis-labs/caelis-bot)](https://github.com/caelis-labs/caelis-bot/releases)
-[![Code license](https://img.shields.io/badge/code-Apache--2.0-blue)](LICENSE)
+[![Code license](https://img.shields.io/badge/code-MITNC--1.0-red)](LICENSE)
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
@@ -52,4 +52,4 @@ make run
 
 ## 许可
 
-代码：[Apache-2.0](LICENSE)。[Caelis 角色与品牌授权](ASSET-LICENSE.md) · [鲸鱼娘署名与 CC BY-NC-SA 4.0 授权](art/whale-girl/LICENSE.md) · [角色制作工程](art/README.md)。Desktop World 及其他依赖保留各自许可和随包声明。
+本项目采用 [MITNC-1.0](LICENSE) 许可证。
