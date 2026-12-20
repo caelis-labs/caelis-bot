@@ -268,7 +268,7 @@ func TestWorkerApprovalSecretAndURLNeedDirectUserPath(t *testing.T) {
 	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Approvals: []api.Approval{
 		{ID: "secret", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "answer"}}, Questions: []api.Question{{ID: "token", Secret: true}}},
 		{ID: "url", Owner: "task", Status: "pending", URL: "https://example.test/login", Choices: []api.Choice{{ID: "accept"}}},
-		{ID: "opaque-diff", Owner: "task", Status: "pending", Details: "private diff", Choices: []api.Choice{{ID: "accept"}}},
+		{ID: "opaque-diff", Owner: "task", Status: "pending", UserOnlyReason: "opaque_request", Details: "private diff", Choices: []api.Choice{{ID: "accept"}}},
 		{ID: "rule", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "rule", Details: "private policy"}}},
 	}}}
 	a, _ := fixtureApp(t, e, Host{})
@@ -388,7 +388,7 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 		Command: &api.ApprovalCommand{Tool: "run_command", Line: "printf fixture", Directory: "/fixture/worker", BypassSandbox: new(true), WaitMsBeforeAsync: &wait},
 		Choices: []api.Choice{{ID: "native-allow", Scope: "allow_once"}, {ID: "native-reject", Scope: "reject_once"}},
 	}
-	opaque := api.Approval{ID: "opaque-command", Owner: "task", Status: "pending", Details: "fixture-only-private-input", Choices: original.Choices}
+	opaque := api.Approval{ID: "opaque-command", Owner: "task", Status: "pending", UserOnlyReason: "opaque_request", Details: "fixture-only-private-input", Choices: original.Choices}
 	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{
 		CanSend: true, Approvals: []api.Approval{original, opaque},
 	}}
@@ -414,7 +414,7 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 	}
 	result = call(`{"type":"read","kind":"approval","id":"original-command"}`)
 	read, ok := result.StructuredContent["data"].(api.Approval)
-	if !ok || read.ID != original.ID || read.Action != "execute" || read.Command == nil ||
+	if !ok || read.ID != original.ID || read.Action != original.Action || read.Command == nil ||
 		read.Command.BypassSandbox == nil || !*read.Command.BypassSandbox || read.Command.Line != original.Command.Line || read.Command.Directory != original.Command.Directory ||
 		read.Command.WaitMsBeforeAsync == nil || *read.Command.WaitMsBeforeAsync != wait ||
 		len(read.Choices) != 2 || read.Choices[1].ID != original.Choices[1].ID {
@@ -447,6 +447,48 @@ func TestACPWorkerCommandThroughResidentInteractionTools(t *testing.T) {
 	call(query)
 	if len(e.decisions) != 1 || e.decisions[0].ID != original.ID || e.decisions[0].Choice != "native-reject" {
 		t.Fatalf("wrong or repeated native decision: %+v", e.decisions)
+	}
+}
+
+func TestCodexAndCaelisDetailsApprovalsSurviveResidentDecisionChain(t *testing.T) {
+	codexFile := api.Approval{
+		ID: "codex-file", TaskID: "codex-task", Owner: "task", Status: "pending",
+		TitleKey: "chat.approveFiles", FileChange: true,
+		Details: "【修改】README.md\n+bridge regression\n",
+		Choices: []api.Choice{{ID: "accept", LabelKey: "chat.allowOnce"}, {ID: "decline", LabelKey: "chat.decline"}},
+	}
+	caelisSubject := api.Approval{
+		ID: "caelis-subject", TaskID: "caelis-task", Owner: "task", Status: "pending",
+		Title: "Use the protected fixture", Action: "Write fixture output", Target: "fixture/output",
+		Details:           "{\n  \"subject\": {\"operation\": {\"state\": \"known\", \"text\": \"Write fixture output\"}}\n}",
+		ChannelDisclosure: &api.ApprovalDisclosure{Tool: "FixtureTool", Effect: "write"},
+		Choices:           []api.Choice{{ID: "native-allow", Label: "Allow once", Scope: "allow_once"}, {ID: "native-reject", Label: "Reject once", Scope: "reject_once"}},
+	}
+	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true, Approvals: []api.Approval{codexFile, caelisSubject}}}
+	a, _ := fixtureApp(t, e, Host{})
+	startNoticeResident(t, a)
+	a.companion.ConfigureWorkerInteractions(a)
+	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
+
+	for _, tc := range []struct {
+		id, wantAction, wantDetail, choice string
+	}{
+		{"codex-file", "", "bridge regression", "decline"},
+		{"caelis-subject", "Write fixture output", "Write fixture output", "native-reject"},
+	} {
+		read := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+tc.id+`"}}`))
+		got, ok := read.StructuredContent["data"].(api.Approval)
+		if read.IsError || !ok || got.Action != tc.wantAction || !strings.Contains(got.Details, tc.wantDetail) {
+			t.Fatalf("%s lost original payload or action: %+v", tc.id, read)
+		}
+		decide := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+tc.id+`","choice":"`+tc.choice+`"}}`))
+		if decide.IsError {
+			t.Fatalf("%s decide failed: %+v", tc.id, decide)
+		}
+	}
+	if len(e.decisions) != 2 || e.decisions[0].ID != "codex-file" || e.decisions[0].Choice != "decline" ||
+		e.decisions[1].ID != "caelis-subject" || e.decisions[1].Choice != "native-reject" {
+		t.Fatalf("unexpected decisions: %+v", e.decisions)
 	}
 }
 

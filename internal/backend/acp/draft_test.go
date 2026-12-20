@@ -165,7 +165,7 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 			}
 			return
 		}
-		if (text == "requires-input" || text == "persistent-input") && !a.reverseRequests(in.SessionId, text == "persistent-input") {
+		if (text == "requires-input" || text == "persistent-input" || text == "tool-call-edit") && !a.reverseRequests(in.SessionId, text) {
 			_ = idle(v2.IdleStateUpdate{Refusal: &v2.IdleStateUpdateRefusal{StopReason: "refusal"}})
 			return
 		}
@@ -187,8 +187,28 @@ func (a *draftFixture) Prompt(ctx context.Context, in v2.PromptRequest) (v2.Prom
 	return v2.PromptResponse{MessageId: inputID}, nil
 }
 
-func (a *draftFixture) reverseRequests(session v2.SessionId, persistent bool) bool {
+func (a *draftFixture) reverseRequests(session v2.SessionId, mode string) bool {
 	ctx := context.Background()
+	if mode == "tool-call-edit" {
+		kind := v2.ToolKindEdit
+		title := "Edit README.md"
+		description := "Update the fixture README"
+		request := v2.RequestPermissionRequest{
+			SessionId: session, Title: title, Description: &description,
+			Subject: &v2.RequestPermissionSubject{ToolCall: &v2.RequestPermissionSubjectToolCall{
+				Type: "tool_call",
+				ToolCall: v2.ToolCallUpdate{
+					ToolCallId: "edit-1", Kind: &kind, Title: &title,
+					Locations: []v2.ToolCallLocation{{Path: "/fixture/README.md"}},
+					RawInput:  map[string]any{"path": "/fixture/README.md", "newText": "updated"},
+				},
+			}},
+			Options: []v2.PermissionOption{{OptionId: "original-once", Name: "Allow once", Kind: "allow_once"}, {OptionId: "original-deny", Name: "Reject", Kind: "reject_once"}},
+		}
+		permission, err := a.rpc().RequestPermission(ctx, request)
+		return err == nil && permission.Outcome.Selected != nil && permission.Outcome.Selected.OptionId == "original-deny"
+	}
+	persistent := mode == "persistent-input"
 	request := v2.RequestPermissionRequest{
 		SessionId: session, Title: "Allow the original fixture operation?",
 		Subject: &v2.RequestPermissionSubject{Command: &v2.RequestPermissionSubjectCommand{Type: "command", Command: "printf fixture", Cwd: "/fixture"}},
@@ -344,6 +364,34 @@ func TestDraftPersistentOfferKeepsCommandAndOriginalOrderOnUserCard(t *testing.T
 		t.Fatalf("original ACP offer changed: %+v", card.Choices)
 	}
 	decision := api.Decision{ID: card.ID, Choice: card.Choices[2].ID}
+	if err := e.DecideWork(t.Context(), api.WorkDecision{TaskID: work.ID, RequestID: api.WorkDecisionRequestID(work.ID, decision), Decision: decision}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, e, func(api.Snapshot) bool {
+		final, _ := e.ReadWork(t.Context(), work.ID)
+		return final.Status == "completed"
+	})
+}
+
+func TestDraftToolCallPermissionPreservesOriginalPayloadAndOptions(t *testing.T) {
+	options := fixtureOptions(t, "")
+	options.Agent.Args = []string{"--acp-draft-fixture"}
+	e := fixtureEngine(t, options, true)
+	work := api.WorkStart{ID: "draft-edit", Workspace: t.TempDir(),
+		TaskStart: api.TaskStart{RequestID: "original-edit", Prompt: "tool-call-edit"}}
+	if _, err := e.StartWork(t.Context(), work); err != nil {
+		t.Fatal(err)
+	}
+	card := waitFor(t, e, func(s api.Snapshot) bool { return len(s.Approvals) == 1 }).Approvals[0]
+	if !card.GuardianEligible() || card.WorkerRestriction() != "" || card.Action != "permission" ||
+		card.ChannelDisclosure != nil || card.Title != "Edit README.md" || card.Description != "Update the fixture README" ||
+		!strings.Contains(card.Details, "README.md") || !strings.Contains(card.Details, "updated") {
+		t.Fatalf("draft tool-call permission lost original payload or was rewritten: %+v", card)
+	}
+	if len(card.Choices) != 2 || card.Choices[0].ID != "original-once" || card.Choices[1].ID != "original-deny" {
+		t.Fatalf("draft choices changed: %+v", card.Choices)
+	}
+	decision := api.Decision{ID: card.ID, Choice: "original-deny"}
 	if err := e.DecideWork(t.Context(), api.WorkDecision{TaskID: work.ID, RequestID: api.WorkDecisionRequestID(work.ID, decision), Decision: decision}); err != nil {
 		t.Fatal(err)
 	}

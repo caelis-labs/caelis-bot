@@ -492,7 +492,6 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 	fields := protocoljson.Object(raw, "sessionId", "title", "options", "description", "subject")
 	var options []json.RawMessage
 	known := json.Unmarshal(fields["options"], &options) == nil && len(options) == len(in.Options)
-	once := true
 	ids := make(map[v2.PermissionOptionId]bool, len(in.Options))
 	for i, option := range in.Options {
 		if option.OptionId == "" || ids[option.OptionId] {
@@ -500,29 +499,27 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 		}
 		ids[option.OptionId] = true
 		choice := permissionChoice(string(option.OptionId), option.Name, string(option.Kind))
+		switch option.Kind {
+		case v2.PermissionOptionKindAllowOnce, v2.PermissionOptionKindAllowAlways, v2.PermissionOptionKindRejectOnce, v2.PermissionOptionKindRejectAlways:
+		default:
+			card.UserOnlyReason = "unsupported_request"
+		}
 		known = known && protocoljson.Object(options[i], "optionId", "kind", "name") != nil
-		once = once && (choice.Scope == "allow_once" || choice.Scope == "reject_once")
 		card.Choices = append(card.Choices, choice)
 	}
 	original := originalPermissionDetails(raw)
 	if original == "" {
 		return v2.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
 	}
+	card.Details = original
+	if strings.TrimSpace(card.Title) == "" && strings.TrimSpace(card.Description) == "" && in.Subject == nil && card.UserOnlyReason == "" {
+		card.UserOnlyReason = "incomplete_request"
+	}
 	if known && strings.TrimSpace(card.Title) != "" {
 		card.ChannelDisclosure = draftPermissionDisclosure(in.Subject, fields["subject"])
 	}
-	// A verified command is displayable even with persistent options. Keep
-	// their original opaque details and restrictions on the resident path.
 	if disclosure := card.ChannelDisclosure; disclosure != nil && disclosure.CommandLine != "" {
 		card.Command = &api.ApprovalCommand{Tool: "command", Line: disclosure.CommandLine, Directory: disclosure.Directory}
-	}
-	if known && once && card.ChannelDisclosure != nil {
-		if in.Subject != nil {
-			card.ChannelDisclosure = &api.ApprovalDisclosure{Tool: "command"}
-		}
-		card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: original}}
-	} else {
-		card.Details = original
 	}
 	selected, ok := d.connection.waitDecision(ctx, wire.SessionId(in.SessionId), &interaction{card: card, recordCard: true})
 	if !ok {

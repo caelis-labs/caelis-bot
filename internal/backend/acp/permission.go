@@ -12,35 +12,41 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/protocoljson"
 )
 
-// Check the original JSON before the SDK's typed projection can drop extensions.
-// Leave unsupported shapes on the existing native card and keep extensions
-// outside the resident Bot projection.
-func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage, directory, agentID string) (api.Approval, *wire.ToolCallUpdate, error) {
+// Preserve the original ACP permission text, payload and options. Only
+// recognized command fields are normalized for UI display; never rewrite
+// action, ChannelDisclosure or choices to guess a request type.
+func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage, directory, agentID string) (api.Approval, error) {
 	card := api.Approval{Title: "Agent permission request", Action: "permission"}
-	if in.ToolCall.Title != nil {
+	if in.ToolCall.Title != nil && strings.TrimSpace(*in.ToolCall.Title) != "" {
 		card.Title = *in.ToolCall.Title
 	}
 	envelope := protocoljson.Object(raw, "sessionId", "toolCall", "options")
 	var options []json.RawMessage
 	knownOptions := json.Unmarshal(envelope["options"], &options) == nil && len(options) == len(in.Options) && len(options) > 0
-	once := knownOptions
 	ids := make(map[wire.PermissionOptionId]bool, len(in.Options))
 	for i, opt := range in.Options {
 		if opt.OptionId == "" || ids[opt.OptionId] {
-			return api.Approval{}, nil, wire.NewInvalidParams(nil)
+			return api.Approval{}, wire.NewInvalidParams(nil)
 		}
 		ids[opt.OptionId] = true
 		card.Choices = append(card.Choices, permissionChoice(string(opt.OptionId), opt.Name, string(opt.Kind)))
+		switch opt.Kind {
+		case wire.PermissionOptionKindAllowOnce, wire.PermissionOptionKindAllowAlways, wire.PermissionOptionKindRejectOnce, wire.PermissionOptionKindRejectAlways:
+		default:
+			card.UserOnlyReason = "unsupported_request"
+		}
 		if knownOptions && protocoljson.Object(options[i], "optionId", "kind", "name") == nil {
 			knownOptions = false
 		}
-		once = once && (opt.Kind == wire.PermissionOptionKindAllowOnce || opt.Kind == wire.PermissionOptionKindRejectOnce)
 	}
 	card.Details = originalPermissionDetails(raw)
 	if card.Details == "" {
-		return api.Approval{}, nil, wire.NewInvalidParams(nil)
+		return api.Approval{}, wire.NewInvalidParams(nil)
 	}
 	tool := in.ToolCall
+	if !toolCallHasContext(tool) && card.UserOnlyReason == "" {
+		card.UserOnlyReason = "incomplete_request"
+	}
 	common := []string{"kind", "name", "title", "status", "toolCallId"}
 	commandKeys := append(slices.Clone(common), "rawInput")
 	fields := protocoljson.Object(envelope["toolCall"], commandKeys...)
@@ -57,24 +63,15 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 		if knownOptions {
 			card.ChannelDisclosure = &api.ApprovalDisclosure{Tool: command.Tool}
 		}
-		if knownOptions && once {
-			// The full native operation remains in the disclosure. Only a
-			// fully represented, one-time choice enters the resident bridge.
-			card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: card.Details}}
-			card.Details = ""
-		}
-		return card, nil, nil
 	}
-	// A named read tool or an extended location can have additional effects
-	// the old file-only projection cannot describe.
-	read := protocoljson.Object(envelope["toolCall"], append(common, "locations")...)
-	var locations []json.RawMessage
-	if !knownOptions || !once || tool.Name != nil ||
-		json.Unmarshal(read["locations"], &locations) != nil || len(locations) != 1 ||
-		protocoljson.Object(locations[0], "path", "line") == nil {
-		return card, nil, nil
-	}
-	return card, &in.ToolCall, nil
+	return card, nil
+}
+
+func toolCallHasContext(tool wire.ToolCallUpdate) bool {
+	return (tool.Title != nil && strings.TrimSpace(*tool.Title) != "") ||
+		(tool.Name != nil && strings.TrimSpace(*tool.Name) != "") ||
+		(tool.Kind != nil && strings.TrimSpace(string(*tool.Kind)) != "") ||
+		tool.RawInput != nil || len(tool.Locations) > 0 || len(tool.Content) > 0
 }
 
 func shellPermission(tool wire.ToolCallUpdate, fields map[string]json.RawMessage, directory string) *api.ApprovalCommand {

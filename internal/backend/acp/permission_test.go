@@ -44,8 +44,8 @@ func TestACPWorkerCommandKeepsOriginalPermissionScopeAndResponse(t *testing.T) {
 		card.Choices[0].Scope != "allow_once" || card.Choices[1].ID != "fixture-reject" || card.Choices[1].Scope != "reject_once" {
 		t.Fatalf("changed native choices: %+v", card.Choices)
 	}
-	if len(card.Sections) != 1 || !strings.Contains(card.Sections[0].Text, `"BypassSandbox": true`) {
-		t.Fatalf("direct card lost the operation: %+v", card)
+	if !strings.Contains(card.Details, `"BypassSandbox": true`) || card.Action != "permission" {
+		t.Fatalf("direct card lost original payload or action: %+v", card)
 	}
 	control, err := textchannel.Open(t.TempDir(), nil)
 	if err != nil {
@@ -79,19 +79,23 @@ func TestACPWorkerCommandKeepsOriginalPermissionScopeAndResponse(t *testing.T) {
 }
 
 func TestACPWorkerOpaqueCommandStaysOnOriginalCard(t *testing.T) {
-	for _, tc := range []struct{ name, old, replacement string }{
-		{"unrecognized-input", `"BypassSandbox":true`, `"BypassSandbox":true,"Environment":{"TOKEN":"fixture-only"}`},
-		{"sensitive-tool-metadata", `"kind":"execute"`, `"kind":"execute","_meta":{"sensitive":true}`},
-		{"unknown-tool-member", `"kind":"execute"`, `"kind":"execute","unknown":"fixture-only"`},
-		{"option-metadata", `"optionId":"fixture-allow"`, `"optionId":"fixture-allow","_meta":{"scope":"fixture-only"}`},
-		{"unknown-envelope-member", `"sessionId":`, `"extension":"fixture-only","sessionId":`},
-		{"non-exact-key", `"BypassSandbox":true`, `"bypassSandbox":true`},
-		{"duplicate-scope", `"BypassSandbox":true`, `"BypassSandbox":true,"BypassSandbox":false`},
-		{"null-scope", `"BypassSandbox":true`, `"BypassSandbox":null`},
-		{"missing-scope", `"BypassSandbox":true,`, ""},
-		{"persistent-option", `"allow_once"`, `"allow_always"`},
-		{"unrecognized-option", `"allow_once"`, `"allow_new_scope"`},
-		{"different-tool", `"run_command"`, `"run_another_tool"`},
+	for _, tc := range []struct {
+		name, old, replacement string
+		restriction            string
+		hasCommand             bool
+	}{
+		{"unrecognized-input", `"BypassSandbox":true`, `"BypassSandbox":true,"Environment":{"TOKEN":"fixture-only"}`, "", false},
+		{"sensitive-tool-metadata", `"kind":"execute"`, `"kind":"execute","_meta":{"sensitive":true}`, "", false},
+		{"unknown-tool-member", `"kind":"execute"`, `"kind":"execute","unknown":"fixture-only"`, "", false},
+		{"option-metadata", `"optionId":"fixture-allow"`, `"optionId":"fixture-allow","_meta":{"scope":"fixture-only"}`, "", true},
+		{"unknown-envelope-member", `"sessionId":`, `"extension":"fixture-only","sessionId":`, "", false},
+		{"non-exact-key", `"BypassSandbox":true`, `"bypassSandbox":true`, "", false},
+		{"duplicate-scope", `"BypassSandbox":true`, `"BypassSandbox":true,"BypassSandbox":false`, "", false},
+		{"null-scope", `"BypassSandbox":true`, `"BypassSandbox":null`, "", false},
+		{"missing-scope", `"BypassSandbox":true,`, "", "", false},
+		{"persistent-option", `"allow_once"`, `"allow_always"`, "extended_scope", true},
+		{"unrecognized-option", `"allow_once"`, `"allow_new_scope"`, "unsupported_request", true},
+		{"different-tool", `"run_command"`, `"run_another_tool"`, "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			raw := json.RawMessage(strings.Replace(fixtureCommandPermission, tc.old, tc.replacement, 1))
@@ -99,15 +103,16 @@ func TestACPWorkerOpaqueCommandStaysOnOriginalCard(t *testing.T) {
 			if err := json.Unmarshal(raw, &in); err != nil {
 				t.Fatal(err)
 			}
-			card, read, err := stablePermissionCard(in, raw, "/fixture/worker", Antigravity)
+			card, err := stablePermissionCard(in, raw, "/fixture/worker", Antigravity)
 			card.Owner = "task"
 			if textchannel.ChannelActionable(card) {
-				t.Fatal("unknown authority was actionable on mobile")
+				t.Fatal("unprojected or contradictory request was actionable on mobile")
 			}
-			if err != nil || read != nil || card.GuardianEligible() || len(card.Choices) != 2 ||
-				card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" ||
+			if err != nil || (card.Command != nil) != tc.hasCommand || card.Action != "permission" ||
+				card.WorkerRestriction() != tc.restriction || card.GuardianEligible() != (tc.restriction == "") ||
+				len(card.Choices) != 2 || card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" ||
 				!strings.Contains(card.Details, "fixture-tool") {
-				t.Fatalf("opaque request or its native choice was discarded: %+v %v", card, err)
+				t.Fatalf("unexpected projection or lost native payload/choices: %+v %v", card, err)
 			}
 		})
 	}
@@ -119,9 +124,65 @@ func TestACPWorkerCommandExplicitSandboxFalse(t *testing.T) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		t.Fatal(err)
 	}
-	card, _, err := stablePermissionCard(in, raw, "/fixture/worker", Antigravity)
+	card, err := stablePermissionCard(in, raw, "/fixture/worker", Antigravity)
 	if err != nil || card.Command == nil || card.Command.BypassSandbox == nil || *card.Command.BypassSandbox {
 		t.Fatalf("explicit false lost: %+v %v", card.Command, err)
+	}
+}
+
+func TestACPWorkerPermissionPreservesRawEditAndRestrictsUnjudgable(t *testing.T) {
+	directory := t.TempDir()
+	path := filepath.Join(directory, "README.md")
+	raw, err := json.Marshal(map[string]any{
+		"sessionId": "fixture-session",
+		"toolCall": map[string]any{
+			"kind": "edit", "name": "edit_file", "title": "Edit README.md", "status": "pending", "toolCallId": "file-tool",
+			"locations": []map[string]string{{"path": path}},
+			"rawInput":  map[string]string{"path": path, "newText": "updated"},
+		},
+		"options": []map[string]string{
+			{"optionId": "allow", "name": "Allow once", "kind": "allow_once"},
+			{"optionId": "deny", "name": "Deny", "kind": "reject_once"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var in wire.RequestPermissionRequest
+	if err := json.Unmarshal(raw, &in); err != nil {
+		t.Fatal(err)
+	}
+	card, err := stablePermissionCard(in, raw, directory, Antigravity)
+	card.Owner = "task"
+	if err != nil || !card.GuardianEligible() || card.Action != "permission" || card.Target != "" ||
+		card.ChannelDisclosure != nil || card.Title != "Edit README.md" || !strings.Contains(card.Details, "newText") {
+		t.Fatalf("edit permission was rewritten or lost raw payload: %+v err=%v", card, err)
+	}
+	if len(card.Choices) != 2 || card.Choices[0].ID != "allow" || card.Choices[1].ID != "deny" {
+		t.Fatalf("native edit options were changed: %+v", card.Choices)
+	}
+	if textchannel.ChannelActionable(card) {
+		t.Fatalf("unprojected raw payload became mobile-actionable: %+v", card)
+	}
+
+	emptyRaw := json.RawMessage(`{"sessionId":"fixture-session","toolCall":{"toolCallId":"empty-tool"},"options":[{"optionId":"allow","name":"Allow once","kind":"allow_once"}]}`)
+	var emptyIn wire.RequestPermissionRequest
+	if err := json.Unmarshal(emptyRaw, &emptyIn); err != nil {
+		t.Fatal(err)
+	}
+	emptyCard, err := stablePermissionCard(emptyIn, emptyRaw, directory, Antigravity)
+	emptyCard.Owner = "task"
+	if err != nil || emptyCard.WorkerRestriction() != "incomplete_request" || emptyCard.GuardianEligible() || !strings.Contains(emptyCard.Details, "empty-tool") || len(emptyCard.Choices) != 1 {
+		t.Fatalf("empty toolCall lost context or bypassed restriction: %+v err=%v", emptyCard, err)
+	}
+
+	dupRaw := json.RawMessage(`{"sessionId":"fixture-session","toolCall":{"toolCallId":"dup-tool","title":"Dup"},"options":[{"optionId":"same","name":"A","kind":"allow_once"},{"optionId":"same","name":"B","kind":"reject_once"}]}`)
+	var dupIn wire.RequestPermissionRequest
+	if err := json.Unmarshal(dupRaw, &dupIn); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stablePermissionCard(dupIn, dupRaw, directory, Antigravity); err == nil {
+		t.Fatal("duplicate optionId did not return protocol error")
 	}
 }
 
@@ -130,7 +191,7 @@ func TestAntigravityWorkerCommandRequiresMatchingNativeArguments(t *testing.T) {
 	const args = `"args":` + fixtureCommandInput + `,`
 	for _, tc := range []struct {
 		name, agentID, fields string
-		eligible              bool
+		normalized            bool
 	}{
 		{"matching", Antigravity, update + args, true},
 		{"another-agent", "other", update + args, false},
@@ -147,13 +208,13 @@ func TestAntigravityWorkerCommandRequiresMatchingNativeArguments(t *testing.T) {
 			if err := json.Unmarshal(raw, &in); err != nil {
 				t.Fatal(err)
 			}
-			card, read, err := stablePermissionCard(in, raw, "/fixture/worker", tc.agentID)
+			card, err := stablePermissionCard(in, raw, "/fixture/worker", tc.agentID)
 			card.Owner = "task"
-			if err != nil || read != nil || card.GuardianEligible() != tc.eligible || (card.Command != nil) != tc.eligible ||
-				len(card.Choices) != 2 || card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" {
-				t.Fatalf("incorrect classification or native options: %+v %v", card, err)
+			if err != nil || (card.Command != nil) != tc.normalized || (card.ChannelDisclosure != nil) != tc.normalized ||
+				!card.GuardianEligible() || len(card.Choices) != 2 || card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" {
+				t.Fatalf("incorrect command normalization or native options: %+v %v", card, err)
 			}
-			if !tc.eligible && !strings.Contains(card.Details, "fixture-tool") {
+			if !strings.Contains(card.Details, "fixture-tool") {
 				t.Fatal("user lost the original permission payload")
 			}
 		})
@@ -266,10 +327,10 @@ func TestAGY160CommandWithoutSandboxMarker(t *testing.T) {
 	if err := json.Unmarshal(raw, &in); err != nil {
 		t.Fatal(err)
 	}
-	card, _, err := stablePermissionCard(in, raw, "/fixture", Antigravity)
+	card, err := stablePermissionCard(in, raw, "/fixture", Antigravity)
 	card.Owner = "task"
-	if err != nil || !card.GuardianEligible() || card.Command == nil || card.Command.Line != "printf bot_probe" {
-		t.Fatal("fully represented command classified user-only", err)
+	if err != nil || !card.GuardianEligible() || card.Command == nil || card.Command.Line != "printf bot_probe" || !strings.Contains(card.Details, "printf bot_probe") {
+		t.Fatal("fully represented command classified user-only or lost payload", err)
 	}
 	encoded, _ := json.Marshal(card.Command)
 	if !strings.Contains(string(encoded), `"bypassSandbox":null`) {

@@ -24,7 +24,6 @@ func (a *Application) WorkerApprovals() []api.Approval {
 		v := native
 		v.NativeID, v.ChannelDisclosure = "", nil
 		if native.Command != nil {
-			v.Action = "execute"
 			command := *native.Command
 			if command.BypassSandbox != nil {
 				command.BypassSandbox = new(*command.BypassSandbox)
@@ -34,10 +33,7 @@ func (a *Application) WorkerApprovals() []api.Approval {
 			}
 			v.Command = &command
 		}
-		// ACP stores the original envelope in the desktop disclosure only.
-		v.Sections = slices.DeleteFunc(slices.Clone(native.Sections), func(section api.ApprovalSection) bool {
-			return section.TitleKey == "chat.approvalDetails"
-		})
+		v.Sections = slices.Clone(native.Sections)
 		v.Choices = slices.Clone(native.Choices)
 		v.Questions = slices.Clone(native.Questions)
 		for i := range v.Questions {
