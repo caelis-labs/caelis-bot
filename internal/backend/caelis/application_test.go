@@ -200,7 +200,7 @@ type legacyInstructionConfiguration struct {
 	Profile legacyInstructionProfile `json:"profile"`
 }
 
-func TestResidentCreateAndRebindOmitRetiredInstructions(t *testing.T) {
+func TestResidentCreateAndReconnectOmitRetiredInstructions(t *testing.T) {
 	const sid = "new-resident"
 	var saved wire.SessionProfile
 	historical := legacyInstructionProfile{SessionProfile: &saved, Instructions: "legacy profile value"}
@@ -283,7 +283,7 @@ func TestResidentCreateAndRebindOmitRetiredInstructions(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if creates != 1 || rebinds != 1 || s.state.Session.SessionId != sid || !slices.Equal(saved.SkillRoots, tools.BuiltinSkillRoots) {
-		t.Fatalf("real discovery change did not rebind exactly once: creates=%d rebinds=%d", creates, rebinds)
+	if creates != 1 || rebinds != 0 || s.state.Session.SessionId != sid || !slices.Equal(s.profile.SkillRoots, tools.BuiltinSkillRoots) {
+		t.Fatalf("reconnect implicitly rebound capability configuration: creates=%d rebinds=%d", creates, rebinds)
 	}
 }
