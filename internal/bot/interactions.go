@@ -150,7 +150,13 @@ func approvalGuidance(a api.Approval) string {
 		}
 		return "Approval request closed. Use the recorded resolution. Verify execution separately from the Worker result."
 	case "pending":
-		return "Read the original Runtime request and choose only one of its offered options. Ask the user in ordinary conversation when the request needs more context."
+		guidance := "Read the original Runtime request and choose only one of its offered options. Ask the user in ordinary conversation when the request needs more context."
+		for _, choice := range a.Choices {
+			if choice.Scope == "session" || choice.Scope == "conversation" || choice.Scope == "allow_session" {
+				return guidance + " Preserve the Runtime-provided session scope."
+			}
+		}
+		return guidance
 	case "unknown", "sending", "dispatching":
 		return "Decision unconfirmed. Keep the original receipt and do not repeat the decision."
 	}

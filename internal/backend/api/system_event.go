@@ -81,7 +81,7 @@ func (m SystemMessage) Body() string {
 			if m.Source == SystemWorkerQuestion {
 				kind = "question"
 			}
-			return fmt.Sprintf("Pending Worker %s %s (task %s). Read the original Runtime request through interactions and use only its offered options. Ask the user in ordinary conversation when context is missing. Do not present the Worker approval card.", kind, i.Handle, i.Task)
+			return fmt.Sprintf("Pending Worker %s %s (task %s). Read the Runtime request, use its offered options, ask the user if context is missing, and do not present the card.", kind, i.Handle, i.Task)
 		}
 	case SystemCommandResult:
 		if c := m.Command; c != nil {
