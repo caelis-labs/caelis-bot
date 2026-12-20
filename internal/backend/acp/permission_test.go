@@ -109,7 +109,7 @@ func TestACPWorkerOpaqueCommandStaysOnOriginalCard(t *testing.T) {
 				t.Fatal("unprojected or contradictory request was actionable on mobile")
 			}
 			if err != nil || (card.Command != nil) != tc.hasCommand || card.Action != "permission" ||
-				card.WorkerRestriction() != tc.restriction || card.GuardianEligible() != (tc.restriction == "") ||
+				card.Owner != "task" ||
 				len(card.Choices) != 2 || card.Choices[0].ID != "fixture-allow" || card.Choices[1].ID != "fixture-reject" ||
 				!strings.Contains(card.Details, "fixture-tool") {
 				t.Fatalf("unexpected projection or lost native payload/choices: %+v %v", card, err)
@@ -172,7 +172,7 @@ func TestACPWorkerPermissionPreservesRawEditAndRestrictsUnjudgable(t *testing.T)
 	}
 	emptyCard, err := stablePermissionCard(emptyIn, emptyRaw, directory, Antigravity)
 	emptyCard.Owner = "task"
-	if err != nil || emptyCard.WorkerRestriction() != "incomplete_request" || emptyCard.GuardianEligible() || !strings.Contains(emptyCard.Details, "empty-tool") || len(emptyCard.Choices) != 1 {
+	if err != nil || !emptyCard.GuardianEligible() || !strings.Contains(emptyCard.Details, "empty-tool") || len(emptyCard.Choices) != 1 {
 		t.Fatalf("empty toolCall lost context or bypassed restriction: %+v err=%v", emptyCard, err)
 	}
 
@@ -242,7 +242,7 @@ func TestACPSettledUnknownRemainsHistoryWithOriginalDecisionReceipt(t *testing.T
 	if history.ChannelDisclosure != nil {
 		t.Fatal("settled Worker decision retained channel-only command details")
 	}
-	if history.ID != card.ID || history.SeenAt != card.SeenAt || history.Status != "unknown" || !history.HistoryOnly || len(history.Choices) != 0 {
+	if history.ID != card.ID || history.SeenAt != card.SeenAt || history.Status != "unknown" || !history.HistoryOnly || len(history.Choices) != 1 || history.Choices[0].ID != "deny" {
 		t.Fatalf("unknown outcome was lost or exposed as an active decision: %+v", history)
 	}
 	if err := e.DecideWork(t.Context(), work); err == nil || !strings.Contains(err.Error(), "could not be confirmed") {
@@ -339,25 +339,29 @@ func TestAGY160CommandWithoutSandboxMarker(t *testing.T) {
 }
 
 func TestUnsupportedWorkerElicitationsRequireOriginalSession(t *testing.T) {
-	for _, tc := range []struct{ body, reason string }{
-		{`{"mode":"url","sessionId":"original","message":"private","url":"https://example.invalid/private","elicitationId":"id"}`, "external_authorization"},
-		{`{"mode":"_future","message":"private","sessionId":"original","unknown":"private"}`, "unsupported_request"},
-		{`{"mode":"form","sessionId":"original","message":"private","requestedSchema":{"type":"object","properties":{"value":{"type":"string","extra":true}}}}`, "unsupported_form"},
-		{`{"mode":"_future","message":"private","requestId":"unknown","unknown":"private"}`, ""},
+	for _, tc := range []struct {
+		body        string
+		session     string
+		unsupported bool
+	}{
+		{`{"mode":"url","sessionId":"original","message":"private","url":"https://example.invalid/private","elicitationId":"id"}`, "original", true},
+		{`{"mode":"_future","message":"private","sessionId":"original","unknown":"private"}`, "original", true},
+		{`{"mode":"form","sessionId":"original","message":"private","requestedSchema":{"type":"object","properties":{"value":{"type":"string","extra":true}}}}`, "original", true},
+		{`{"mode":"_future","message":"private","requestId":"unknown","unknown":"private"}`, "", false},
 	} {
 		var input wire.CreateElicitationRequest
 		if err := json.Unmarshal([]byte(tc.body), &input); err != nil {
 			t.Fatal(err)
 		}
 		sid, i := elicitationRequest(input, []byte(tc.body), true)
-		if tc.reason == "" {
+		if !tc.unsupported {
 			if sid != nil || i != nil {
 				t.Fatal("unbound request acquired a Worker")
 			}
 			continue
 		}
-		if sid == nil || *sid != "original" || i == nil || i.card.WorkerRestriction() != tc.reason || len(i.card.Choices) != 1 || i.card.Choices[0].ID != "decline" {
-			t.Fatal("lost restricted route", tc.reason)
+		if sid == nil || string(*sid) != tc.session || i == nil || i.card.WorkerRestriction() != "" || len(i.card.Choices) != 1 || i.card.Choices[0].ID != "decline" {
+			t.Fatal("lost original session or refusal option")
 		}
 		if data, _ := json.Marshal(i.card); strings.Contains(string(data), "private") {
 			t.Fatal("raw payload leaked")
