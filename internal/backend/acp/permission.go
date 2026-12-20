@@ -30,11 +30,6 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 		}
 		ids[opt.OptionId] = true
 		card.Choices = append(card.Choices, permissionChoice(string(opt.OptionId), opt.Name, string(opt.Kind)))
-		switch opt.Kind {
-		case wire.PermissionOptionKindAllowOnce, wire.PermissionOptionKindAllowAlways, wire.PermissionOptionKindRejectOnce, wire.PermissionOptionKindRejectAlways:
-		default:
-			card.UserOnlyReason = "unsupported_request"
-		}
 		if knownOptions && protocoljson.Object(options[i], "optionId", "kind", "name") == nil {
 			knownOptions = false
 		}
@@ -44,9 +39,6 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 		return api.Approval{}, wire.NewInvalidParams(nil)
 	}
 	tool := in.ToolCall
-	if !toolCallHasContext(tool) && card.UserOnlyReason == "" {
-		card.UserOnlyReason = "incomplete_request"
-	}
 	common := []string{"kind", "name", "title", "status", "toolCallId"}
 	commandKeys := append(slices.Clone(common), "rawInput")
 	fields := protocoljson.Object(envelope["toolCall"], commandKeys...)
@@ -65,13 +57,6 @@ func stablePermissionCard(in wire.RequestPermissionRequest, raw json.RawMessage,
 		}
 	}
 	return card, nil
-}
-
-func toolCallHasContext(tool wire.ToolCallUpdate) bool {
-	return (tool.Title != nil && strings.TrimSpace(*tool.Title) != "") ||
-		(tool.Name != nil && strings.TrimSpace(*tool.Name) != "") ||
-		(tool.Kind != nil && strings.TrimSpace(string(*tool.Kind)) != "") ||
-		tool.RawInput != nil || len(tool.Locations) > 0 || len(tool.Content) > 0
 }
 
 func shellPermission(tool wire.ToolCallUpdate, fields map[string]json.RawMessage, directory string) *api.ApprovalCommand {

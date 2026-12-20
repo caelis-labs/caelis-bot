@@ -13,9 +13,6 @@ import (
 func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 	out := api.Approval{Status: "pending", Choices: []api.Choice{}}
 	sensitive, opaque := approvalInputPresence(a.Permission)
-	if sensitive || a.Subject != nil && (value(a.Subject.SensitiveInput) || subjectHasSensitiveField(a.Subject)) {
-		out.UserOnlyReason = "sensitive"
-	}
 	if a.Subject != nil {
 		subject := approvalDisplaySubject(a.Subject)
 		out.Title = approvalFieldText(subject.Title)
@@ -45,13 +42,6 @@ func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 			Subject *wire.ApprovalSubject `json:"subject"`
 		}{subject}, "", "  ")
 		out.Details = string(details)
-		if out.UserOnlyReason == "" {
-			if opaque || value(a.Subject.OpaqueInput) || subjectHasOpaqueField(a.Subject) {
-				out.UserOnlyReason = "opaque_request"
-			} else if out.ChannelDisclosure == nil {
-				out.UserOnlyReason = "incomplete_request"
-			}
-		}
 	} else {
 		if !sensitive && !opaque {
 			out.Title, out.Description = permissionTitle(p), permissionDescription(p)
@@ -61,7 +51,8 @@ func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 		knownLegacy := json.Unmarshal(p.ToolCall.RawInput, &legacyInput) == nil && legacyInput != nil && len(p.Options) != 0
 		if knownLegacy && !sensitive && !opaque {
 			// Preserve the already supported, unmarked legacy tool display. It
-			// does not make opaque requests eligible for Agent decisions.
+			// Keep opaque requests in the original Runtime projection. The Bot
+			// decides whether more context is needed.
 			details, _ := json.MarshalIndent(p.ToolCall.RawInput, "", "  ")
 			out.Details = string(details)
 		} else {
@@ -74,9 +65,6 @@ func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 				OpaqueInput    bool   `json:"opaque_input,omitempty"`
 			}{"opaque", sensitive, opaque}, "", "  ")
 			out.Details = string(details)
-		}
-		if out.UserOnlyReason == "" {
-			out.UserOnlyReason = "opaque_request"
 		}
 	}
 	if out.Title == "" {

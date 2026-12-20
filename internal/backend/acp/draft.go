@@ -499,11 +499,6 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 		}
 		ids[option.OptionId] = true
 		choice := permissionChoice(string(option.OptionId), option.Name, string(option.Kind))
-		switch option.Kind {
-		case v2.PermissionOptionKindAllowOnce, v2.PermissionOptionKindAllowAlways, v2.PermissionOptionKindRejectOnce, v2.PermissionOptionKindRejectAlways:
-		default:
-			card.UserOnlyReason = "unsupported_request"
-		}
 		known = known && protocoljson.Object(options[i], "optionId", "kind", "name") != nil
 		card.Choices = append(card.Choices, choice)
 	}
@@ -512,9 +507,6 @@ func (d draftClient) RequestPermission(ctx context.Context, in v2.RequestPermiss
 		return v2.RequestPermissionResponse{}, wire.NewInvalidParams(nil)
 	}
 	card.Details = original
-	if strings.TrimSpace(card.Title) == "" && strings.TrimSpace(card.Description) == "" && in.Subject == nil && card.UserOnlyReason == "" {
-		card.UserOnlyReason = "incomplete_request"
-	}
 	if known && strings.TrimSpace(card.Title) != "" {
 		card.ChannelDisclosure = draftPermissionDisclosure(in.Subject, fields["subject"])
 	}
