@@ -52,4 +52,4 @@ make run
 
 ## 许可
 
-代码：[MITNC-1.0](LICENSE)。`MITNC-1.0` 是源码可用（source-available）许可证，不属于 OSI 认可的开源许可证。[Caelis 角色与品牌授权](ASSET-LICENSE.md) · [鲸鱼娘署名与 CC BY-NC-SA 4.0 授权](art/whale-girl/LICENSE.md) · [角色制作工程](art/README.md)。纸飞机、回退模型、随包 Caelis 协议快照（`protocol/caelis/LICENSE`）、Desktop World 及其他依赖保留各自许可与随包声明（含 [Apache License, Version 2.0](ASSET-LICENSE.md#apache-license-version-20) 全文）。
+Caelis Bot 自有代码、项目自有角色资产（含 Caelis、纸飞机、回退模型）、制作脚本与随仓库发布的自有内容统一使用 [MITNC-1.0](LICENSE)。`MITNC-1.0` 是源码可用（source-available）许可证，不属于 OSI 认可的开源许可证。例外：[鲸鱼娘署名与 CC BY-NC-SA 4.0 授权](art/whale-girl/LICENSE.md) · [第三方组件声明与 Apache-2.0 全文](ASSET-LICENSE.md) · [随包 Caelis 协议快照](protocol/caelis/LICENSE) · [角色制作工程](art/README.md)；Desktop World 及其他外部插件/依赖保留各自原始许可与随包声明。

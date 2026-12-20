@@ -131,142 +131,142 @@
   "files": [
     {
       "path": "frontend/public/models/caelis-garden-outfit-v3.glb",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "3d57095a5e101b9397d03bbe3496a9586b184cdd4f0022a07196e7ee6a402e90"
     },
     {
       "path": "frontend/public/models/caelis-star-witch-v1.glb",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "24ab6aa93ddfb97a1633ed5b8ee620931b1767da6a76196283966c7029bba7d2"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/poster.png",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "47d7e5d9115adf562b0c14baf985d2b88394afd7a48c4d27d796ecbce35c9720"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/companion.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "c6804f6bf2641a882b70e8328c637d7a437b9ef1f7a11adcf514c2979b8ae436"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/think.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "adaca1bfc7b7fe6bb8b9cd078fead9e107973b989d3f393bdd0552fb21410f05"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/scan.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "14d1d83f69547ac1cea5667b1b840fbf4be8748f47c2061412d2b37e66254b73"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/focus.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "6f7141f0d45dcfe62f05001a97f8188fa79eb11dd580e54eb03fec58d32cafd2"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/waiting.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "2288cc506dbb806ac1797f2b47b69382f4713658c84f9223c43369e6cf51c770"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/listen.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "7dc6bd750f5dced7d57256b02caa207f76f3bd56090293294a74b6d42661f69a"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/delight.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "168febef17ad1e87dc26abd1a48c034b6adcd0c5bf86c5a293305d4165621560"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/dreaming.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "deafc94f54213a8f91ec941263b670a8fc4d33ab8ccb47ab8c69aa00c85fd997"
     },
     {
       "path": "frontend/public/models/stick.glb",
-      "license": "Apache-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "5b443c2e6c850426a6bbc09f9960b8bb5dc51ebeccfbefe1f560ba4708022ede"
     },
     {
       "path": "frontend/public/models/xiaoai-paper-plane.glb",
-      "license": "Apache-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "c6cdf0a8a8ba2e57724963736e839cae37caadb792aaf009e5ffb5ce0fc53cbf"
     },
     {
       "path": "frontend/public/models/caelis-SOURCES.md",
-      "license": "LicenseRef-Caelis-Character-2.0",
-      "sha256": "c5ffcf7a731c9de2e7123c1829a8c85048109cbe41bdfe5ae1f8a92630584754"
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "373aaf5b1cff78b9e0870c61ae8379bb538f7464ad5a91b57ecbade2d4537fe3"
     },
     {
       "path": "frontend/public/icons/caelis-avatar.png",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "fb58aa27dc9e9483d95ceb9b5b782feaa792142a016a3e2ea159de5fd4fcbca8"
     },
     {
       "path": "internal/desktop/assets/app-icon.png",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "cf3f94de346939273850dd6b6da7950fb6451a65b3b0bd7d25aed39a068b90df"
     },
     {
       "path": "internal/desktop/assets/status-icon.png",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "2000c3fdb0dda5948f2e7fb16f39a64f15b93f3b226855ff0693ea581d719be9"
     },
     {
       "path": "resources/macos/CaelisBot.icns",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "8d9400e39cd4a2cee647e53e5f8cf3afa3c4676a0fce5fa82978ce2555ac138c"
     },
     {
       "path": "frontend/assets/caelis-avatar-v1.svg",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "212f7cf89ba7afd64aab50519d5fe1d4b20be67c43336e3a72946340808c215c"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/companion.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "c1ac28ca3d8bc032d469c4614c355462c07e2207d5d0ded2503fe9bd171ffb6e"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/delight.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "d6281a8bacbd8f6262dc1f2b8f765ff9c7d7bb10604bc89dce9b35ddbb918003"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/dreaming.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "2cc93bbb87649510d8061ae749346806efd81beb6f3c41d5315bbb83f0dadc3b"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/focus.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "648d84a26118f81194084e43188ca5840bf1d2154a9a0def1b22d34b8c20ddd4"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/listen.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "90b12835a0f3191169e2df7d4d4c008f944417a42b376e5d2273649812bb7c29"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/poster.png",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "cc20430dff7a8078570560bccab4e30ca6d1079faf937d9bfba9a6111668e236"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/scan.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "d63617c2d90e53ae5eb05c3021d3df5cf42d123639c25537310fd1a5af984e96"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/think.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "7faf2a03e52bd9a39208970ec19e4bab69af78aeed324f16bdc13b0a7b17c574"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v3/waiting.webp",
-      "license": "LicenseRef-Caelis-Character-2.0",
+      "license": "LicenseRef-MITNC-1.0",
       "sha256": "0f60a77377bde553e7394f92e2c4975c15d81715ef9f9cc1cdc9ff57dfd245a5"
     },
     {

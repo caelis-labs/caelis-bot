@@ -103,7 +103,22 @@ test('basic built-in variants require a licensed local avatar and distribution n
  assert.throws(invalid((_,v)=>{delete v.notice;}));
  assert.throws(invalid((_,v)=>{v.avatar='https://example.invalid/avatar.png';}));
  assert.throws(invalid((m,v)=>{m.files.find(f=>f.path===v.avatar).license='Apache-2.0';}));
+ assert.throws(invalid((m,v)=>{m.files.find(f=>f.path===v.avatar).license='LicenseRef-MITNC-1.0';}));
  assert.throws(invalid((_,v)=>{v.capabilities.push('hands-v1');}));
+});
+
+test('shipped project-owned assets use MITNC-1.0 while Whale Girl stays CC-BY-NC-SA-4.0 and legacy licenses remain readable',()=>{
+ const shipped=readManifest();
+ for(const f of shipped.files){
+  if(f.path.includes('whale-girl')) assert.equal(f.license,'CC-BY-NC-SA-4.0',f.path);
+  else assert.equal(f.license,'LicenseRef-MITNC-1.0',f.path);
+ }
+ const legacy=readManifest();
+ for(const f of legacy.files){
+  if(f.path.endsWith('stick.glb')||f.path.endsWith('xiaoai-paper-plane.glb')) f.license='Apache-2.0';
+  else if(!f.path.includes('whale-girl')) f.license='LicenseRef-Caelis-Character-2.0';
+ }
+ assert.equal(validateManifest(legacy),legacy);
 });
 
 test('v5 validates presentation and visibility while v4 manifests retain their original contract',()=>{

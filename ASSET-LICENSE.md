@@ -1,27 +1,38 @@
-# Caelis Character Asset License 2.0
+# Asset and Third-Party Notices
 
-Copyright © 2026 Caelis Bot contributors, to the extent of their respective rights.
+Starting with the next release after `v0.38.3`, Caelis Bot's own application
+code, authoring scripts, project-owned character assets, and bundled own
+content are unified under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
+(`LicenseRef-MITNC-1.0`). No separate license applies to project-owned character
+assets. This covers the Caelis character source in `art/caelis/`, the branding
+masters in `art/brand/`, the Caelis FK skeleton, the Caelis models, portraits,
+avatars and branding listed in `resources/character-pack.json`, the stick
+fallback (`frontend/public/models/stick.glb`), and the paper plane
+(`frontend/public/models/xiaoai-paper-plane.glb` / `art/props/paper-plane.blend`).
 
-License identifier: `LicenseRef-Caelis-Character-2.0`.
+Releases through `v0.38.3` remain under the [Apache License, Version 2.0](#apache-license-version-20),
+reproduced below (and prior character grants under `LicenseRef-Caelis-Character-2.0`
+remain effective for those releases). The project license grants only rights
+controlled by Caelis Bot contributors; it does not alter underlying design
+lineage or third-party rights.
 
-The terms of the [Apache License, Version 2.0](#apache-license-version-20), reproduced below,
-apply to the covered character assets, with one additional condition:
+## Third-party exceptions
 
-**Commercial use of these assets or their derivatives requires prior authorization
-from the relevant rights holder.** For commercial authorization for the project's
-own contributions, contact the Caelis Bot maintainers.
+The following assets and components are **not** licensed under `MITNC-1.0` and
+retain their original licenses and attributions:
 
-This grant covers the Caelis character source in `art/caelis/`, the branding masters in `art/brand/`, the Caelis FK
-skeleton, and the model, portraits, avatars and branding identified with this
-license in `resources/character-pack.json`. It includes noncommercial modification
-and redistribution of source and finished assets, individually or with other works.
-Third-party rights remain with their holders. Existing grants remain effective.
-
-Starting with the next release after `v0.38.3`, application code and authoring
-scripts are licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
-(`LicenseRef-MITNC-1.0`); releases through `v0.38.3` remain under the Apache
-License, Version 2.0. The paper plane and the stick fallback remain under the
-[Apache License, Version 2.0](#apache-license-version-20). Whale Girl is a fan adaptation by Caelis Bot contributors, based on the concept by 上善无形 and the refinement by ZipZipPipe. Its model, costume and rendered portrait are distributed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/). See [full attribution](art/whale-girl/LICENSE.md).
+- **Whale Girl (鲸鱼娘)**: unofficial fan adaptation by Caelis Bot contributors,
+  based on the concept by 上善无形 and the refinement by ZipZipPipe. Its model,
+  costume, rendered portrait, editable Blender model, and viewer reference crop
+  are distributed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+  See [full attribution](art/whale-girl/LICENSE.md) and
+  [distribution notice](frontend/public/models/whale-girl-SOURCES.md).
+- **Third-party runtime, rendering, font, protocol, and plugin notices**:
+  product marks, JavaScript runtime dependencies (including Google pprof under
+  Apache-2.0), chat rendering libraries, KaTeX fonts (OFL-1.1), the bundled
+  Caelis protocol snapshot (`protocol/caelis/LICENSE`), and external plugins or
+  dependencies remain under their respective licenses reproduced below or
+  bundled alongside them.
 
 ## Model picker product marks
 
@@ -394,8 +405,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 
 ## Apache License, Version 2.0
 
-Preserved here for `LicenseRef-Caelis-Character-2.0`, the paper plane, the
-stick fallback, Google pprof, and historical releases through `v0.38.3`.
+Preserved here for Google pprof and historical releases through `v0.38.3`
+(including prior `LicenseRef-Caelis-Character-2.0` grants).
 
 ```text
                                  Apache License
