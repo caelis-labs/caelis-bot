@@ -45,6 +45,9 @@ func (m *Manager) TaskPreviews() []api.TaskPreview {
 			status = state.Task.Status
 			outcome = state.Task.Outcome
 		}
+		if status == "pending" && (outcome == "unknown" || outcome == "unconfirmed") {
+			status = "unknown"
+		}
 		// Native memory can lead persistence. Apply the same default visibility
 		// rule here so a failed new generation cannot briefly repin itself.
 		if watchFailure(status, outcome) && !r.Locked && !r.ExplicitPin {

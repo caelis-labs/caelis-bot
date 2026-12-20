@@ -86,8 +86,15 @@ func (m *Manager) activeLocked() int {
 			n++
 			continue
 		}
+		if r.Activity == api.WorkActivityOwnerUnavailable {
+			continue
+		}
 		switch r.View.Status {
-		case "working", "running", "sending", "pending", "stopping", "interrupting", "awaiting_approval", "waiting_approval":
+		case "pending":
+			if r.View.Outcome != "unknown" && r.View.Outcome != "unconfirmed" {
+				n++
+			}
+		case "working", "running", "sending", "stopping", "interrupting", "awaiting_approval", "waiting_approval":
 			n++
 		}
 	}

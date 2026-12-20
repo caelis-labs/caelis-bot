@@ -48,6 +48,7 @@ type worker struct {
 	Start       *workerStart        `json:"start,omitempty"`
 	Submission  *workerSubmission   `json:"submission,omitempty"`
 	Activity    string              `json:"-"`
+	Unconfirmed bool                `json:"-"`
 }
 
 func (s *Session) workerOperationLocked(operation journal) bool {
@@ -171,6 +172,17 @@ func retainWorkerLifecycle(next, prior *view) {
 }
 
 func (s *Session) workerViewLocked(w worker) api.Task {
+	out := s.rawWorkerViewLocked(w)
+	// Stale cached run flags cannot keep presenting an active status after
+	// disconnect, stream loss, or a failed original-owner read. Preserve the
+	// receipt outcome and underlying view evidence for recovery.
+	if (!s.connected || w.Unconfirmed) && (out.Status == "working" || out.Status == "running" || out.Status == "pending") {
+		out.Status = "unknown"
+	}
+	return out
+}
+
+func (s *Session) rawWorkerViewLocked(w worker) api.Task {
 	out := w.Task
 	if out.ModelSelector == "" && out.Execution == nil {
 		out.ModelSelector = w.Binding.Profile.Model
@@ -651,15 +663,11 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		}
 		var state wire.SessionState
 		if err := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &state, "", ""); err != nil {
-			s.mu.Lock()
-			if current, ok := s.state.Workers[id]; ok && s.client == c && s.generation == generation && sameWorkerOwner(w, current) {
-				current.Activity = ""
-				s.state.Workers[id] = current
-			}
-			s.mu.Unlock()
+			s.markWorkerUnconfirmed(id, w, c, generation)
 			return projected, err
 		}
 		if state.SessionId != sid {
+			s.markWorkerUnconfirmed(id, w, c, generation)
 			return projected, errors.New("original worker state mismatch")
 		}
 		if state.Run.Active == nil && !nativeRunActive(state) {
@@ -673,9 +681,11 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 				// The agent status endpoint samples the exact Session's live
 				// controller and active-turn registry independently of history.
 				if !w.Native || !nativeWorkerInactive(ctx, c, sid) {
+					s.markWorkerUnconfirmed(id, w, c, generation)
 					return projected, errors.New("original worker activity unconfirmed")
 				}
 			default:
+				s.markWorkerUnconfirmed(id, w, c, generation)
 				return projected, errors.New("original worker activity unconfirmed")
 			}
 		}
@@ -701,7 +711,9 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		// publishing a fresh idle/finish proof for this owner.
 		if err := ctx.Err(); err != nil {
 			current.Activity = ""
+			current.Unconfirmed = true
 			s.state.Workers[id] = current
+			s.bumpLocked()
 			return s.workerViewLocked(current), err
 		}
 		if s.workerViewLocked(current).Status != projected.Status || p != before || p != nil && (p.Observed != observed || !bytes.Equal(currentState, previous)) {
@@ -720,6 +732,7 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		observeStateHead(p, state.Run)
 		p.State = state
 		p.Observed++
+		current.Unconfirmed = false
 		current.Activity = "idle"
 		if nativeRunActive(state) {
 			current.Activity = "active"
@@ -1057,12 +1070,7 @@ func (s *Session) refreshWorker(ctx context.Context, c *client, id string) error
 		if errors.Is(e, errObservationYielded) {
 			return e
 		}
-		s.mu.Lock()
-		if current, ok := s.state.Workers[id]; ok && s.client == c && s.generation == generation && sameWorkerOwner(w, current) {
-			current.Activity = ""
-			s.state.Workers[id] = current
-		}
-		s.mu.Unlock()
+		s.markWorkerUnconfirmed(id, w, c, generation)
 		return e
 	}
 	if v.SessionId != sid {
@@ -1095,6 +1103,7 @@ func (s *Session) refreshWorker(ctx context.Context, c *client, id string) error
 		if idle && ctx.Err() == nil {
 			current := s.state.Workers[id]
 			current.Activity = "idle"
+			current.Unconfirmed = false
 			s.state.Workers[id] = current
 		}
 		p.State.Approval = approval
@@ -1135,11 +1144,27 @@ func (s *Session) observeWorkerActivityLocked(sid string, state wire.SessionStat
 			continue
 		}
 		w.Activity = ""
-		if nativeRunActive(state) {
-			w.Activity = "active"
-		} else if state.Run.Active != nil {
-			w.Activity = "idle"
+		if state.SessionId == "" {
+			w.Unconfirmed = true
+		} else {
+			w.Unconfirmed = false
+			if nativeRunActive(state) {
+				w.Activity = "active"
+			} else if state.Run.Active != nil {
+				w.Activity = "idle"
+			}
 		}
 		s.state.Workers[id] = w
 	}
+}
+
+func (s *Session) markWorkerUnconfirmed(id string, w worker, c *client, generation uint64) {
+	s.mu.Lock()
+	if current, ok := s.state.Workers[id]; ok && s.client == c && s.generation == generation && sameWorkerOwner(w, current) {
+		current.Activity = ""
+		current.Unconfirmed = true
+		s.state.Workers[id] = current
+		s.bumpLocked()
+	}
+	s.mu.Unlock()
 }

@@ -20,7 +20,7 @@ function statusLabel(status:string):MessageKey {
   if (approval(status)) return 'native.taskApproval';
   switch (status) {
     case 'completed': return 'native.taskFinished';
-    case 'unknown': return 'native.taskUnknown';
+    case 'unknown': case 'unconfirmed': return 'native.taskUnknown';
     case 'unavailable': return 'native.taskUnavailable';
     case 'failed': return 'native.taskFailed';
     case 'interrupted': return 'native.taskInterrupted';
