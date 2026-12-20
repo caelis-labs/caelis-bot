@@ -44,4 +44,6 @@ make run
 
 ## License
 
-Code: [MITNC-1.0](LICENSE). `MITNC-1.0` is a source-available license, not OSI-approved open source. [Caelis character and branding license](ASSET-LICENSE.md) · [Whale Girl attribution and CC BY-NC-SA 4.0](art/whale-girl/LICENSE.md) · [Character studio](art/README.md). The paper plane, stick fallback, bundled Caelis protocol snapshot (`protocol/caelis/LICENSE`), Desktop World, and other dependencies retain their own licenses and bundled notices (including the embedded [Apache License, Version 2.0](ASSET-LICENSE.md#apache-license-version-20)).
+This project is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
+
+MITNC-1.0 is source-available and is not an OSI-approved open source license.
