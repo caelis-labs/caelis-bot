@@ -842,14 +842,18 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	// Until the task ledger is durable, failures are pre-dispatch. Release only
 	// explicit reservations; legacy and unknown execution owners stay bound.
 	ledgerWritten := false
+	createdWorkspace := ""
 	defer func() {
 		if !ledgerWritten {
+			if createdWorkspace != "" {
+				_ = os.Remove(createdWorkspace)
+			}
 			if rollback, ok := m.work.(api.WorkPreparationRollback); ok {
 				err = errors.Join(err, workerAction(m, in.Machine, func() error { return rollback.ReleaseWorkPreparation(id) }))
 			}
 		}
 	}()
-	workspace := filepath.Join(m.root, id)
+	workspace := ""
 	if in.Machine != "" {
 		p, ok := m.work.(api.RemoteWorkspaceRuntime)
 		if !ok {
@@ -863,6 +867,9 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 				return api.Task{Outcome: "rejected"}, err
 			}
 			return m.rejectStartBeforeDispatch(in.RequestID, "workspace_preparation_failed", err)
+		}
+		if strings.TrimSpace(workspace) == "" {
+			return m.rejectStartBeforeDispatch(in.RequestID, "workspace_preparation_failed", errors.New("remote workspace preparation returned empty directory"))
 		}
 		if router, ok := m.work.(api.WorkRouter); ok {
 			runtime, err = router.BindWork(ctx, in, id, "")
@@ -886,7 +893,21 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	if m.paused {
 		return m.rejectStartBeforeDispatch(in.RequestID, "updater_paused", errors.New(m.text("host.installingUpdateRetryLater")))
 	}
-	nativeStart := api.WorkStart{TaskStart: in, ID: id, Workspace: workspace}
+	if in.Machine == "" && in.Workspace == "" {
+		prepared, err := prepareWorkspace(m.root, id, m.currentLocale())
+		if err != nil {
+			return m.rejectStartBeforeDispatch(in.RequestID, "workspace_preparation_failed", err)
+		}
+		createdWorkspace = prepared
+		resolved, err := api.ResolveTaskWorkspace(prepared)
+		if err != nil {
+			return m.rejectStartBeforeDispatch(in.RequestID, "workspace_preparation_failed", err)
+		}
+		workspace = resolved
+	}
+	dispatchIn := in
+	dispatchIn.Workspace = workspace
+	nativeStart := api.WorkStart{TaskStart: dispatchIn, ID: id, Workspace: workspace}
 	nativeIntent := nativeStart
 	nativeIntent.Machine = ""
 	m.mu.Lock()
@@ -911,28 +932,6 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 	// Publish the durable pin even if native admission later becomes uncertain.
 	ledgerWritten = true
 	defer m.notifyWatchlist()
-	if in.Workspace == "" && in.Machine == "" {
-		workspace, e = prepareWorkspace(m.root, id, m.currentLocale())
-	}
-	if e != nil {
-		m.mu.Lock()
-		r.View.Status = "failed"
-		r.View.Outcome = "rejected"
-		rollback := r.applyInputReceipt(api.WorkOperation{WorkOperationQuery: r.Operations[in.RequestID], Outcome: "rejected", Rejection: "workspace_preparation_failed"})
-		r.LastActivityAt = max(r.LastActivityAt, m.now().UnixMilli())
-		delete(r.InputPaths, in.RequestID)
-		delete(r.InputReferences, in.RequestID)
-		saveErr := m.write()
-		if saveErr != nil {
-			if rollback != nil {
-				rollback()
-			}
-			m.fileStorageUncertain = true
-		}
-		v := r.View
-		m.mu.Unlock()
-		return v, &api.WorkMessageRejection{Code: "workspace_preparation_failed", Cause: errors.Join(e, saveErr)}
-	}
 	m.markInflight(id, true)
 	defer func() {
 		m.markInflight(id, false)

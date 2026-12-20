@@ -72,15 +72,11 @@ func TestWorkspaceRejectedWithoutNativeBindingDoesNotOccupyDock(t *testing.T) {
 		t.Fatal(err)
 	}
 	v, err := m.StartTask(t.Context(), input("rejected-before-native"))
-	if err == nil || v.Status != "failed" || v.Outcome != "rejected" {
+	if err == nil || v.Outcome != "rejected" {
 		t.Fatal(v, err)
 	}
-	if len(m.TaskPreviews()) != 0 || f.starts != 0 || len(f.states) != 0 || f.opened != "" {
-		t.Fatal("no-native failure left a dock card")
-	}
-	r := m.state.Records[v.ID]
-	if r == nil || len(r.Operations) != 1 || r.Execution != "" {
-		t.Fatal("original no-native receipt lost")
+	if len(m.TaskPreviews()) != 0 || f.starts != 0 || len(f.states) != 0 || f.opened != "" || len(m.state.Records) != 0 {
+		t.Fatal("pre-dispatch workspace failure left a dock card or record")
 	}
 	if _, err = Open(m.path, m.root, "codex", f, f, f.Snapshot); err != nil {
 		t.Fatal(err)

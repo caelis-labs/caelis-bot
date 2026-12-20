@@ -387,3 +387,25 @@ func TestPeerCarriesFailureAndOriginalStopFacts(t *testing.T) {
 		t.Fatal("peer read lost failure", read, err)
 	}
 }
+
+func TestPeerPrepareResolvesPreparedWorkspaceAndRejectsInvalidPath(t *testing.T) {
+	server, httpServer, _ := peerFixture(t)
+	connection := pairFixture(t, server, httpServer, "workspace-source")
+	prepared, err := Call(t.Context(), connection, Request{Action: "prepare", ID: "task-remote-dir"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	actual, err := filepath.EvalSymlinks(prepared.Task.Workspace)
+	if err != nil || prepared.Task.Workspace != actual {
+		t.Fatalf("remote prepare did not return actual prepared directory: got=%q actual=%q err=%v", prepared.Task.Workspace, actual, err)
+	}
+	file := filepath.Join(t.TempDir(), "not-a-dir")
+	if err := os.WriteFile(file, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"relative/path", file} {
+		if _, err := Call(t.Context(), connection, Request{Action: "prepare", ID: "task-bad", Start: api.WorkStart{TaskStart: api.TaskStart{Workspace: bad}}}); err == nil {
+			t.Fatalf("remote prepare accepted invalid workspace %q", bad)
+		}
+	}
+}

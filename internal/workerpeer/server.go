@@ -677,6 +677,10 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		if err = os.MkdirAll(workspace, 0700); err != nil {
 			return fail(err)
 		}
+		workspace, err = api.ResolveTaskWorkspace(workspace)
+		if err != nil {
+			return fail(err)
+		}
 		out.Task = api.Task{ID: id, Workspace: workspace}
 		if selected != nil {
 			if err = s.savePreparedProfile(peer, id, *selected); err != nil {
