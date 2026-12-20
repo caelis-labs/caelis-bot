@@ -802,6 +802,10 @@ button.sent-file:focus-visible {
   margin: 0;
   padding: 13px 42px 13px 14px;
   white-space: pre;
+  /* The message allows arbitrary wrapping. Code columns must keep their own
+     whitespace and break policy so token spans cannot change the layout. */
+  overflow-wrap: normal;
+  word-break: normal;
   overflow: auto;
   overscroll-behavior-inline: contain;
   font-size: 12.5px;
@@ -813,6 +817,16 @@ button.sent-file:focus-visible {
   border: 0;
   background: none;
   font-size: inherit;
+  white-space: inherit;
+  overflow-wrap: inherit;
+  word-break: inherit;
+  line-height: inherit;
+}
+
+.code-block code span {
+  display: inline;
+  white-space: inherit;
+  line-height: inherit;
 }
 
 .code-block {

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import Markdown from 'react-markdown';
@@ -330,4 +331,37 @@ test('lowlight uses explicit grammars and aliases, preserving code as escaped te
   const text = '<img src="https://example.com"> $x$\n';
   assert.equal(renderToStaticMarkup(React.createElement(MessageCode, {language, text})), renderToStaticMarkup(text));
  }
+});
+
+test('highlighted PowerShell keeps source columns and the code layout contract', () => {
+ const text = [
+  '# 中文注释',
+  'Get-ChildItem -Path . -Recurse |',
+  '    Where-Object { $_.Name -like "*.txt" }',
+  '',
+  '    # 保留缩进和空行',
+  '\t$value = 1',
+  `Write-Output "${'x'.repeat(500)}"`,
+ ].join('\n') + '\n';
+ const html = renderToStaticMarkup(React.createElement(MessageCode, {language: 'powershell', text}));
+ assert.match(html, /class="hljs-/);
+ assert.equal(html.replace(/<\/?span[^>]*>/g, ''), renderToStaticMarkup(text));
+ assert.doesNotMatch(html, /<br\b/);
+
+ // The message container allows arbitrary wrapping. Keep this CSS contract
+ // close to the renderer regression so a token span cannot reintroduce it.
+ const css = readFileSync(new URL('../frontend/src/styles/chat.css', import.meta.url), 'utf8');
+ const preRule = css.match(/\.code-block pre\s*\{([^}]*)\}/s)?.[1] ?? '';
+ const codeRule = css.match(/\.code-block code\s*\{([^}]*)\}/s)?.[1] ?? '';
+ const spanRule = css.match(/\.code-block code span\s*\{([^}]*)\}/s)?.[1] ?? '';
+ assert.match(preRule, /white-space:\s*pre/);
+ assert.match(preRule, /overflow-wrap:\s*normal/);
+ assert.match(preRule, /word-break:\s*normal/);
+ assert.match(codeRule, /white-space:\s*inherit/);
+ assert.match(codeRule, /overflow-wrap:\s*inherit/);
+ assert.match(codeRule, /word-break:\s*inherit/);
+ assert.match(codeRule, /line-height:\s*inherit/);
+ assert.match(spanRule, /display:\s*inline/);
+ assert.match(spanRule, /white-space:\s*inherit/);
+ assert.match(spanRule, /line-height:\s*inherit/);
 });
