@@ -283,11 +283,6 @@ func (r *Runtime) submitSystemBeforeLocked(ctx context.Context, message api.Syst
 	if stopped || r.paused || r.engine == nil || r.userWaiting.Load() > 0 {
 		return rejected, nil
 	}
-	if r.legacyHandoff() && r.handoff != nil {
-		if pending := r.handoff.pending(); pending.CallID != "" && pending.NewSession == "" {
-			return rejected, nil
-		}
-	}
 	if !r.engine.Snapshot().CanSend || !deadline.IsZero() && !r.now().Before(deadline) {
 		return rejected, nil
 	}

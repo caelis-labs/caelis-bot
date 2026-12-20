@@ -17,7 +17,6 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/codex"
-	"github.com/caelis-labs/caelis-bot/internal/botpolicy"
 )
 
 func TestMain(m *testing.M) {
@@ -252,7 +251,7 @@ func TestNativeCLIWithProductionCodexWorkerAdapter(t *testing.T) {
 	}
 	id := "task-" + strings.Repeat("a", 32)
 	requestID := "fixture-real-adapter-create"
-	task, err := owner.StartWork(ctx, api.WorkStart{ID: id, TaskStart: api.TaskStart{RequestID: requestID, Title: "Synthetic CSV", Prompt: controlMarker + string(raw(fixtureRequest{Action: "worker", Scenario: "csv"}))}, Workspace: workspace, Instructions: botpolicy.WorkerInstructions})
+	task, err := owner.StartWork(ctx, api.WorkStart{ID: id, TaskStart: api.TaskStart{RequestID: requestID, Title: "Synthetic CSV", Prompt: controlMarker + string(raw(fixtureRequest{Action: "worker", Scenario: "csv"}))}, Workspace: workspace})
 	if err != nil || task.ID != id {
 		t.Fatal("production Worker start", task, err)
 	}

@@ -305,7 +305,7 @@ func TestNativeHostIntegration(t *testing.T) {
 				parent, _ := filepath.EvalSymlinks(root)
 				dir = filepath.Join(parent, "worker-"+id)
 				_ = os.Mkdir(dir, 0700)
-				start := api.WorkStart{ID: "task-" + id, Workspace: dir, Instructions: "Independent worker without resident skills", TaskStart: api.TaskStart{RequestID: "fixture-worker-" + id, Title: id, Prompt: "CASE_WORKER_" + strings.ToUpper(id), Workspace: dir}}
+				start := api.WorkStart{ID: "task-" + id, Workspace: dir, TaskStart: api.TaskStart{RequestID: "fixture-worker-" + id, Title: id, Prompt: "CASE_WORKER_" + strings.ToUpper(id), Workspace: dir}}
 				if id == "b" {
 					start.Profile = api.WorkerProfileID("caelis", miniSelector)
 					start.ExecutionOverride = &api.WorkExecutionSettings{Profile: start.Profile, Model: miniSelector, Effort: "medium"}
@@ -350,7 +350,7 @@ func TestNativeHostIntegration(t *testing.T) {
 		}
 	}()
 	config := &api.ToolConnection{ApprovedTools: []string{"FixtureLookup", "FixtureDelegate", "FixtureSchedule", "FixtureNativeEvent"}, NotebookDirectory: vault.Path(), PrepareTurn: func(ctx context.Context) error { return vault.Refresh(ctx, time.Now()) }, FinishTurn: func() { _ = vault.Refresh(context.Background(), time.Now()) }}
-	config.PrepareContext, config.ConsumeContext = vault.PrepareContext, vault.ConsumeContext
+	config.PrepareContext = vault.PrepareContext
 	open := func() {
 		if deliveryResident != nil {
 			deliveryResident.Close()
@@ -597,7 +597,6 @@ Use this fixture only when asked about private Notebook skill discovery.
 		// Exercise the production native-root path independently of the legacy
 		// instruction guide used by the surrounding compatibility scenarios.
 		skillConfig := *config
-		skillConfig.ReadWorkspaceRules = func() (string, error) { return botworkspace.ReadNotebookRules(vault.Path()) }
 		projectSkillPath, err := botskills.InstallProject(vault.Path(), nil)
 		if err != nil {
 			t.Fatal(err)
@@ -656,6 +655,9 @@ Use this fixture only when asked about private Notebook skill discovery.
 		second, _ := json.Marshal(requests[1])
 		if strings.Count(string(first), "# Personal Agent") != 1 || strings.Count(string(first), "UNINHERITED_CONTEXT_SENTINEL") != 1 {
 			t.Fatal("Caelis did not receive exactly one Notebook rule block and user rule")
+		}
+		if strings.Contains(string(first), "Workspace rules from Notebook/AGENTS.md") {
+			t.Fatal("Caelis injected manual Notebook/AGENTS.md prefix into the first user prompt")
 		}
 		if !strings.Contains(string(first), "- bot-core:") || strings.Contains(string(first), skillMarkers["SKILL.md"]) {
 			t.Fatal("skill metadata absent or body eagerly injected")
@@ -842,8 +844,8 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		requests := model.seen("CASE_READ")
 		raw, _ := json.Marshal(requests[len(requests)-1])
-		if !strings.Contains(string(raw), "Native identity sentinel") || strings.Contains(string(raw), "UNINHERITED_CONTEXT_SENTINEL") {
-			t.Fatal("native read or explicit inheritance failed")
+		if !strings.Contains(string(raw), "Native identity sentinel") || strings.Count(string(raw), "UNINHERITED_CONTEXT_SENTINEL") != 1 || strings.Contains(string(raw), "Workspace rules from Notebook/AGENTS.md") {
+			t.Fatal("native read or native CWD instruction inheritance failed")
 		}
 		waitAcceptance(t, ctx, func() bool {
 			raw, _ := os.ReadFile(filepath.Join(vault.Path(), "INDEX.md"))

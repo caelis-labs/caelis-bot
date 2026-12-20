@@ -95,16 +95,13 @@ type Runtime struct {
 	callbacks        *eventcallback.Service
 	callbackUnreg    func()
 	notebook         *notebook.Vault
-	dream            *dreamController  // guarded by step
 	idle             *idleConversation // configured before Start
-	handoff          *handoffStore     // application-private context seed
 	nativeErr        error
 	stopped          bool
 	step             sync.Mutex
 	resultDeliveries workerResultDeliveries
 	reportDeliveries workerResultDeliveries
-	toolAdmission    sync.Mutex // serializes resident Bot tool entry through a context handoff
-	handoffRenewal   sync.Mutex // one native renewal attempt per original call
+	toolAdmission    sync.Mutex // serializes resident Bot tool entry
 	paused           bool       // guarded by step; fences update shutdown against wakeups
 	path             string
 	persistState     func(State) error
@@ -118,8 +115,6 @@ type Runtime struct {
 	action           func(string) error
 	done             chan struct{}
 	cancel           context.CancelFunc
-
-	continuity sync.Mutex // human ingress and final binding adoption; no native reads
 }
 
 // ConfigureNotebook binds the resident's workspace before tool admission.
@@ -458,16 +453,6 @@ func (r *Runtime) tickLocked(ctx context.Context) (err error) {
 	}
 	if r.userWaiting.Load() != 0 {
 		return nil
-	}
-	if r.legacyHandoff() && r.handoff != nil {
-		pending := r.handoff.pending()
-		if pending.CallID != "" && pending.Turn != "" && pending.NewSession == "" {
-			// Keep queued feedback and scheduled input on their original receipts
-			// while the native handoff is reconciled and the destination prepared.
-			if err := r.RenewPendingToolHandoff(ctx); err != nil {
-				return nil
-			}
-		}
 	}
 	// This protocol has no background authority. Keep schedules untouched and
 	// never disguise a timer as a user message.

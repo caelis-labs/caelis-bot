@@ -318,3 +318,8 @@ func VerifiedSnapshot(snapshot string) (string, error) {
 	}
 	return snapshot, nil
 }
+
+func contentDigest(body []byte) string {
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}

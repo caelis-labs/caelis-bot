@@ -76,7 +76,7 @@ func TestLocalNativeDefaultSwitch(t *testing.T) {
 		if e = os.MkdirAll(workspace, 0700); e != nil {
 			t.Fatal(e)
 		}
-		in := api.WorkStart{TaskStart: api.TaskStart{RequestID: "local-switch-" + runtime, Title: "Local default acceptance", Prompt: "Run exactly one shell command: sleep 4; printf 'LOCAL_SWITCH_OK\\n' > switch.txt. Do not create other files. Reply done."}, ID: id, Workspace: workspace, Instructions: "Perform this one-command native acceptance precisely."}
+		in := api.WorkStart{TaskStart: api.TaskStart{RequestID: "local-switch-" + runtime, Title: "Local default acceptance", Prompt: "Run exactly one shell command: sleep 4; printf 'LOCAL_SWITCH_OK\\n' > switch.txt. Do not create other files. Reply done."}, ID: id, Workspace: workspace}
 		if _, e = w.BindWork(ctx, in.TaskStart, id, ""); e != nil {
 			t.Fatal(e)
 		}

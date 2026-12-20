@@ -70,7 +70,6 @@ func TestRemoteCommandsAreHiddenFromChatAcrossReload(t *testing.T) {
 
 type idleActivityEngine struct {
 	*testEngine
-	api.ConversationRuntime
 	activityMu       sync.Mutex
 	session          string
 	renewals, calls  int

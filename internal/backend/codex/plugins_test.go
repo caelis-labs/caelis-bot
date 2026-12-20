@@ -122,7 +122,7 @@ func TestBotProjectProjectionAndWorkerIsolation(t *testing.T) {
 	if err != nil || len(links) != 2 {
 		t.Fatal("Skill projection", links, err)
 	}
-	child := s.workerParams(worker, "worker", &taskRecord{})
+	child := s.workerParams(worker, &taskRecord{})
 	raw, _ := json.Marshal(child)
 	if strings.Contains(string(raw), bot) || strings.Contains(string(raw), "PLUGIN_ROOT") {
 		t.Fatal("Worker inherited Bot plugin", string(raw))
@@ -158,7 +158,7 @@ func TestCodexCredentialBridgeUsesBotOnlyProjectAndNoSecret(t *testing.T) {
 	if strings.Contains(string(params), plugins.RuntimeName("github", "github")) {
 		t.Fatal("mutable plugin entered thread override")
 	}
-	child, _ := json.Marshal(s.workerParams(worker, "worker", &taskRecord{}))
+	child, _ := json.Marshal(s.workerParams(worker, &taskRecord{}))
 	if strings.Contains(string(child), "--plugin-mcp") || strings.Contains(string(child), "Authorization") || strings.Contains(string(child), "Bearer") {
 		t.Fatal("Worker inherited connection")
 	}

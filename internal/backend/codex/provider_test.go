@@ -53,7 +53,7 @@ func TestNotebookWorkspaceDoesNotLeakToWorkers(t *testing.T) {
 	notebook := t.TempDir()
 	worker := t.TempDir()
 	s := NewSession(SessionOptions{Directory: t.TempDir()})
-	c := &api.ToolConnection{Command: "synthetic", NotebookDirectory: notebook, Instructions: "resident-only-notebook-skill", WorkerInstructions: "worker instructions"}
+	c := &api.ToolConnection{Command: "synthetic", NotebookDirectory: notebook, Instructions: "resident-only-notebook-skill"}
 	if err := s.ConfigureBotTools(c); err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestNotebookWorkspaceDoesNotLeakToWorkers(t *testing.T) {
 	if turn["sandboxPolicy"].(map[string]any)["writableRoots"].([]string)[0] != notebook {
 		t.Fatal("turn cannot write Notebook")
 	}
-	child := s.workerParams(worker, c.WorkerInstructions, &taskRecord{})
+	child := s.workerParams(worker, &taskRecord{})
 	b, _ := json.Marshal(child)
 	if child["cwd"] != worker || strings.Contains(string(b), notebook) || strings.Contains(string(b), "resident-only-notebook-skill") {
 		t.Fatal("worker inherited resident private context")

@@ -15,7 +15,7 @@ func TestRenewalDeferralRetainsSourceAndUnusedNativeReceipt(t *testing.T) {
 			s, f := sessionPair(t, "normal")
 			s.mu.Lock()
 			s.lastTurn, s.run = "terminal", ""
-			s.runs["terminal"], s.state.CanSend = "interrupted", true
+			s.runs["terminal"], s.state.CanSend = "completed", true
 			s.binding.Context.Injected = true
 			s.mu.Unlock()
 			var allowed atomic.Bool
@@ -25,7 +25,7 @@ func TestRenewalDeferralRetainsSourceAndUnusedNativeReceipt(t *testing.T) {
 			f.handle = func(m wireMessage) (any, bool) {
 				if m.Method == "thread/start" {
 					starts.Add(1)
-					allowed.Store(false) // Human correction or failed memory recheck.
+					allowed.Store(false) // Human correction or failed guard recheck.
 					return map[string]any{"thread": nativeThread{ID: "unused-native"}, "model": "native-default"}, true
 				}
 				return nil, false
@@ -37,12 +37,12 @@ func TestRenewalDeferralRetainsSourceAndUnusedNativeReceipt(t *testing.T) {
 				}
 				return nil
 			})
-			call := api.ToolInvocation{Provider: "codex", CallID: "original", Session: "thread-native", Turn: "terminal"}
-			if _, err := s.RenewAfterTool(ctx, call); !errors.Is(err, api.ErrConversationRenewalDeferred) {
+			head := s.ConversationState()
+			if err := s.RenewIdleConversation(ctx, "original", head); !errors.Is(err, api.ErrConversationRenewalDeferred) {
 				t.Fatal("renewal did not defer", err)
 			}
 			restored := NewSession(s.opts)
-			if s.binding.ThreadID != call.Session || !s.binding.Context.Injected || !s.Snapshot().CanSend || s.binding.ToolRenewal != nil {
+			if s.binding.ThreadID != head.Session || !s.binding.Context.Injected || !s.Snapshot().CanSend || s.binding.ToolRenewal != nil {
 				t.Fatal("source binding or its injected memory changed", s.binding)
 			}
 			if !duringCreate {
@@ -51,11 +51,11 @@ func TestRenewalDeferralRetainsSourceAndUnusedNativeReceipt(t *testing.T) {
 				}
 				return
 			}
-			if len(restored.binding.DeferredToolRenewals) != 1 || restored.binding.DeferredToolRenewals[0].NewThread != "unused-native" || restored.binding.DeferredToolRenewals[0].CallID != call.CallID {
+			if len(restored.binding.DeferredToolRenewals) != 1 || restored.binding.DeferredToolRenewals[0].NewThread != "unused-native" || restored.binding.DeferredToolRenewals[0].CallID != "original" {
 				t.Fatal("original unused native receipt was lost", restored.binding.DeferredToolRenewals)
 			}
 			allowed.Store(true)
-			if _, err := s.RenewAfterTool(ctx, call); !errors.Is(err, api.ErrConversationRenewalDeferred) || starts.Load() != 1 {
+			if err := s.RenewIdleConversation(ctx, "original", head); !errors.Is(err, api.ErrConversationRenewalDeferred) || starts.Load() != 1 {
 				t.Fatal("superseded original was adopted or replayed", err, starts.Load())
 			}
 			f.mu.Lock()
@@ -67,9 +67,8 @@ func TestRenewalDeferralRetainsSourceAndUnusedNativeReceipt(t *testing.T) {
 				return nil, false
 			}
 			f.mu.Unlock()
-			call.CallID = "later-distinct-dream"
-			if sid, err := s.RenewAfterTool(ctx, call); err != nil || sid != "next-native" || starts.Load() != 2 {
-				t.Fatal("original receipt blocked a later explicit Dream", sid, err, starts.Load())
+			if err := s.RenewIdleConversation(ctx, "later-distinct-idle", head); err != nil || s.ConversationState().Session != "next-native" || starts.Load() != 2 {
+				t.Fatal("original receipt blocked a later idle renewal", s.ConversationState().Session, err, starts.Load())
 			}
 		})
 	}
@@ -84,7 +83,7 @@ func TestOriginalRenewalSettlesBeforeNewTurnAdmission(t *testing.T) {
 			s.mu.Lock()
 			s.lastTurn = "terminal"
 			s.run = ""
-			s.runs["terminal"] = "interrupted"
+			s.runs["terminal"] = "completed"
 			s.state.CanSend = true
 			s.mu.Unlock()
 			var starts atomic.Int32
@@ -104,11 +103,11 @@ func TestOriginalRenewalSettlesBeforeNewTurnAdmission(t *testing.T) {
 				defer func() { s.opts.StateFile = path }()
 				return adopt()
 			})
-			original := api.ToolInvocation{Provider: "codex", CallID: "A", Session: "thread-native", Turn: "terminal"}
-			if _, err := s.RenewAfterTool(ctx, original); err == nil {
+			head := s.ConversationState()
+			if err := s.RenewIdleConversation(ctx, "A", head); err == nil {
 				t.Fatal("binding failure was not injected")
 			}
-			if s.binding.ThreadID != original.Session || s.binding.ToolRenewal == nil || s.binding.ToolRenewal.NewThread != "created-1" {
+			if s.binding.ThreadID != head.Session || s.binding.ToolRenewal == nil || s.binding.ToolRenewal.NewThread != "created-1" {
 				t.Fatal("lost original create", s.binding)
 			}
 			if restart {
@@ -120,20 +119,18 @@ func TestOriginalRenewalSettlesBeforeNewTurnAdmission(t *testing.T) {
 			}
 			s.mu.Lock()
 			s.lastTurn = "human-new-turn"
-			s.runs[s.lastTurn] = "interrupted"
+			s.runs[s.lastTurn] = "completed"
 			s.mu.Unlock()
-			if _, err := s.RenewAfterTool(t.Context(), original); !errors.Is(err, api.ErrConversationRenewalDeferred) {
+			if err := s.RenewIdleConversation(t.Context(), "A", head); !errors.Is(err, api.ErrConversationRenewalDeferred) {
 				t.Fatal("original known create not finalized", err)
 			}
 			restored := NewSession(s.opts)
 			if restored.binding.ToolRenewal != nil || len(restored.binding.DeferredToolRenewals) != 1 || restored.binding.DeferredToolRenewals[0].NewThread != "created-1" {
 				t.Fatal("residual renewal", restored.binding)
 			}
-			next := original
-			next.CallID = "B"
-			next.Turn = "human-new-turn"
-			if id, err := s.RenewAfterTool(t.Context(), next); err != nil || id != "created-2" || starts.Load() != 2 {
-				t.Fatal("next Dream blocked or original create replayed", id, err, starts.Load())
+			nextHead := s.ConversationState()
+			if err := s.RenewIdleConversation(t.Context(), "B", nextHead); err != nil || s.ConversationState().Session != "created-2" || starts.Load() != 2 {
+				t.Fatal("next renewal blocked or original create replayed", s.ConversationState().Session, err, starts.Load())
 			}
 		})
 	}

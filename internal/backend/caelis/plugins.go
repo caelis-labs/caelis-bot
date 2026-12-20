@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
@@ -167,6 +168,11 @@ func (s *Session) updateBotPluginsLocked(ctx context.Context, selection plugins.
 	if err != nil {
 		return err
 	}
+	if workspace != "" {
+		if err := botworkspace.ValidateSkillLinks(workspace, nil, selection.SkillRoots); err != nil {
+			return err
+		}
+	}
 	if connected && !capable && (len(servers) > 0 || len(roots) > 0 || len(skillDirs) > 0) {
 		return errors.New("Caelis Core requires session-atomic-capabilities-v1")
 	}
@@ -191,6 +197,11 @@ func (s *Session) updateBotPluginsLocked(ctx context.Context, selection plugins.
 				s.bumpLocked()
 				s.mu.Unlock()
 			}
+			return err
+		}
+	}
+	if workspace != "" {
+		if err := botworkspace.SyncSkillLinks(workspace, nil, selection.SkillRoots); err != nil {
 			return err
 		}
 	}

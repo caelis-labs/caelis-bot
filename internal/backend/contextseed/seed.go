@@ -14,9 +14,8 @@ type State struct {
 	Pending  *Input `json:"pending,omitempty"`
 }
 type Input struct {
-	ID       string          `json:"id"`
-	Seed     api.ContextSeed `json:"seed"`
-	Accepted bool            `json:"accepted,omitempty"`
+	ID   string          `json:"id"`
+	Seed api.ContextSeed `json:"seed"`
 }
 
 func (s *State) Prepare(ctx context.Context, c *api.ToolConnection, id string) (string, error) {
@@ -43,23 +42,9 @@ func (s *State) Resolve(id, outcome string) {
 	}
 	switch outcome {
 	case "accepted":
-		s.Injected, s.Pending.Accepted = true, true
+		s.Injected = true
+		s.Pending = nil
 	case "rejected":
 		s.Pending = nil
 	}
-}
-
-// Cleanup must run only after Resolve has been saved. Failure retains a receipt
-// for reconnect/retry; a changed handoff must never be removed.
-func (s *State) Cleanup(c *api.ToolConnection) error {
-	if s.Pending == nil || !s.Pending.Accepted {
-		return nil
-	}
-	if c != nil && c.ConsumeContext != nil {
-		if err := c.ConsumeContext(s.Pending.Seed); err != nil {
-			return err
-		}
-	}
-	s.Pending = nil
-	return nil
 }

@@ -88,7 +88,7 @@ func TestCodexStdioSurvivesBridgeRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		r.BindEngine(&legacyDreamEngine{state: api.ConversationState{Session: "session", Turn: "turn", TurnKey: "key"}})
+		r.BindEngine(&conversationStateEngine{state: api.ConversationState{Session: "session", Turn: "turn", TurnKey: "key"}})
 		if err = r.ConfigureTasks(&codexProfiles{calls: calls}, nil); err != nil {
 			t.Fatal(err)
 		}

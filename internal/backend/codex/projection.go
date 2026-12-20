@@ -297,8 +297,6 @@ func (s *Session) applyTurnItem(thread, run string, item nativeItem, complete, h
 			s.binding.Context.Resolve(item.ClientID, "accepted")
 			if s.save() != nil {
 				s.state.Message = "已收到发送回执，但本地记录保存失败"
-			} else {
-				s.cleanupContextLocked()
 			}
 		}
 	case "agentMessage":

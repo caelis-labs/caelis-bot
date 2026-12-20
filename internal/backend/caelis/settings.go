@@ -148,7 +148,7 @@ func (s *Session) updateResidentModel(ctx context.Context, current wire.SessionC
 }
 
 // A legacy binding's immutable execution config cannot be patched to ACP.
-// Reuse the existing idle handoff only when it encoded the standard defaults.
+// Reuse the existing idle renewal only when it encoded the standard defaults.
 func (s *Session) switchLegacyResidentToACP(ctx context.Context, head api.ConversationState, current wire.SessionConfiguration, selected api.ExecutionSettings) error {
 	intent, err := json.Marshal(struct {
 		Session, Turn, Revision string
@@ -158,7 +158,7 @@ func (s *Session) switchLegacyResidentToACP(ctx context.Context, head api.Conver
 		return err
 	}
 	change := &residentModelChange{revision: current.Revision, settings: selected}
-	return s.renewConversationLocked(ctx, "acp-"+digest(intent), head.Session, "", &head.Turn, change)
+	return s.renewConversationLocked(ctx, "acp-"+digest(intent), head.Session, head.Turn, change)
 }
 func (s *Session) CurrentExecutionSettings(ctx context.Context) (api.ExecutionSettings, error) {
 	v, e := s.Configuration(ctx)

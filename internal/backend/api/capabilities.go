@@ -118,7 +118,7 @@ type ApprovalMode struct {
 type ToolConnection struct {
 	// Supplemental instructions and lifecycle hooks are application-owned.
 	// The resident role is defined by the Notebook's AGENTS.md.
-	Instructions, WorkerInstructions string
+	Instructions string
 	// SkillInstructions is the resident metadata guide for adapters that do not
 	// publish selected Skill metadata themselves. Skill bodies stay on disk.
 	SkillInstructions string
@@ -137,7 +137,6 @@ type ToolConnection struct {
 	PrepareTurn    func(context.Context) error
 	FinishTurn     func()
 	PrepareContext func(context.Context) (ContextSeed, error)
-	ConsumeContext func(ContextSeed) error
 	Command        string
 	Args           []string
 	Env            map[string]string

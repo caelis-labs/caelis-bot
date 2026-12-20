@@ -17,6 +17,7 @@ import (
 	wire "github.com/caelis-labs/acp-go-sdk"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 )
 
 const Antigravity = "antigravity"
@@ -102,6 +103,11 @@ func (e *Engine) launchSession(ctx context.Context, s *session, cwd, id string, 
 		e.mu.Lock()
 		tools = e.tools
 		e.mu.Unlock()
+		if tools != nil && e.options.Agent.nativeWorkspaceDiscovery && cwd != "" {
+			if err := botworkspace.SyncSkillLinks(cwd, tools.BuiltinSkillRoots, tools.Plugins.SkillRoots); err != nil {
+				return nil, err
+			}
+		}
 	}
 	args := e.options.Agent.Args
 	residentPolicy := resident && s != nil && tools != nil && e.options.Agent.ID == Antigravity && e.options.Agent.nativeWorkspaceDiscovery

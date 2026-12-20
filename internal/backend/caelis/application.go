@@ -9,6 +9,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/backend/caelis/wire"
+	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
 )
 
 const residentVersion = "caelis-bot-resident-v1"
@@ -37,6 +38,7 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 	}
 	if c.NotebookDirectory != "" {
 		profile.Workspace = &wire.SessionWorkspace{Cwd: &c.NotebookDirectory}
+		profile.Inherit = &wire.SessionInheritance{CwdInstructions: pointer(true)}
 	}
 	profile.Permissions = &wire.SessionPermissions{Mode: pointer("workspace-write"), ApprovalMode: pointer("manual")}
 	// Core discovers project MCP from the Session CWD under native workspace
@@ -59,6 +61,11 @@ func (s *Session) ConfigureBotTools(c *api.ToolConnection) error {
 	skillDirs, err := notebookSkillDirs(c.NotebookDirectory)
 	if err != nil {
 		return err
+	}
+	if c.NotebookDirectory != "" {
+		if err := botworkspace.SyncSkillLinks(c.NotebookDirectory, nil, c.Plugins.SkillRoots); err != nil {
+			return err
+		}
 	}
 	profile.SkillDirs = skillDirs
 	s.mu.Lock()
@@ -382,7 +389,7 @@ func (s *Session) rebuildResident(ctx context.Context, host *client, old wire.Se
 	source := old.SessionId
 	op := "restore-" + digest([]byte(source))
 	s.mu.Lock()
-	if s.state.Session.SessionId != source || !s.renewalReadyLocked(source, op, false) {
+	if s.state.Session.SessionId != source || !s.renewalReadyLocked(source, op) {
 		s.mu.Unlock()
 		return next, api.ErrConversationRenewalDeferred
 	}
@@ -391,6 +398,7 @@ func (s *Session) rebuildResident(ctx context.Context, host *client, old wire.Se
 		profile = *cfg.Profile
 	}
 	grants := clone(s.state.Grants)
+	inherit := clone(s.profile.Inherit)
 	j, exists := s.state.Operations[op]
 	s.mu.Unlock()
 	if !exists {
@@ -402,6 +410,9 @@ func (s *Session) rebuildResident(ctx context.Context, host *client, old wire.Se
 			return next, err
 		}
 		profile.McpServers = servers
+		if inherit != nil {
+			profile.Inherit = inherit
+		}
 		profile.Tools, profile.ToolsVersion = nil, nil
 		profile.ToolSets = s.residentToolSets()
 		s.configureApproval(&profile)
@@ -441,7 +452,7 @@ func (s *Session) rebuildResident(ctx context.Context, host *client, old wire.Se
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.client != host || s.state.Session.SessionId != source || !s.renewalReadyLocked(source, op, false) || slices.Contains(s.state.PastSessions, sid) {
+	if s.client != host || s.state.Session.SessionId != source || !s.renewalReadyLocked(source, op) || slices.Contains(s.state.PastSessions, sid) {
 		return next, api.ErrConversationRenewalDeferred
 	}
 	return next, s.adoptResidentLocked(source, op, next, state, grants)

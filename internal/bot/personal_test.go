@@ -84,7 +84,7 @@ func TestPrivateMemoryPreservedButUnavailableToModel(t *testing.T) {
 			t.Fatal("bridge admitted old tool", version)
 		}
 	}
-	if strings.Contains(config.Instructions, "synthetic-private-evidence") || strings.Contains(config.WorkerInstructions, "synthetic-private-evidence") {
+	if strings.Contains(config.Instructions, "synthetic-private-evidence") {
 		t.Fatal("private evidence leaked into instructions")
 	}
 }

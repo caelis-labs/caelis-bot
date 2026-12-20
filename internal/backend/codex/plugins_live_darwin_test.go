@@ -191,7 +191,7 @@ for line in sys.stdin:
 		t.Fatal(err)
 	}
 	var worker threadExecutionResponse
-	if err = callDecode(ctx, s.client, "thread/start", s.workerParams(workerDir, "Synthetic worker isolation check.", &taskRecord{}), &worker); err != nil {
+	if err = callDecode(ctx, s.client, "thread/start", s.workerParams(workerDir, &taskRecord{}), &worker); err != nil {
 		t.Fatal(err)
 	}
 	s.mu.Lock()

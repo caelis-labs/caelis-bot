@@ -67,21 +67,7 @@ func nativeResidentFixture(t *testing.T, configureResident func(*bot.Runtime, *S
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := resident.ConfigureDream(vault, ""); err != nil {
-		t.Fatal(err)
-	}
-	config := &api.ToolConnection{NotebookDirectory: vault.Path(), Instructions: "Fixture Bot. Use only requested tool calls."}
-	config.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
-		seed, err := vault.PrepareContext(ctx)
-		if err != nil {
-			return seed, err
-		}
-		handoff := resident.PrepareHandoffContextFor(api.ContextSession(ctx))
-		seed.Text += handoff.Text
-		seed.HandoffDigest = handoff.HandoffDigest
-		return seed, nil
-	}
-	config.ConsumeContext = resident.ConsumeHandoffContext
+	config := &api.ToolConnection{NotebookDirectory: vault.Path(), Instructions: "Fixture Bot. Use only requested tool calls.", PrepareContext: vault.PrepareContext}
 	s := New(Options{Directory: filepath.Join(root, "bot"), Settings: settings, Execution: api.ExecutionSettings{Model: modelSelector, Effort: "low", ApprovalMode: "workspace-write"}})
 	registerNativeFixture(t, s)
 	if configureResident != nil {

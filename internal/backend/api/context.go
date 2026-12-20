@@ -8,7 +8,7 @@ import (
 
 // ErrConversationRenewalRejected means native creation was definitively rejected
 // and that result is durable. The source binding is unchanged, so the host may
-// retire this handoff attempt and submit to the original conversation normally.
+// retire this renewal attempt and submit to the original conversation normally.
 // Unknown outcomes and local persistence failures must not return this error.
 var ErrConversationRenewalRejected = errors.New("conversation renewal rejected")
 
@@ -21,19 +21,6 @@ var ErrConversationRenewalDeferred = errors.New("conversation renewal deferred")
 
 type renewalGuardKey struct{}
 type renewalCommitKey struct{}
-type contextSessionKey struct{}
-type contextSession struct{ session, renewedBy string }
-
-// WithContextSession binds seed preparation to the persisted native target and
-// its original renewal identity, including after a crash during adoption.
-func WithContextSession(ctx context.Context, session, renewedBy string) context.Context {
-	return context.WithValue(ctx, contextSessionKey{}, contextSession{session, renewedBy})
-}
-
-func ContextSession(ctx context.Context) (session, renewedBy string) {
-	binding, _ := ctx.Value(contextSessionKey{}).(contextSession)
-	return binding.session, binding.renewedBy
-}
 
 // Checks may read required memory outside native locks. Commit performs the
 // final human-priority check and adoption in one short host critical section.
@@ -68,15 +55,13 @@ func CommitRenewal(ctx context.Context, session string, adopt func() error) erro
 }
 
 // ContextSeed is application-owned data appended at the first request boundary,
-// never policy or an instruction override. HandoffDigest permits conditional
-// consumption only after native acceptance has been durably recorded.
+// never policy or an instruction override.
 type ContextSeed struct {
-	Text          string `json:"text,omitempty"`
-	HandoffDigest string `json:"handoffDigest,omitempty"`
+	Text string `json:"text,omitempty"`
 }
 
 // ConversationState describes only the resident conversation. Worker activity
-// cannot be mistaken for another resident turn or a successful Dream.
+// cannot be mistaken for another resident turn.
 type ConversationState struct {
 	Session, Turn, Status string
 	// TurnKey is the presentation identity of Turn, for attributing host events.
@@ -85,7 +70,7 @@ type ConversationState struct {
 	// Host-only assembly versions; never user-facing Session navigation.
 	RuntimeVersion, DesiredRuntimeVersion string
 	// Observed is true only after native state has been restored. It is independent
-	// of Idle: an observed running turn must still invalidate an older handoff.
+	// of Idle: an observed running turn must still invalidate an older renewal.
 	Observed bool
 	Idle     bool
 	// Usage is a live resident-context gauge, never cumulative billed tokens.
@@ -113,15 +98,6 @@ type ContextUsage struct {
 }
 
 type ConversationStateSource interface{ ConversationState() ConversationState }
-
-// ConversationRuntime retains the original receipt and recovery operations for
-// pre-upgrade maintenance turns. It cannot initiate a new one.
-type ConversationRuntime interface {
-	ConversationStateSource
-	DreamResult(string) (Receipt, ConversationState)
-	CancelDream(context.Context, string) error
-	RenewConversation(context.Context, string, string) error
-}
 
 // IdleConversationRenewal changes only the resident binding at an observed
 // idle head. The request identifies this one attempt, independent of a turn.

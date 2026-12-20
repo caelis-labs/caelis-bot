@@ -487,11 +487,6 @@ func (a *Application) preparePersonalLocked() error {
 			a.skillPath = path
 		}
 	}
-	if a.notebook != nil && a.skillPath != "" {
-		if err := resident.ConfigureDream(a.notebook, a.skillPath); err != nil {
-			report(err)
-		}
-	}
 
 	return nil
 }

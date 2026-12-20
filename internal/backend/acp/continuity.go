@@ -81,22 +81,10 @@ func (e *Engine) canSend(s *session) bool {
 	}
 }
 
-func (e *Engine) RenewAfterTool(ctx context.Context, call api.ToolInvocation) (string, error) {
-	if call.Provider != e.options.Agent.ID || call.CallID == "" || call.Session == "" || call.Turn == "" {
-		return "", api.ErrConversationRenewalRejected
-	}
-	if err := lockwait.Lock(ctx, &e.op); err != nil {
-		return "", err
-	}
-	defer e.op.Unlock()
-	return e.rotate(ctx, call.CallID, call.Session, call.Turn, legacyRotation)
-}
-
 type rotationMode int
 
 const (
-	legacyRotation rotationMode = iota
-	restoreRotation
+	restoreRotation rotationMode = iota
 	dailyRotation
 )
 
@@ -116,7 +104,7 @@ func (e *Engine) RenewIdleConversation(ctx context.Context, id string, head api.
 func (e *Engine) canRotate(s *session, turn string) bool {
 	return e.resident == s && !e.closed && !e.reconnecting && e.canSend(s) &&
 		s.Turn == turn && s.Phase != "unknown" && s.LastReceipt.Outcome != "unknown" &&
-		len(s.approvals) == 0 && s.PendingSeed == nil
+		len(s.approvals) == 0
 }
 
 // rotate shares native admission with submit, but keeps the retired connection
@@ -145,8 +133,7 @@ func (e *Engine) rotate(ctx context.Context, id, source, turn string, mode rotat
 		}
 	}
 	s := e.resident
-	if e.closed || s == nil || s.Session != source || mode == dailyRotation && !e.canRotate(s, turn) || mode == legacyRotation &&
-		(s.connection == nil || s.Turn != turn || (s.active == nil && s.Phase != "completed")) {
+	if e.closed || s == nil || s.Session != source || mode == dailyRotation && !e.canRotate(s, turn) {
 		e.mu.Unlock()
 		return "", api.ErrConversationRenewalRejected
 	}
@@ -319,27 +306,4 @@ func (e *Engine) closeRetiredWhenIdle(s *session) {
 	defer cancel()
 	r.err = c.shutdown(ctx)
 	close(r.done)
-}
-
-func (e *Engine) consumeSeed(s *session, tools *api.ToolConnection) {
-	if tools == nil || tools.ConsumeContext == nil {
-		return
-	}
-	e.mu.Lock()
-	pending := s.PendingSeed
-	if pending != nil && s.save() != nil {
-		pending = nil
-	}
-	e.mu.Unlock()
-	if pending == nil || tools.ConsumeContext(*pending) != nil {
-		return
-	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if s.PendingSeed == pending {
-		s.PendingSeed = nil
-		if s.save() != nil {
-			s.PendingSeed = pending
-		}
-	}
 }

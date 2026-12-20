@@ -13,7 +13,6 @@ import (
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/botpolicy"
 )
 
 type fixtureRuntime struct {
@@ -172,8 +171,8 @@ func TestSameProductPolicyForDifferentRuntimeAdapters(t *testing.T) {
 			}
 			f.admit = nil
 			v := start(t, m, "first-request")
-			if f.lastStart.Instructions != botpolicy.WorkerInstructions || f.lastStart.Workspace != v.Workspace {
-				t.Fatal("host did not own role/workspace")
+			if f.lastStart.Workspace != v.Workspace || f.lastStart.Prompt != input("first-request").Prompt {
+				t.Fatal("host did not own workspace or preserve user prompt")
 			}
 			info, e := os.Stat(v.Workspace)
 			if e != nil || (runtime.GOOS != "windows" && info.Mode().Perm() != 0700) {

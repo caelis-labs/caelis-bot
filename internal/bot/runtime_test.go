@@ -337,12 +337,19 @@ func TestStaleStdioCannotListOrForwardRetiredTools(t *testing.T) {
 	}
 }
 
+type stateSourceEngine struct {
+	fakeEngine
+	state api.ConversationState
+}
+
+func (e *stateSourceEngine) ConversationState() api.ConversationState { return e.state }
+
 func TestCaelisResidentBridgeKeepsHostAccessControl(t *testing.T) {
 	r, err := NewForRuntime(filepath.Join(t.TempDir(), "bot.json"), "caelis", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	r.engine = &legacyDreamEngine{state: api.ConversationState{Session: "resident"}}
+	r.engine = &stateSourceEngine{state: api.ConversationState{Session: "resident"}}
 	if err := r.ConfigureTasks(&compactTasks{}, nil); err != nil {
 		t.Fatal(err)
 	}

@@ -16,12 +16,11 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/chatlog"
 )
 
-func TestContextAcceptanceAndLazyRenewalRetainChat(t *testing.T) {
+func TestContextAcceptanceAndIdleRenewalRetainChat(t *testing.T) {
 	s, f := sessionPair(t, "normal")
-	var consumed atomic.Bool
 	s.opts.BotTools = &api.ToolConnection{RuntimeVersion: "new-version", PrepareContext: func(context.Context) (api.ContextSeed, error) {
-		return api.ContextSeed{Text: "[private handoff] old handoff\n", HandoffDigest: "original-digest"}, nil
-	}, ConsumeContext: func(api.ContextSeed) error { consumed.Store(true); return nil }}
+		return api.ContextSeed{Text: "MEMORY.md: fixture\n"}, nil
+	}}
 	var starts atomic.Int32
 	f.mu.Lock()
 	f.handle = func(m wireMessage) (any, bool) {
@@ -40,11 +39,8 @@ func TestContextAcceptanceAndLazyRenewalRetainChat(t *testing.T) {
 			}
 			json.Unmarshal(m.Params, &p)
 			if p.ID == "first-user" {
-				if len(p.Input) != 1 || p.Input[0].Text != "[private handoff] old handoff\nhello" {
+				if len(p.Input) != 1 || p.Input[0].Text != "MEMORY.md: fixture\nhello" {
 					t.Error("context missing")
-				}
-				if consumed.Load() {
-					t.Error("consumed before native acceptance")
 				}
 			} else if p.ID == "second-user" && (len(p.Input) != 1 || p.Input[0].Text != "hello") {
 				t.Error("same thread added context to subsequent input")
@@ -60,42 +56,26 @@ func TestContextAcceptanceAndLazyRenewalRetainChat(t *testing.T) {
 			t.Fatal(r, err)
 		}
 	}
-	if !consumed.Load() {
-		t.Fatal("handoff not consumed")
-	}
 	for _, i := range s.Snapshot().Items {
 		if i.Kind == "user" && i.Text != "hello" {
 			t.Fatal("private context leaked to chat", i.Text)
 		}
 	}
-	// Replay an already journaled legacy turn through the normal projection.
-	s.mu.Lock()
-	s.binding.Dreams = map[string]dreamRecord{"dream-test": {Thread: s.binding.ThreadID}}
-	s.mu.Unlock()
-	r, err := s.submitWithSource(t.Context(), api.Submission{ID: "dream-test", Text: "system maintenance", Scheduled: true}, nil, true, true)
-	if err != nil || r.Outcome != "accepted" {
-		t.Fatal(r, err)
-	}
-	if starts.Load() != 0 {
-		t.Fatal("Dream eagerly created thread")
-	}
 	view := s.Snapshot()
-	if !view.Quiet || len(view.Items) != 5 || view.Items[4].Text != "Completed; no pending work." {
-		t.Fatal("recap projection", view)
-	}
+	head := s.ConversationState()
 	beforeGeneration := s.BotPluginGeneration()
-	if err := s.RenewConversation(t.Context(), "dream-test", "thread-native"); err != nil {
+	if err := s.RenewIdleConversation(t.Context(), "idle-test", head); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.RenewConversation(t.Context(), "dream-test", "thread-native"); err != nil || starts.Load() != 1 {
+	if err := s.RenewIdleConversation(t.Context(), "idle-test", head); err != nil || starts.Load() != 1 {
 		t.Fatal("duplicate rotation", err)
 	}
 	if s.BotPluginGeneration() == beforeGeneration {
 		t.Fatal("fresh thread retained the old MCP directory generation")
 	}
 	after := s.Snapshot()
-	if len(after.Items) != 5 || s.binding.Context.Injected {
-		t.Fatal("chat lost or new context skipped")
+	if len(after.Items) != 4 || s.binding.Context.Injected {
+		t.Fatal("chat lost or new context skipped", len(after.Items), s.binding.Context.Injected)
 	}
 	if after.ChatOwner == view.ChatOwner || after.LastReceipt.ChatOwner != view.ChatOwner {
 		t.Fatal("native renewal reassigned the original receipt", after)
@@ -135,7 +115,7 @@ func TestConversationObservedOnlyAfterNativeRestore(t *testing.T) {
 		}
 		close(entered)
 		<-release
-		return map[string]any{"thread": nativeThread{ID: "thread-native", Turns: []nativeTurn{{ID: "dream-turn", Status: "completed"}}}, "model": "native-default"}, true
+		return map[string]any{"thread": nativeThread{ID: "thread-native", Turns: []nativeTurn{{ID: "last-turn", Status: "completed"}}}, "model": "native-default"}, true
 	}
 	f.mu.Unlock()
 	connected := make(chan error, 1)
@@ -152,7 +132,7 @@ func TestConversationObservedOnlyAfterNativeRestore(t *testing.T) {
 	if err := <-connected; err != nil {
 		t.Fatal(err)
 	}
-	if got := restored.ConversationState(); !got.Observed || got.Turn != "dream-turn" || got.Status != "completed" {
+	if got := restored.ConversationState(); !got.Observed || got.Turn != "last-turn" || got.Status != "completed" {
 		t.Fatal("native history not observed", got)
 	}
 	f.mu.Lock()
@@ -184,42 +164,6 @@ func TestConversationObservedOnlyAfterNativeRestore(t *testing.T) {
 	restored.mu.Unlock()
 }
 
-func TestDreamCancelTargetsOnlyMaintenanceTurn(t *testing.T) {
-	s, f := sessionPair(t, "normal")
-	s.mu.Lock()
-	s.binding.Dreams = map[string]dreamRecord{"dream-cancel": {Thread: s.binding.ThreadID}}
-	s.binding.Scheduled["dream-cancel"] = "maintenance"
-	s.lastTurn, s.run = "maintenance", "maintenance"
-	s.runs["maintenance"] = "inProgress"
-	s.childRuns["worker"] = "worker-run"
-	s.mu.Unlock()
-	var interrupted atomic.Int32
-	f.mu.Lock()
-	f.handle = func(m wireMessage) (any, bool) {
-		if m.Method != "turn/interrupt" {
-			return nil, false
-		}
-		var p map[string]string
-		json.Unmarshal(m.Params, &p)
-		if p["threadId"] != "thread-native" || p["turnId"] != "maintenance" {
-			t.Error("interrupted other work")
-		}
-		interrupted.Add(1)
-		f.emit(wireMessage{Method: "turn/completed", Params: raw(map[string]any{"threadId": "thread-native", "turn": nativeTurn{ID: "maintenance", Status: "interrupted"}})})
-		return map[string]any{}, true
-	}
-	f.mu.Unlock()
-	if err := s.CancelDream(t.Context(), "dream-cancel"); err != nil {
-		t.Fatal(err)
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if interrupted.Load() != 1 || s.childRuns["worker"] != "worker-run" {
-		t.Fatal("worker was affected")
-	}
-	delete(s.childRuns, "worker") // fixture teardown owns only its normal thread.
-}
-
 func TestLocalHistoryDoesNotTraversePastRuntimeSessions(t *testing.T) {
 	s, f := sessionPair(t, "normal")
 	s.mu.Lock()
@@ -244,10 +188,9 @@ func TestLocalHistoryDoesNotTraversePastRuntimeSessions(t *testing.T) {
 func TestRenewalRechecksActivityAfterNativeCreate(t *testing.T) {
 	s, f := sessionPair(t, "normal")
 	s.mu.Lock()
-	s.binding.Dreams = map[string]dreamRecord{"dream": {Thread: s.binding.ThreadID}}
-	s.binding.Scheduled["dream"] = "dream-turn"
-	s.lastTurn, s.runs["dream-turn"] = "dream-turn", "completed"
+	s.lastTurn, s.runs["last-turn"] = "last-turn", "completed"
 	s.mu.Unlock()
+	head := s.ConversationState()
 	f.mu.Lock()
 	f.handle = func(m wireMessage) (any, bool) {
 		if m.Method != "thread/start" {
@@ -260,7 +203,7 @@ func TestRenewalRechecksActivityAfterNativeCreate(t *testing.T) {
 		return map[string]any{"thread": nativeThread{ID: "unused-empty-thread"}, "model": "native-default"}, true
 	}
 	f.mu.Unlock()
-	if err := s.RenewConversation(t.Context(), "dream", "thread-native"); err == nil {
+	if err := s.RenewIdleConversation(t.Context(), "idle-race", head); err == nil {
 		t.Fatal("rotated across new activity")
 	}
 	s.mu.Lock()
@@ -271,11 +214,11 @@ func TestRenewalRechecksActivityAfterNativeCreate(t *testing.T) {
 	s.run = "" // Synthetic external run has no fixture producer to interrupt.
 }
 
-func TestLegacyToolRenewalsPreserveIndependentOriginalReceipts(t *testing.T) {
+func TestIdleRenewalsPreserveIndependentOriginalReceipts(t *testing.T) {
 	s, f := sessionPair(t, "normal")
 	s.mu.Lock()
 	s.lastTurn = "terminal-turn"
-	s.runs["terminal-turn"] = "interrupted"
+	s.runs["terminal-turn"] = "completed"
 	s.run = ""
 	s.state.CanSend = true
 	s.mu.Unlock()
@@ -289,34 +232,33 @@ func TestLegacyToolRenewalsPreserveIndependentOriginalReceipts(t *testing.T) {
 		return nil, false
 	}
 	f.mu.Unlock()
-	first := api.ToolInvocation{Provider: "codex", CallID: `"mcp-original-1"`, Session: "thread-native", Turn: "terminal-turn"}
-	newSession, err := s.RenewAfterTool(t.Context(), first)
-	if err != nil || newSession != "fresh-thread-1" || starts != 1 {
-		t.Fatal("original renewal failed", newSession, err, starts)
+	firstHead := s.ConversationState()
+	if err := s.RenewIdleConversation(t.Context(), "idle-1", firstHead); err != nil || s.ConversationState().Session != "fresh-thread-1" || starts != 1 {
+		t.Fatal("original renewal failed", s.ConversationState().Session, err, starts)
 	}
-	if duplicate, err := s.RenewAfterTool(t.Context(), first); err != nil || duplicate != newSession || starts != 1 {
-		t.Fatal("original tool call created duplicate thread", duplicate, err, starts)
+	if err := s.RenewIdleConversation(t.Context(), "idle-1", firstHead); err != nil || s.ConversationState().Session != "fresh-thread-1" || starts != 1 {
+		t.Fatal("original renewal created duplicate thread", s.ConversationState().Session, err, starts)
 	}
 	s.mu.Lock()
 	s.lastTurn = "later-terminal-turn"
-	s.runs["later-terminal-turn"] = "interrupted"
+	s.runs["later-terminal-turn"] = "completed"
 	s.state.CanSend = true
 	s.mu.Unlock()
-	second := api.ToolInvocation{Provider: "codex", CallID: `"mcp-original-2"`, Session: newSession, Turn: "later-terminal-turn"}
-	if later, err := s.RenewAfterTool(t.Context(), second); err != nil || later != "fresh-thread-2" || starts != 2 {
-		t.Fatal("committed record blocked a later explicit dream", later, err, starts)
+	secondHead := s.ConversationState()
+	if err := s.RenewIdleConversation(t.Context(), "idle-2", secondHead); err != nil || s.ConversationState().Session != "fresh-thread-2" || starts != 2 {
+		t.Fatal("committed record blocked a later idle renewal", s.ConversationState().Session, err, starts)
 	}
 	restored := NewSession(s.opts)
-	if restored.binding.ThreadID != "fresh-thread-2" || restored.binding.RenewedBy != second.CallID || len(restored.binding.PastThreads) != 2 || restored.binding.ToolRenewal != nil {
+	if restored.binding.ThreadID != "fresh-thread-2" || restored.binding.RenewedBy != "idle-2" || len(restored.binding.PastThreads) != 2 || restored.binding.ToolRenewal != nil {
 		t.Fatal("native renewal receipt not durable", restored.binding)
 	}
 }
 
-func TestTerminalToolUnknownCreateKeepsOriginalAttemptAcrossRestart(t *testing.T) {
+func TestIdleUnknownCreateKeepsOriginalAttemptAcrossRestart(t *testing.T) {
 	s, f := sessionPair(t, "normal")
 	s.mu.Lock()
 	s.lastTurn = "terminal-turn"
-	s.runs["terminal-turn"] = "interrupted"
+	s.runs["terminal-turn"] = "completed"
 	s.run = ""
 	s.state.CanSend = true
 	s.mu.Unlock()
@@ -330,26 +272,25 @@ func TestTerminalToolUnknownCreateKeepsOriginalAttemptAcrossRestart(t *testing.T
 		return nil, false
 	}
 	f.mu.Unlock()
-	original := api.ToolInvocation{Provider: "codex", CallID: `"mcp-unknown"`, Session: "thread-native", Turn: "terminal-turn"}
-	if _, err := s.RenewAfterTool(t.Context(), original); err == nil {
+	head := s.ConversationState()
+	if err := s.RenewIdleConversation(t.Context(), "idle-unknown", head); err == nil {
 		t.Fatal("unconfirmed native creation treated as success")
 	}
-	if _, err := s.RenewAfterTool(t.Context(), original); err != api.ErrConversationRenewalUnknown || starts != 1 {
+	if err := s.RenewIdleConversation(t.Context(), "idle-unknown", head); err != api.ErrConversationRenewalUnknown || starts != 1 {
 		t.Fatal("unknown create replayed native thread/start", err, starts)
 	}
 	s.mu.Lock()
 	s.lastTurn = "later-human-turn"
 	s.mu.Unlock()
-	if _, err := s.RenewAfterTool(t.Context(), original); err != api.ErrConversationRenewalUnknown || starts != 1 {
+	if err := s.RenewIdleConversation(t.Context(), "idle-unknown", head); err != api.ErrConversationRenewalUnknown || starts != 1 {
 		t.Fatal("new Turn discarded the original unknown receipt", err, starts)
 	}
-	later := original
-	later.CallID, later.Turn = "new-distinct-call", "later-human-turn"
-	if _, err := s.RenewAfterTool(t.Context(), later); !errors.Is(err, api.ErrConversationRenewalRejected) || starts != 1 {
+	laterHead := s.ConversationState()
+	if err := s.RenewIdleConversation(t.Context(), "idle-later", laterHead); !errors.Is(err, api.ErrConversationRenewalRejected) || starts != 1 {
 		t.Fatal("unattempted later renewal became unknown or replayed original", err, starts)
 	}
 	restored := NewSession(s.opts)
-	if restored.binding.ThreadID != original.Session || restored.binding.ToolRenewal == nil || restored.binding.ToolRenewal.CallID != original.CallID || !restored.binding.ToolRenewal.Attempted || restored.binding.ToolRenewal.NewThread != "" {
+	if restored.binding.ThreadID != head.Session || restored.binding.ToolRenewal == nil || restored.binding.ToolRenewal.CallID != "idle-unknown" || !restored.binding.ToolRenewal.Attempted || restored.binding.ToolRenewal.NewThread != "" {
 		t.Fatal("original unknown attempt not retained", restored.binding)
 	}
 }

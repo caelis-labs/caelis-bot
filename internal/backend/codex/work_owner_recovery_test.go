@@ -123,7 +123,7 @@ func TestWorkerExplicitNewWorkRecoveryFromExitedPrivateOwner(t *testing.T) {
 			if err := os.MkdirAll(workspace, 0700); err != nil {
 				t.Fatal(err)
 			}
-			work, err := w.StartWork(testContext(t), api.WorkStart{ID: nextID, Workspace: workspace, Instructions: "Synthetic Worker fixture", TaskStart: api.TaskStart{RequestID: "new-owner-original-create", Title: "New work", Prompt: "Synthetic native request only"}, ExecutionOverride: &api.WorkExecutionSettings{Model: "native-default"}})
+			work, err := w.StartWork(testContext(t), api.WorkStart{ID: nextID, Workspace: workspace, TaskStart: api.TaskStart{RequestID: "new-owner-original-create", Title: "New work", Prompt: "Synthetic native request only"}, ExecutionOverride: &api.WorkExecutionSettings{Model: "native-default"}})
 			if err != nil || work.Outcome != "accepted" || work.Status != "working" {
 				t.Fatal("new owner could not create independent work", work, err)
 			}
@@ -261,7 +261,7 @@ func TestLocalWorkerRecoversMissingPrivateEndpointWhileOwnerLives(t *testing.T) 
 	if err := os.MkdirAll(workspace, 0700); err != nil {
 		t.Fatal(err)
 	}
-	work, err := w.StartWork(testContext(t), api.WorkStart{ID: next, Workspace: workspace, Instructions: "synthetic",
+	work, err := w.StartWork(testContext(t), api.WorkStart{ID: next, Workspace: workspace,
 		TaskStart:         api.TaskStart{RequestID: "new-shared-start", Title: "New work", Prompt: "Synthetic request"},
 		ExecutionOverride: &api.WorkExecutionSettings{Model: "native-default"}})
 	if err != nil || work.Outcome != "accepted" {

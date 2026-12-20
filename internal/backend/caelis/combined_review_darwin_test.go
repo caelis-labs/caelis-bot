@@ -90,21 +90,7 @@ func TestNativeCombinedReview(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := resident.ConfigureDream(vault, ""); err != nil {
-		t.Fatal(err)
-	}
-	config := &api.ToolConnection{NotebookDirectory: vault.Path(), SkillInstructions: botskills.Instructions(skillPath), BuiltinSkillRoots: []string{filepath.Dir(skillPath)}}
-	config.PrepareContext = func(ctx context.Context) (api.ContextSeed, error) {
-		seed, err := vault.PrepareContext(ctx)
-		if err != nil {
-			return seed, err
-		}
-		handoff := resident.PrepareHandoffContext()
-		seed.Text += handoff.Text
-		seed.HandoffDigest = handoff.HandoffDigest
-		return seed, nil
-	}
-	config.ConsumeContext = resident.ConsumeHandoffContext
+	config := &api.ToolConnection{NotebookDirectory: vault.Path(), SkillInstructions: botskills.Instructions(skillPath), BuiltinSkillRoots: []string{filepath.Dir(skillPath)}, PrepareContext: vault.PrepareContext}
 	s := New(Options{Directory: filepath.Join(root, "bot"), Settings: settings, Execution: api.ExecutionSettings{Model: modelSelector, Effort: "low", ApprovalMode: "workspace-write"}})
 	defer closeNativeFixture(t, s)
 	resident.Start(s)
@@ -133,7 +119,7 @@ func TestNativeCombinedReview(t *testing.T) {
 		}
 	}
 	waitAcceptance(t, ctx, func() bool { return len(model.seen("CASE_ORIGINAL")) == 3 && s.Snapshot().CanSend })
-	if !s.Snapshot().Quiet || s.ConversationState().Session != old || resident.PrepareHandoffContext().HandoffDigest != "" {
+	if !s.Snapshot().Quiet || s.ConversationState().Session != old {
 		t.Fatal("healthy deferral renewed or leaked quiet result")
 	}
 	requests := model.seen("CASE_ORIGINAL")

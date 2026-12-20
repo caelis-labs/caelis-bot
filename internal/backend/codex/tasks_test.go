@@ -12,7 +12,6 @@ import (
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/botpolicy"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 )
 
@@ -49,7 +48,7 @@ func taskPair(t *testing.T) (*Session, *sessionFixture, *taskFixture, *tasks.Man
 				return d.account, true
 			}
 		case "thread/start":
-			if p["developerInstructions"] != botpolicy.WorkerInstructions {
+			if _, hasDev := p["developerInstructions"]; hasDev {
 				return nil, false
 			}
 			d.starts++
@@ -417,7 +416,10 @@ func TestTaskPersistenceFailureCannotDispatchOrChangeKnownState(t *testing.T) {
 func TestWorkerParametersPreserveExplicitExecutionMode(t *testing.T) {
 	s := NewSession(SessionOptions{Directory: t.TempDir(), Execution: api.ExecutionSettings{Model: "synthetic-model", Effort: "high", ServiceTier: "fast", ApprovalMode: "read-only"}})
 	defer s.cancelLife()
-	p := s.workerParams("/synthetic/task", botpolicy.WorkerInstructions, &taskRecord{Execution: &api.WorkExecutionSettings{Model: "work-model", Effort: "high", ServiceTier: "fast"}})
+	p := s.workerParams("/synthetic/task", &taskRecord{Execution: &api.WorkExecutionSettings{Model: "work-model", Effort: "high", ServiceTier: "fast"}})
+	if _, hasDev := p["developerInstructions"]; hasDev {
+		t.Fatal("workerParams injected fixed developerInstructions")
+	}
 	if p["sandbox"] != "read-only" || p["approvalPolicy"] != "never" || p["approvalsReviewer"] != "user" || p["model"] != "work-model" || p["serviceTier"] != "fast" || p["config"].(map[string]any)["model_reasoning_effort"] != "high" {
 		t.Fatal("worker changed explicit settings")
 	}
@@ -478,5 +480,69 @@ func TestPrivateNotebookCreationRejectedBeforeNativeDispatch(t *testing.T) {
 	s.mu.Unlock()
 	if thread != "" {
 		t.Fatal("rejected creation acquired native history")
+	}
+}
+
+func TestLegacyCodexWorkerBindingWithInstructionsLoadsAndResumesWithoutDeveloperInstructions(t *testing.T) {
+	s, f, d, _ := taskPair(t)
+	workspace, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	const taskID = "task-abcdef1234567890abcdef1234567890"
+	const threadID = "legacy-worker-thread"
+	legacy := `{
+  "version": 1,
+  "threadId": "thread-1",
+  "tasks": {
+    "task-abcdef1234567890abcdef1234567890": {
+      "view": {"id": "task-abcdef1234567890abcdef1234567890", "title": "Legacy task", "workspace": ` + string(raw(workspace)) + `, "status": "completed", "outcome": "accepted"},
+      "thread": "legacy-worker-thread",
+      "fingerprint": "fp-legacy",
+      "instructions": "Legacy fixed worker instructions that must be ignored",
+      "requests": {"orig-start": {"kind": "start", "fingerprint": "fp-legacy", "outcome": "accepted"}}
+    }
+  }
+}`
+	stateFile := filepath.Join(t.TempDir(), "conversation.json")
+	if err := os.WriteFile(stateFile, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reopened := NewSession(SessionOptions{Directory: s.opts.Directory, StateFile: stateFile})
+	defer reopened.cancelLife()
+	if reopened.loadErr != nil {
+		t.Fatalf("legacy task instructions blocked load: %v", reopened.loadErr)
+	}
+	reopened.mu.Lock()
+	reopened.client = s.client
+	reopened.state.Connection = "ready"
+	reopened.state.CanSend = true
+	rec := reopened.binding.Tasks[taskID]
+	reopened.mu.Unlock()
+	if rec == nil || rec.Thread != threadID {
+		t.Fatalf("legacy task missing after load: %+v", rec)
+	}
+	f.mu.Lock()
+	f.workers[threadID] = nativeThread{ID: threadID}
+	d.models[threadID] = threadExecutionResponse{Thread: nativeThread{ID: threadID}, Model: "native-default", ModelProvider: "fixture"}
+	f.mu.Unlock()
+	const followUp = "User follow-up instruction preserved verbatim."
+	res, err := reopened.SendWork(testContext(t), api.TaskMessage{ID: taskID, RequestID: "follow-up-1", Prompt: followUp})
+	if err != nil || res.Outcome != "accepted" {
+		t.Fatalf("legacy task continuation failed: %+v %v", res, err)
+	}
+	f.mu.Lock()
+	resumed, turn := d.resumed, d.turnParams
+	f.mu.Unlock()
+	if _, hasDev := resumed["developerInstructions"]; hasDev {
+		t.Fatalf("thread/resume sent developerInstructions: %+v", resumed)
+	}
+	input, _ := json.Marshal(turn["input"])
+	if !strings.Contains(string(input), followUp) {
+		t.Fatalf("user follow-up prompt was lost: %s", input)
+	}
+	savedBytes, err := os.ReadFile(stateFile)
+	if err != nil || strings.Contains(string(savedBytes), `"instructions"`) {
+		t.Fatalf("saved task record still persisted retired instructions: %v %s", err, savedBytes)
 	}
 }

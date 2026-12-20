@@ -9,7 +9,6 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/backend/caelis"
 	"github.com/caelis-labs/caelis-bot/internal/bot"
 	"github.com/caelis-labs/caelis-bot/internal/botskills"
 	"github.com/caelis-labs/caelis-bot/internal/botworkspace"
@@ -60,15 +59,13 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 			config := bridge.Config(executable)
 			config.DeliverSystem = resident.SubmitSystem
 			config.NotebookDirectory = notebookDir
-			_, nativeApplication := engine.(*caelis.Session)
 			_, directACP := engine.(api.ResidentMCPInvocation)
-			if nativeApplication || directACP {
+			if directACP {
+				// Available to ACP peers that do not implement native workspace
+				// discovery. Official Codex, Caelis, and AGY use native discovery.
 				config.ReadWorkspaceRules = func() (string, error) {
 					return botworkspace.ReadNotebookRules(notebookDir)
 				}
-			}
-			if directACP {
-				// Available to ACP peers that need explicit workspace guidance.
 				config.SkillInstructions = botskills.Instructions(skillPath)
 			}
 			if a.plugins != nil {
@@ -80,31 +77,17 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 				a.mu.Lock()
 				vault := a.notebook
 				a.mu.Unlock()
-				var seed api.ContextSeed
 				if vault == nil {
-					seed = api.ContextSeed{}
-				} else {
-					var err error
-					seed, err = vault.PrepareContext(ctx)
-					if err != nil {
-						if a.host.ReportError != nil {
-							a.host.ReportError(err)
-						}
-						return api.ContextSeed{}, err
+					return api.ContextSeed{}, nil
+				}
+				seed, err := vault.PrepareContext(ctx)
+				if err != nil {
+					if a.host.ReportError != nil {
+						a.host.ReportError(err)
 					}
+					return api.ContextSeed{}, err
 				}
-				var handoff api.ContextSeed
-				if session, renewedBy := api.ContextSession(ctx); session != "" {
-					handoff = resident.PrepareHandoffContextFor(session, renewedBy)
-				} else {
-					handoff = resident.PrepareHandoffContext()
-				}
-				seed.Text += handoff.Text
-				seed.HandoffDigest = handoff.HandoffDigest
 				return seed, nil
-			}
-			config.ConsumeContext = func(seed api.ContextSeed) error {
-				return resident.ConsumeHandoffContext(seed)
 			}
 			config.PrepareTurn = func(ctx context.Context) error {
 				if err := a.syncPluginIndex(ctx); err != nil && a.host.ReportError != nil {
@@ -279,7 +262,7 @@ func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSetting
 		return nil, err
 	}
 	a.mu.Lock()
-	active, manager, vault, skills, personal := a.companion, a.tasks, a.notebook, a.skillPath, a.personal
+	active, manager, personal := a.companion, a.tasks, a.personal
 	a.mu.Unlock()
 	resident := active.ForProvider(settings.Runtime)
 	resident.ConfigureDiagnostics(a.host.Diagnostics)
@@ -291,11 +274,6 @@ func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSetting
 	}
 	if _, ok := engine.(api.IdleConversationRenewal); ok {
 		resident.ConfigureIdleConversation(a.Backend.BotConversationActivity)
-	}
-	if vault != nil && skills != "" {
-		if err := resident.ConfigureDream(vault, skills); err != nil {
-			return nil, err
-		}
 	}
 	if manager != nil {
 		if err := resident.ConfigureTasks(manager, residentReports{a, engine, manager}); err != nil {

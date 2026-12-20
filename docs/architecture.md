@@ -165,7 +165,7 @@ session confirms the requested model and parameters before sending the prompt.
 
 Current profiles use Core's ordinary shell and environment defaults. When
 selecting ACP on an earlier profile that explicitly encoded those defaults,
-Bot uses the existing idle handoff and keeps prior history and receipts under
+Bot uses the existing idle renewal and keeps prior history and receipts under
 their original owner. A custom execution binding remains in use and selection
 returns a compatibility error. Older Hosts continue to support their existing
 native and Worker choices.
@@ -259,12 +259,17 @@ without sending the prompt again. A v2 resume snapshot can restore foreground
 activity. An unanswered prompt without exact insertion evidence remains
 unknown even when its session resumes.
 
-The resident starts in the Notebook with Bot's scoped stdio MCP and selected
-Skills. Worker Sessions use their own workspace and the Agent's native
-configuration. Agent login belongs to the CLI. Bot-owned MCP and Skill
-selection is captured on the next session open. ACP session options provide
-model and reasoning choices. Worker catalog discovery uses an independent
-session, and selection requires native readback before input is sent.
+The resident starts in the Notebook with Bot's scoped stdio MCP and native
+workspace discovery for `Notebook/AGENTS.md`, `caelis-bot-core`, and projected
+plugin Skill links in `Notebook/.agents/skills`. Non-native ACP peers without
+workspace discovery fall back to host-provided rules and selected Skill paths.
+Worker Sessions use their own workspace and the Agent's native configuration
+without fixed host worker instructions or prompt prefixes. Agent login belongs
+to the CLI. Bot-owned MCP and Skill selection is captured on the next session
+open, and managed Skill links under `Notebook/.agents/skills` update
+immediately on plugin toggles. ACP session options provide model and reasoning
+choices. Worker catalog discovery uses an independent session, and selection
+requires native readback before input is sent.
 
 The Notebook resident gets its own official agy child on first open and when
 loading the original Session after a disconnect. ACP exposes no per-Session MCP
@@ -284,10 +289,9 @@ inputs. The original Worker binding stays available for history and receipts.
 Bot keeps up to two idle Worker processes warm, preferring sessions that cannot
 reload. Under pressure it releases older idle processes. Continuation reopens
 only the original native session and requires its original workspace.
-For a pre-upgrade handoff, Bot reconciles the original call and native
-receipt. Old in-flight output, permission choices and form requests retain
-their original connection. Only the matching successor receives the private
-summary, which is consumed after durable acceptance.
+Legacy Dream and Handoff summary rotation is retired: Bot does not inject or
+consume old handoff summaries, ignores historical Dream/Handoff files without
+deleting user disk data, and rotates directly through idle conversation renewal.
 
 Clock and legacy callback wakes use Bot's existing delivery ledger. Registration
 references remain provenance. ACP admits wakes while idle and checks
@@ -690,27 +694,37 @@ The resident binding installs the English Personal Agent rules in
 the Notebook while it updates its marked block and publishes the combined file
 atomically. Bytes outside the marked block remain user-owned.
 
-Codex and official `agy acp` discover instructions in their Notebook cwd.
-Caelis v0.92.1 discovers project Skills in its explicit Application profile.
-That profile does not support CWD instruction inheritance, so the Bot
-includes the root document with the first applicable resident input. The
-same path covers Core-managed ACP peers without known native discovery.
-Core-managed Antigravity uses native discovery from the Notebook cwd.
-The direct ACP adapter uses native discovery for official `agy acp`, an
-advertised appended system prompt for compatible peers, or a prompt context
-block on the first applicable input. The compatibility input follows the
-original session's receipt through restart. An uncertain input is never
-repeated. These paths preserve existing turns and keep dynamic context,
-approval policy and execution with their existing owners. Runtime caches and
-an earlier session's history can limit when an edited rule becomes effective.
+Codex, official `agy acp`, and Caelis (via `inherit.cwd_instructions: true` on
+its explicit Application profile) discover `Notebook/AGENTS.md` natively from
+the Notebook cwd without prepending workspace rules to the first user message.
+Caelis sets `inherit.cwd_instructions: true` on new resident sessions as well
+as idle renewals and lost/archived rebuilds; existing pre-upgrade sessions keep
+their immutable creation-time `inherit` setting until the next renewal or
+rebuild. With `inherit.cwd_instructions: true`, pinned Core v0.97.1 assembles
+native `<user_custom_instructions>` in precedence order (Host process
+`SystemPrompt` if set, `Notebook/AGENTS.md` in the bound cwd without parent
+traversal, and global `~/.agents/AGENTS.md` overridden by `Notebook/AGENTS.md`
+on conflict), while keeping sandbox, permissions, tool sets, MCP servers, Skill
+roots/dirs, and `inherit.workspace_memory` isolated in the explicit profile.
+Core-managed Antigravity uses native discovery from the Notebook cwd. Only
+direct ACP peers without native workspace discovery retain the host fallback
+(`ReadWorkspaceRules`, `SkillInstructions`, and selected Skill paths), keeping
+receipt tracking across restarts without repeating uncertain inputs. Runtime
+caches and an earlier session's history can limit when an edited rule becomes
+effective.
 
 [Packaged English skills](../internal/botskills/skills.go) are installed for the
-resident in `Notebook/.agents/skills`. The app retains its private bundled copy
-for host workflows. Discovery exposes metadata and the model reads the manual
-and its references on demand. Worker scopes receive their own native rules and
-skills. New Worker input cannot use the private Notebook as its workspace,
-including a nested directory. Original approval, question, and receipt access
-stays with the existing owner.
+resident in `Notebook/.agents/skills`. Selected plugin Skill links are
+projected into `Notebook/.agents/skills` via a shared workspace manager
+(`.caelis-bot-links.json`) across Codex, official `agy acp`, and Caelis so
+standalone AGY usage, plugin toggles, and backend switches stay aligned while
+protecting user-created directories, files, and links. The app retains its
+private bundled copy for host workflows. Discovery exposes metadata and the
+model reads the manual and its references on demand. Worker scopes receive
+their own native rules and skills with no fixed host worker instructions or
+prompt prefixes. New Worker input cannot use the private Notebook as its
+workspace, including a nested directory. Original approval, question, and
+receipt access stays with the existing owner.
 
 Resident project Skills live under `Notebook/.agents/skills`. Codex discovers
 this directory natively. The Bot adapter registers it as a Skill directory for
@@ -1133,8 +1147,8 @@ The renderer measures visible quiet time with a monotonic clock. Only a late-nig
 idle Caelis pose can drift off. The host combines resident activity with confirmed
 Worker activity from the existing watchlist, even for unpinned work. New message
 identities stay native. The pet receives only an activity edge. Sleep reduces
-the frame budget and holds a single frame under reduced motion. Dream remains
-a separate backend fact and the renderer schedules no work.
+the frame budget and holds a single frame under reduced motion. The renderer
+schedules no background work.
 
 Chat/settings retain independent windows and drafts; closing a native sheet/window grants
 no action. Capture owns immutable bytes, opaque handles and independent receipts; only

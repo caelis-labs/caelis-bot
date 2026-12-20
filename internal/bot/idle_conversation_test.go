@@ -14,8 +14,15 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
+type conversationStateEngine struct {
+	fakeEngine
+	state api.ConversationState
+}
+
+func (e *conversationStateEngine) ConversationState() api.ConversationState { return e.state }
+
 type idleConversationFixture struct {
-	legacyDreamEngine
+	conversationStateEngine
 	calls   int
 	failure error
 	onRenew func(context.Context)
@@ -59,7 +66,7 @@ func TestDailyRenewalBeforePrompt(t *testing.T) {
 		t.Run(scenario.name, func(t *testing.T) {
 			ctx := t.Context()
 			r, _, now := fixture(t)
-			engine := &idleConversationFixture{legacyDreamEngine: legacyDreamEngine{
+			engine := &idleConversationFixture{conversationStateEngine: conversationStateEngine{
 				fakeEngine: fakeEngine{view: api.Snapshot{CanSend: !scenario.busy}, outcome: "accepted"},
 				state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, ChatOwner: "original"},
 			}}
@@ -156,7 +163,7 @@ func TestReplayAcrossDayDoesNotRestartHumanClock(t *testing.T) {
 
 func TestContinuousUserConversationsNeverAgeOut(t *testing.T) {
 	r, _, now := fixture(t)
-	engine := &idleConversationFixture{legacyDreamEngine: legacyDreamEngine{
+	engine := &idleConversationFixture{conversationStateEngine: conversationStateEngine{
 		fakeEngine: fakeEngine{view: api.Snapshot{CanSend: true}, outcome: "accepted"},
 		state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, ChatOwner: "original"},
 	}}
@@ -178,7 +185,7 @@ func TestChannelTransportReceiptDoesNotSuppressIdleRenewal(t *testing.T) {
 	for _, request := range []string{"telegram:123:1", "weixin:test"} {
 		t.Run(request, func(t *testing.T) {
 			r, _, now := fixture(t)
-			engine := &idleConversationFixture{legacyDreamEngine: legacyDreamEngine{
+			engine := &idleConversationFixture{conversationStateEngine: conversationStateEngine{
 				fakeEngine: fakeEngine{view: api.Snapshot{CanSend: true}, outcome: "accepted"},
 				state:      api.ConversationState{Session: "original", Turn: "original-turn", Observed: true, Idle: true, ChatOwner: "original"},
 			}}

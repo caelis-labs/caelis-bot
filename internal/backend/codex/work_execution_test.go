@@ -6,7 +6,6 @@ import (
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/botpolicy"
 )
 
 func TestDelegateEffortOnResolvedWorker(t *testing.T) {
@@ -352,7 +351,7 @@ func TestClearedWorkOverrideResolvesEffectiveDefaults(t *testing.T) {
 			}
 			work := api.WorkStart{
 				TaskStart: api.TaskStart{RequestID: "cleared-override-request", Title: "Fixture", Prompt: "Synthetic work", Workspace: workspace},
-				ID:        "task-1234567890abcdef1234567890abcdef", Workspace: workspace, Instructions: botpolicy.WorkerInstructions,
+				ID:        "task-1234567890abcdef1234567890abcdef", Workspace: workspace,
 				ExecutionOverride: &api.WorkExecutionSettings{},
 			}
 			v, err := s.StartWork(t.Context(), work)

@@ -39,7 +39,7 @@ func (f *budgetTasks) StartTask(ctx context.Context, in api.TaskStart) (api.Task
 func fileBudgetBridge(t *testing.T, f *budgetTasks) (*Runtime, *Bridge) {
 	t.Helper()
 	r, _, _ := fixture(t)
-	r.engine = &legacyDreamEngine{state: api.ConversationState{Session: "resident", Turn: "original-turn", TurnKey: "original-key"}}
+	r.engine = &stateSourceEngine{state: api.ConversationState{Session: "resident", Turn: "original-turn", TurnKey: "original-key"}}
 	r.ConfigureTasks(f, nil)
 	b, err := Serve(r)
 	if err != nil {

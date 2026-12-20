@@ -48,7 +48,7 @@ func (e *WorkMessageRejection) Unwrap() error { return e.Cause }
 
 type WorkStart struct {
 	TaskStart
-	ID, Workspace, Instructions string
+	ID, Workspace string
 	// ExecutionOverride is host-owned and applies only to a new worker.
 	ExecutionOverride *WorkExecutionSettings `json:"-"`
 }

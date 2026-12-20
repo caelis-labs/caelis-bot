@@ -541,7 +541,7 @@ func TestGuardianHostIntegration(t *testing.T) {
 		}
 		defer vault.Close()
 		config := fixtureConfig.Clone()
-		config.NotebookDirectory, config.PrepareContext, config.ConsumeContext = vault.Path(), vault.PrepareContext, vault.ConsumeContext
+		config.NotebookDirectory, config.PrepareContext = vault.Path(), vault.PrepareContext
 		opts := Options{Directory: filepath.Join(dir, "binding"), Settings: settings, Execution: api.ExecutionSettings{Model: mainSelector}, RequireApproval: true}
 		legacy := New(opts)
 		defer closeNativeFixture(t, legacy)
@@ -579,9 +579,6 @@ func TestGuardianHostIntegration(t *testing.T) {
 			t.Fatal(e)
 		}
 		defer resident.Close()
-		if e = resident.ConfigureDream(vault, ""); e != nil {
-			t.Fatal(e)
-		}
 		resident.Start(upgraded)
 		for range 3 {
 			if e = resident.Tick(ctx); e != nil {

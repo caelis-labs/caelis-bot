@@ -141,7 +141,6 @@ func (c *connection) observeInsertion(id string, reply wire.RPCResponse) error {
 		return errors.New("ACP prompt response omitted the inserted message ID")
 	}
 	e, s := c.engine, c.session
-	defer e.consumeSeed(s, c.tools)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	t := s.active

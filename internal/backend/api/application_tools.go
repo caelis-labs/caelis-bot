@@ -47,12 +47,6 @@ func ToolInvocationFromContext(ctx context.Context) (ToolInvocation, bool) {
 	return invocation, ok && invocation.Provider != "" && invocation.CallID != "" && invocation.Session != "" && invocation.Turn != ""
 }
 
-// ToolContextRenewer creates and commits a fresh resident Session for a durable
-// handoff. Repeated calls use the original ID.
-type ToolContextRenewer interface {
-	RenewAfterTool(context.Context, ToolInvocation) (string, error)
-}
-
 // ApplicationCapabilities describes native execution boundaries, not UI state.
 // Adapters that implement this port explicitly qualify the available modes.
 type ApplicationCapabilities struct {

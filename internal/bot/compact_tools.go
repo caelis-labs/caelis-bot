@@ -47,9 +47,6 @@ func (r *Runtime) CallTool(ctx context.Context, name string, raw json.RawMessage
 	if stopped {
 		return compactError("stopped", errors.New("Bot stopped"))
 	}
-	if r.handoffBlocksTool(ctx) {
-		return compactError("context_handoff", errors.New("Bot context is handing off; finish this turn without starting more work"))
-	}
 	var def *api.ToolDefinition
 	for _, d := range r.Definitions() {
 		if d.Name == name {

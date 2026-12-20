@@ -14,18 +14,17 @@ const receiptBatch = 256
 type receiptKey struct {
 	path, outcome, digest, turn, selection string
 	source                                 wire.SessionSource
-	rules                                  bool
 }
 
 func (j journal) receiptKey() (receiptKey, bool) {
 	if (j.Outcome != "committed" && j.Outcome != "accepted") ||
 		j.ManualMCP != nil || j.SystemSource != "" || j.SystemFingerprint != "" || j.StopTarget != nil || j.Work != nil ||
-		j.OriginRequests != nil || j.OriginOwner != "" || j.ReceiptID != "" || j.Dream ||
+		j.OriginRequests != nil || j.OriginOwner != "" || j.ReceiptID != "" ||
 		j.HostNotice || j.PendingInput != nil || j.Scheduled || j.Body != nil ||
 		j.Resource != "" || j.Source.AuthorizedSource != nil || j.Source.GrantId != nil || j.RenewalDeferred {
 		return receiptKey{}, false
 	}
-	return receiptKey{j.Path, j.Outcome, j.Digest, j.TurnID, j.SelectionHash, j.Source, j.WorkspaceRules}, true
+	return receiptKey{j.Path, j.Outcome, j.Digest, j.TurnID, j.SelectionHash, j.Source}, true
 }
 
 // The receipt blocks are ordinary JSON objects in V2 and arrays of

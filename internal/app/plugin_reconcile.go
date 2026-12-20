@@ -131,7 +131,8 @@ func (a *Application) reconcilePlugins() {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		a.pluginAdmission.Lock()
-		adapter, ok := a.currentEngine().(api.PluginConfigurator)
+		engine := a.currentEngine()
+		adapter, ok := engine.(api.PluginConfigurator)
 		if !ok {
 			a.pluginAdmission.Unlock()
 			cancel()
@@ -185,6 +186,16 @@ func (a *Application) reconcilePlugins() {
 			return
 		}
 		latestRevision := a.pluginSelection().Revision
+		a.residentMu.Lock()
+		for _, entry := range a.residents {
+			if entry.engine == engine {
+				a.pluginSyncMu.Lock()
+				entry.pluginRevision = projectedRevision
+				a.pluginSyncMu.Unlock()
+				break
+			}
+		}
+		a.residentMu.Unlock()
 		a.pluginSyncMu.Lock()
 		a.pluginSyncRevision = projectedRevision
 		a.pluginSyncError = false
