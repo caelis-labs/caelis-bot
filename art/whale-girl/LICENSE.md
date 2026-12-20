@@ -31,4 +31,6 @@ Third-party rights remain with their respective holders.
 
 The [distribution notice](../../frontend/public/models/whale-girl-SOURCES.md) accompanies the
 finished assets. The standalone Caelis character has its [own license](../../ASSET-LICENSE.md).
-Modeling scripts and viewer code are [Apache-2.0](../../LICENSE).
+Starting with the next release after `v0.38.3`, modeling scripts and viewer code
+are licensed under [MITNC-1.0](../../LICENSE) (`LicenseRef-MITNC-1.0`); releases
+through `v0.38.3` remain under [Apache-2.0](../../ASSET-LICENSE.md#apache-license-version-20).

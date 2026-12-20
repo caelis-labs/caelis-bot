@@ -10,7 +10,7 @@
 
 应用代码与角色制作统一由本仓库维护。[角色制作目录](../art/README.md) 包含可编辑模型、通用骨架、独立道具和各自的来源。应用构建只消费成品，无需 Blender 或额外仓库。
 
-Caelis 角色、头像和品牌图标按 [角色许可证](../ASSET-LICENSE.md) 授权，在代码许可条款基础上增加“禁止未授权商用”。纸飞机和回退模型使用 Apache-2.0。鲸鱼娘沿用参考图的 CC BY-NC-SA 4.0 及署名，详见制作目录。
+Caelis 角色、头像和品牌图标按 [角色许可证](../ASSET-LICENSE.md) 授权，在 Apache-2.0 条款基础上增加“禁止未授权商用”。纸飞机和回退模型使用 Apache-2.0。鲸鱼娘沿用参考图的 CC BY-NC-SA 4.0 及署名，详见制作目录。
 GLB 可被提取；交付包不能包含私钥、制作备注、参考材料或源工程。
 
 ## 本地导入合同 v1
@@ -99,14 +99,15 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 .cache/content-pack init \
   --dir .cache/content-demo/orbit \
   --id example.orbit --name Orbit --author 'Caelis Bot contributors' \
-  --license Apache-2.0 --license-file LICENSE \
+  --license Apache-2.0 --license-file path/to/APACHE-2.0.txt \
   --model frontend/public/models/stick.glb
 .cache/content-pack pack \
   --out .cache/content-demo/orbit-1.0.0.caelispack .cache/content-demo/orbit
 .cache/content-pack verify .cache/content-demo/orbit-1.0.0.caelispack
 ```
 
-`init` 的输出目录必须不存在。替换 `--model` 可使用自己的 GLB；加 `--avatar portrait.png`
+`init` 的输出目录必须不存在。示例中的 `stick.glb` 仍适用 Apache-2.0（全文见
+`ASSET-LICENSE.md`），因此 `--license-file` 应指向独立的 Apache-2.0 文本文件，勿直接传入根目录的 `MITNC-1.0` `LICENSE`。替换 `--model` 可使用自己的 GLB；加 `--avatar portrait.png`
 指定头像，只做头像时省略 `--model`。多个角色或变体通过编辑清单增加。`pack` 和 `verify`
 使用与 App 相同的 Go 校验器；相同源目录和清单确定性地产生相同包，失败时退出码非零。
 可用 `unpack --out <新目录> <文件.caelispack>` 安全还原有权修改的包，工具不授予二创权利。
