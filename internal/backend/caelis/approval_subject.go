@@ -13,7 +13,7 @@ import (
 func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 	out := api.Approval{Status: "pending", Choices: []api.Choice{}}
 	sensitive, opaque := approvalInputPresence(a.Permission)
-	if sensitive || a.Subject != nil && value(a.Subject.SensitiveInput) {
+	if sensitive || a.Subject != nil && (value(a.Subject.SensitiveInput) || subjectHasSensitiveField(a.Subject)) {
 		out.UserOnlyReason = "sensitive"
 	}
 	if a.Subject != nil {
@@ -45,6 +45,13 @@ func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 			Subject *wire.ApprovalSubject `json:"subject"`
 		}{subject}, "", "  ")
 		out.Details = string(details)
+		if out.UserOnlyReason == "" {
+			if opaque || value(a.Subject.OpaqueInput) || subjectHasOpaqueField(a.Subject) {
+				out.UserOnlyReason = "opaque_request"
+			} else if out.ChannelDisclosure == nil {
+				out.UserOnlyReason = "incomplete_request"
+			}
+		}
 	} else {
 		if !sensitive && !opaque {
 			out.Title, out.Description = permissionTitle(p), permissionDescription(p)
@@ -67,6 +74,9 @@ func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 				OpaqueInput    bool   `json:"opaque_input,omitempty"`
 			}{"opaque", sensitive, opaque}, "", "  ")
 			out.Details = string(details)
+		}
+		if out.UserOnlyReason == "" {
+			out.UserOnlyReason = "opaque_request"
 		}
 	}
 	if out.Title == "" {
@@ -93,6 +103,42 @@ func permissionDescription(p nativePermission) string {
 		return p.Context.Description
 	}
 	return ""
+}
+
+func subjectFields(subject *wire.ApprovalSubject) []wire.ApprovalField {
+	if subject == nil {
+		return nil
+	}
+	fields := []wire.ApprovalField{subject.Tool, subject.Operation, subject.Effect, subject.Scope}
+	if subject.Title != nil {
+		fields = append(fields, *subject.Title)
+	}
+	if subject.Description != nil {
+		fields = append(fields, *subject.Description)
+	}
+	fields = append(fields, subject.Targets...)
+	for _, grant := range subject.Grants {
+		fields = append(fields, grant.Scope)
+	}
+	return fields
+}
+
+func subjectHasSensitiveField(subject *wire.ApprovalSubject) bool {
+	for _, field := range subjectFields(subject) {
+		if value(field.Sensitive) {
+			return true
+		}
+	}
+	return false
+}
+
+func subjectHasOpaqueField(subject *wire.ApprovalSubject) bool {
+	for _, field := range subjectFields(subject) {
+		if field.State == wire.ApprovalFieldStateOpaque {
+			return true
+		}
+	}
+	return false
 }
 
 func approvalFieldText(field *wire.ApprovalField) string {

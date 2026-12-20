@@ -231,8 +231,53 @@ func TestChannelApprovalSubjectUsesOnlyCompletePublicGrants(t *testing.T) {
 			t.Fatal(err)
 		}
 		body, ref, err := control.Card(card)
-		if err != nil || ref == "" || !strings.Contains(body, "fixture/output") || !strings.Contains(body, "Allow once：this operation") || strings.Contains(body, "option_id") || card.GuardianEligible() {
+		if err != nil || ref == "" || !strings.Contains(body, "fixture/output") || !strings.Contains(body, "Allow once：this operation") || strings.Contains(body, "option_id") || card.GuardianEligible() != worker {
 			t.Fatal(body, err)
 		}
+		if worker && (card.Action != "Write fixture output" || card.Target != "fixture/output" || !strings.Contains(card.Details, "Write fixture output") || card.ChannelDisclosure == nil || card.WorkerRestriction() != "") {
+			t.Fatalf("complete public subject lost original payload or eligibility: %+v", card)
+		}
+	}
+}
+
+func TestWorkApprovalCompletePublicSubjectPreservesPayloadAndDecides(t *testing.T) {
+	a := testApproval()
+	sub := subjectFixture()
+	sub.OpaqueInput, sub.SensitiveInput, sub.TargetsTruncated, sub.GrantsTruncated = nil, nil, nil, nil
+	sub.Targets = sub.Targets[:1]
+	sub.Effect = subjectField(wire.ApprovalFieldStateKnown, "write to the named output")
+	sub.Grants[1].Scope = subjectField(wire.ApprovalFieldStateKnown, "reject the operation")
+	a.Subject = sub
+	head := nativeWorkHead("later-turn")
+	head.Approval.Active = a
+	var posts atomic.Int32
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			writeFixture(w, head)
+			return
+		}
+		posts.Add(1)
+		var req wire.ResolveApprovalRequest
+		if json.NewDecoder(r.Body).Decode(&req) != nil || req.Target != *a.Target || req.ApprovalRequestId != a.RequestId || value(req.OptionId) != "native-reject" || req.Approved {
+			t.Errorf("decision changed original target or option: %+v", req)
+		}
+		writeFixture(w, wire.CommandResult{OperationId: value(req.OperationId), Outcome: "committed"})
+	})
+	addServiceWorker(s, "task", "work", head)
+	out, err := s.ObserveWork(t.Context(), "task")
+	if err != nil || len(out.Approvals) != 1 {
+		t.Fatalf("observe work failed: %+v err=%v", out, err)
+	}
+	card := out.Approvals[0]
+	if !card.GuardianEligible() || card.WorkerRestriction() != "" || card.Action != "Write fixture output" || card.Target != "fixture/output" ||
+		!strings.Contains(card.Details, "Write fixture output") || len(card.Choices) != 2 {
+		t.Fatalf("complete public subject lost payload or eligibility: %+v", card)
+	}
+	if err := s.DecideWork(t.Context(), api.WorkDecision{TaskID: "task", RequestID: "bad-option", Decision: api.Decision{ID: card.ID, Choice: "not-offered"}}); err == nil || posts.Load() != 0 {
+		t.Fatalf("provider did not reject unoffered choice: err=%v posts=%d", err, posts.Load())
+	}
+	in := api.WorkDecision{TaskID: "task", RequestID: "complete-subject-decision", Decision: api.Decision{ID: card.ID, Choice: "native-reject"}}
+	if err := s.DecideWork(t.Context(), in); err != nil || posts.Load() != 1 {
+		t.Fatalf("complete subject decision failed: err=%v posts=%d", err, posts.Load())
 	}
 }

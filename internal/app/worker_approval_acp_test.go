@@ -83,7 +83,15 @@ func runWorkerPermissionFixture(input io.Reader, output io.Writer) error {
 				command["CommandLine"] = "printf bot_probe"
 			case strings.Contains(string(request.Params), "long-command"):
 				command["CommandLine"] = "printf " + strings.Repeat("fixture", 100)
+			case strings.Contains(string(request.Params), "raw-edit"):
+				tool = map[string]any{
+					"kind": "edit", "name": "edit_file", "toolCallId": "fixture-raw-edit", "status": "pending",
+					"title":     "Edit README.md",
+					"locations": []map[string]any{{"path": "/fixture/README.md"}},
+					"rawInput":  map[string]any{"path": "/fixture/README.md", "newText": "bridge-edit-regression"},
+				}
 			case strings.Contains(string(request.Params), "opaque-edit"):
+				choices = append(choices, map[string]string{"optionId": "native-allow-always", "kind": "allow_always", "name": "Always allow"})
 				tool = map[string]any{"kind": "edit", "toolCallId": "fixture-edit", "status": "pending",
 					"title": "File ../../opaque-fixture.go", "rawInput": map[string]any{"diff": "opaque-fixture-diff"}}
 			}
@@ -192,8 +200,8 @@ func TestACPWorkerApprovalInboxPreservesNativeNoticeAndDecisionReceipts(t *testi
 		t.Fatal("receipt for the notice hid the pending user card")
 	}
 	read := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+bridgeable.ID+`"}}`))
-	if card, ok := read.StructuredContent["data"].(api.Approval); !ok || card.ID != bridgeable.ID || card.TaskID != bridgeable.TaskID || card.Command == nil || card.Command.BypassSandbox != nil || strings.Contains(read.Content[0]["text"], "fixture-shell") {
-		t.Fatalf("resident could not read original approval: %+v", read)
+	if card, ok := read.StructuredContent["data"].(api.Approval); !ok || card.ID != bridgeable.ID || card.TaskID != bridgeable.TaskID || card.Action != "permission" || card.Command == nil || card.Command.BypassSandbox != nil || !strings.Contains(card.Details, "fixture-shell") {
+		t.Fatalf("resident could not read original approval or lost raw payload: %+v", read)
 	}
 	present := func(id string) api.ToolResult {
 		return a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+id+`","present":true}}`))
@@ -535,5 +543,57 @@ func TestACPWorkerFormBridgeAndUserOnlyFallback(t *testing.T) {
 		if !call(`{"type":"decide","approval":"` + card.ID + `","present":true}`).IsError {
 			t.Fatal("resolved card could be presented")
 		}
+	}
+}
+
+func TestACPRawEditPermissionThroughResidentDecisionChain(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	resident := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", CanSend: true}}
+	a, root := fixtureApp(t, resident, Host{})
+	startNoticeResident(t, a)
+	a.companion.ConfigureWorkerInteractions(a)
+
+	owner := permissionOwner(t, a, root)
+	card := startApprovalFixture(t, ctx, owner, root, "raw-edit-worker", "raw-edit")
+	if !card.GuardianEligible() || card.WorkerRestriction() != "" || card.Action != "permission" || card.ChannelDisclosure != nil ||
+		card.Title != "Edit README.md" || !strings.Contains(card.Details, "bridge-edit-regression") {
+		t.Fatalf("raw ACP edit approval lost original payload or was rewritten: %+v", card)
+	}
+	a.observeWorkerApprovalNotice(ctx, a.allApprovalSnapshot())
+	if len(resident.reports) != 1 {
+		t.Fatalf("expected one approval notice, got %+v", resident.reports)
+	}
+	listed := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"list"}}`))
+	if listed.IsError || !strings.Contains(listed.Content[0]["text"], card.ID) || !strings.Contains(listed.Content[0]["text"], "bridge-edit-regression") {
+		t.Fatalf("listed approval lost original text/payload: %+v", listed)
+	}
+	read := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"`+card.ID+`"}}`))
+	got, ok := read.StructuredContent["data"].(api.Approval)
+	if read.IsError || !ok || got.Action != "permission" || got.Title != "Edit README.md" || !strings.Contains(got.Details, "bridge-edit-regression") || len(got.Choices) != 2 {
+		t.Fatalf("read approval lost original payload or choices: %+v", read)
+	}
+	bad := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+card.ID+`","choice":"not-offered"}}`))
+	if !bad.IsError || bad.StructuredContent["outcome"] != "rejected" {
+		t.Fatalf("unoffered choice was not rejected: %+v", bad)
+	}
+	decided := a.companion.CallTool(ctx, "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+card.ID+`","choice":"native-reject-once"}}`))
+	resolved, ok := decided.StructuredContent["data"].(api.Approval)
+	if decided.IsError || !ok || resolved.Status != "resolved" || resolved.Resolution == nil || resolved.Resolution.ChoiceID != "native-reject-once" {
+		t.Fatalf("resident decision did not reach real ACP stdio worker: %+v", decided)
+	}
+	for revision := uint64(0); ; {
+		v, err := owner.WaitSnapshot(ctx, revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		work, err := owner.ReadWork(ctx, card.TaskID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if work.Status == "completed" {
+			break
+		}
+		revision = v.Revision
 	}
 }

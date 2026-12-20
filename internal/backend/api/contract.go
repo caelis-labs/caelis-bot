@@ -394,9 +394,8 @@ type ApprovalDisclosure struct {
 	Grants                 map[string]string
 }
 
-// GuardianEligible is deliberately narrow: the resident Bot can inspect the
-// operation, target, scope and non-secret questions without opaque payloads.
-// Other Worker requests retain the user's original native card.
+// GuardianEligible reports whether the resident Bot can inspect and decide a
+// pending Worker approval through the bridge without crossing user-only gates.
 func (a Approval) GuardianEligible() bool {
 	return a.Owner == "task" && a.WorkerRestriction() == ""
 }
@@ -443,9 +442,6 @@ func (a Approval) WorkerRestriction() string {
 		if choice.Details != "" || choice.Scope == "rule" || choice.Scope == "always" || choice.Scope == "allow_always" || choice.Scope == "reject_always" {
 			return "extended_scope"
 		}
-	}
-	if a.Details != "" {
-		return "opaque_request"
 	}
 	return ""
 }
