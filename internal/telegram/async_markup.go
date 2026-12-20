@@ -3,7 +3,9 @@ package telegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,29 +28,100 @@ type asyncEdit struct {
 	original  []textchannel.AsyncButtonQuestion
 }
 
+func asyncQuestionKey(itemKey string, index int) string {
+	return fmt.Sprintf("%s:q:%d", itemKey, index)
+}
+
+func (b *Bridge) parseAsyncRecordKey(key string) (itemID string, qIndex int, perQuestion bool) {
+	rest := strings.TrimPrefix(key, "item:")
+	if b.host.TextControl != nil && len(b.host.TextControl.ChannelQuestions(rest)) > 0 {
+		return rest, -1, false
+	}
+	if idx := strings.LastIndex(rest, ":q:"); idx > 0 {
+		if n, err := strconv.Atoi(rest[idx+3:]); err == nil && n >= 0 {
+			return rest[:idx], n, true
+		}
+	}
+	return rest, -1, false
+}
+
+func asyncButtonCallbacks(keys *tg.InlineKeyboardMarkup) []string {
+	if keys == nil {
+		return nil
+	}
+	var out []string
+	for _, row := range keys.InlineKeyboard {
+		for _, button := range row {
+			out = append(out, button.CallbackData)
+		}
+	}
+	return out
+}
+
 func (b *Bridge) sendAsyncQuestion(ctx context.Context, c client, key string, chat int64, questions []textchannel.AsyncButtonQuestion) bool {
-	// A compacted field has no display text. Keep the confirmed body and
-	// let syncAsyncQuestionMarkup retire only the closed buttons.
+	if len(questions) == 0 {
+		return false
+	}
+	if len(questions) == 1 {
+		// A compacted field has no display text. Keep the confirmed body and
+		// let syncAsyncQuestionMarkup retire only the closed buttons.
+		if missingQuestionTitle(questions) {
+			b.mu.Lock()
+			sent := b.state.Messages[key].hasConfirmedMessage()
+			b.mu.Unlock()
+			return sent
+		}
+		text, keys, ok := asyncQuestionCardMessage(questions[0])
+		if !ok {
+			return false
+		}
+		if keys != nil {
+			source := asyncSend{binding: questions[0].Fingerprint, buttons: asyncButtonCallbacks(keys)}
+			ctx = context.WithValue(ctx, asyncSendKey{}, source)
+		}
+		b.sendText(ctx, c, key, chat, text, keys)
+		return true
+	}
+	// Preserve already-delivered legacy single-message multi-question cards
+	// without re-sending duplicate messages.
+	b.mu.Lock()
+	legacySent := b.state.Messages[key].hasConfirmedMessage()
+	b.mu.Unlock()
+	if legacySent {
+		return true
+	}
 	if missingQuestionTitle(questions) {
 		b.mu.Lock()
-		sent := b.state.Messages[key].hasConfirmedMessage()
+		sent := false
+		for i := range questions {
+			if b.state.Messages[asyncQuestionKey(key, i)].hasConfirmedMessage() {
+				sent = true
+				break
+			}
+		}
 		b.mu.Unlock()
 		return sent
 	}
-	text, keys, ok := asyncQuestionButtons(questions)
-	if !ok {
-		return false
-	}
-	if keys != nil {
-		source := asyncSend{binding: questions[0].Fingerprint}
-		for _, row := range keys.InlineKeyboard {
-			for _, button := range row {
-				source.buttons = append(source.buttons, button.CallbackData)
-			}
+	// Multi-question cards render one clean message per question in order.
+	for i, q := range questions {
+		text, keys, ok := asyncQuestionCardMessage(q)
+		if !ok {
+			return i > 0
 		}
-		ctx = context.WithValue(ctx, asyncSendKey{}, source)
+		qKey := asyncQuestionKey(key, i)
+		qCtx := ctx
+		if keys != nil {
+			source := asyncSend{binding: q.Fingerprint, buttons: asyncButtonCallbacks(keys)}
+			qCtx = context.WithValue(ctx, asyncSendKey{}, source)
+		}
+		b.sendText(qCtx, c, qKey, chat, text, keys)
+		b.mu.Lock()
+		confirmed := b.state.Messages[qKey].hasConfirmedMessage()
+		b.mu.Unlock()
+		if b.backingOff() || !confirmed {
+			break
+		}
 	}
-	b.sendText(ctx, c, key, chat, text, keys)
 	return true
 }
 
@@ -89,20 +162,36 @@ func missingQuestionTitle(questions []textchannel.AsyncButtonQuestion) bool {
 }
 
 func (b *Bridge) syncOriginalAsyncMarkup(ctx context.Context, c client, edit asyncEdit) {
-	questions := b.host.TextControl.ChannelQuestions(strings.TrimPrefix(edit.key, "item:"))
+	itemID, qIndex, perQuestion := b.parseAsyncRecordKey(edit.key)
+	questions := b.host.TextControl.ChannelQuestions(itemID)
 	// Terminal control records deliberately discard prose. Only borrow a
 	// title from this callback's in-memory copy of the same delivered field.
 	// Options and lifecycle always come from the current control record.
 	for i, q := range questions {
-		if q.Title == "" && i < len(edit.original) {
-			old := edit.original[i]
-			if q.Fingerprint == old.Fingerprint && q.ShortID == old.ShortID {
-				questions[i].Title = old.Title
+		if q.Title == "" {
+			for _, old := range edit.original {
+				if q.Fingerprint == old.Fingerprint && q.ShortID == old.ShortID && old.Title != "" {
+					questions[i].Title = old.Title
+					break
+				}
 			}
 		}
 	}
-	body, keys, rendered := asyncQuestionButtons(questions)
-	if keys != nil && keyboardDigest(keys) == edit.keyboard {
+	var body string
+	var keys, legacyKeys *tg.InlineKeyboardMarkup
+	var rendered bool
+	var targetQuestions []textchannel.AsyncButtonQuestion
+	if perQuestion {
+		if qIndex >= 0 && qIndex < len(questions) {
+			targetQuestions = []textchannel.AsyncButtonQuestion{questions[qIndex]}
+			body, keys, rendered = asyncQuestionCardMessage(questions[qIndex])
+		}
+	} else {
+		targetQuestions = questions
+		body, keys, rendered = asyncQuestionButtons(questions)
+		_, legacyKeys, _ = asyncQuestionButtonsLegacy(questions)
+	}
+	if keys != nil && (keyboardDigest(keys) == edit.keyboard || (legacyKeys != nil && keyboardDigest(legacyKeys) == edit.keyboard)) {
 		return
 	}
 	b.mu.Lock()
@@ -122,7 +211,7 @@ func (b *Bridge) syncOriginalAsyncMarkup(ctx context.Context, c client, edit asy
 	// from the same catalog when their callback IDs were actually delivered.
 	var retained []string
 	markup := &tg.InlineKeyboardMarkup{InlineKeyboard: [][]tg.InlineKeyboardButton{}}
-	if keys != nil && len(questions) > 0 && record.AsyncBinding == questions[0].Fingerprint {
+	if keys != nil && len(targetQuestions) > 0 && record.AsyncBinding == targetQuestions[0].Fingerprint {
 		for _, row := range keys.InlineKeyboard {
 			var buttons []tg.InlineKeyboardButton
 			for _, button := range row {
@@ -139,7 +228,7 @@ func (b *Bridge) syncOriginalAsyncMarkup(ctx context.Context, c client, edit asy
 	editCtx := context.WithValue(ctx, asyncEditKey{}, edit)
 	trace := withDeliveryTrace(editCtx, b.host.Diagnostics, edit.key, 0)
 	var err error
-	updateText := len(edit.original) > 0 && rendered && !missingQuestionTitle(questions) && record.AsyncBinding == questions[0].Fingerprint
+	updateText := len(edit.original) > 0 && rendered && len(targetQuestions) > 0 && !missingQuestionTitle(targetQuestions) && record.AsyncBinding == targetQuestions[0].Fingerprint
 	if updateText {
 		err = c.Edit(trace, edit.chat, edit.message, plainText(body), markup)
 	} else {
