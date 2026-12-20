@@ -7,37 +7,18 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-// A restricted request is built from an allowlist. Never redact a copy of
-// the original: even the title, option labels and question IDs can be private.
+// WorkerApprovals is the Bot-facing view of the original Runtime requests.
+// Keep the Runtime projection intact. The Bot needs the same operation details
+// and native choices that the Runtime used to request approval.
 func (a *Application) WorkerApprovals() []api.Approval {
 	out := []api.Approval{}
 	for _, native := range uniqueWorkerApprovals(a.allApprovalSnapshot().Approvals) {
-		if native.Status == "pending" && !canNotifyWorkerApproval(native) {
-			continue
-		}
-		if reason := native.WorkerRestriction(); reason != "" {
-			if canNotifyWorkerApproval(native) {
-				out = append(out, api.Approval{ID: native.ID, Owner: "task", TaskID: native.TaskID, Status: "pending", UserOnlyReason: reason})
-			}
+		if !canNotifyWorkerApproval(native) {
 			continue
 		}
 		v := native
-		v.NativeID, v.ChannelDisclosure = "", nil
-		if native.Command != nil {
-			v.Action = "execute"
-			command := *native.Command
-			if command.BypassSandbox != nil {
-				command.BypassSandbox = new(*command.BypassSandbox)
-			}
-			if command.WaitMsBeforeAsync != nil {
-				command.WaitMsBeforeAsync = new(*command.WaitMsBeforeAsync)
-			}
-			v.Command = &command
-		}
-		// ACP stores the original envelope in the desktop disclosure only.
-		v.Sections = slices.DeleteFunc(slices.Clone(native.Sections), func(section api.ApprovalSection) bool {
-			return section.TitleKey == "chat.approvalDetails"
-		})
+		v.NativeID = ""
+		v.Sections = slices.Clone(native.Sections)
 		v.Choices = slices.Clone(native.Choices)
 		v.Questions = slices.Clone(native.Questions)
 		for i := range v.Questions {
@@ -55,7 +36,7 @@ func (a *Application) DecideWorkerApproval(ctx context.Context, d api.Decision) 
 func (a *Application) decideWorkerApproval(ctx context.Context, d api.Decision, owns func(string) bool) (api.Approval, error) {
 	var current *api.Approval
 	for _, native := range uniqueWorkerApprovals(a.allApprovalSnapshot().Approvals) {
-		if native.ID == d.ID && native.GuardianEligible() {
+		if native.ID == d.ID {
 			copy := native
 			current = &copy
 			break
@@ -66,7 +47,7 @@ func (a *Application) decideWorkerApproval(ctx context.Context, d api.Decision, 
 	}
 	if current.HistoryOnly || current.Status != "pending" {
 		for _, v := range a.WorkerApprovals() {
-			if v.ID == d.ID && v.TaskID == current.TaskID && v.GuardianEligible() {
+			if v.ID == d.ID && v.TaskID == current.TaskID {
 				return v, nil
 			}
 		}
@@ -87,7 +68,7 @@ func (a *Application) decideWorkerApproval(ctx context.Context, d api.Decision, 
 	}
 	err := a.Backend.DecideWorkerApproval(ctx, d)
 	for _, v := range a.WorkerApprovals() {
-		if v.ID == d.ID && v.TaskID == current.TaskID && v.GuardianEligible() {
+		if v.ID == d.ID && v.TaskID == current.TaskID {
 			return v, err
 		}
 	}
@@ -100,26 +81,24 @@ func (a *Application) decideWorkerApproval(ctx context.Context, d api.Decision, 
 }
 
 func (a *Application) PresentWorkerApproval(ctx context.Context, id string) (api.Receipt, error) {
-	return a.presentWorkerApproval(ctx, id, nil)
+	return api.Receipt{ID: id, Outcome: "rejected", Message: "Worker approvals are handled by the Bot"}, nil
 }
 
 func (a *Application) presentWorkerApproval(ctx context.Context, id string, owns func(string) bool) (api.Receipt, error) {
-	if err := ctx.Err(); err != nil {
-		return api.Receipt{}, err
-	}
-	for _, card := range uniqueWorkerApprovals(a.allApprovalSnapshot().Approvals) {
-		if card.ID == id && canNotifyWorkerApproval(card) && (owns == nil || owns(card.TaskID)) {
-			if err := a.textControl.PresentWorkerApproval(card); err != nil {
-				return api.Receipt{}, err
-			}
-			return api.Receipt{ID: id, Outcome: "accepted"}, nil
-		}
-	}
-	return api.Receipt{ID: id, Outcome: "rejected"}, nil
+	return api.Receipt{ID: id, Outcome: "rejected", Message: "Worker approvals are handled by the Bot"}, nil
 }
 
 func (a *Application) channelSnapshot() api.Snapshot {
-	return a.approvalsForNotifications(a.Backend.Snapshot())
+	return withoutWorkerApprovals(a.approvalsForNotifications(a.Backend.Snapshot()))
+}
+
+// Worker approvals belong to the Bot interaction port. They are never part of
+// the user-facing conversation snapshot or notification stream.
+func withoutWorkerApprovals(snapshot api.Snapshot) api.Snapshot {
+	snapshot.Approvals = slices.DeleteFunc(slices.Clone(snapshot.Approvals), func(card api.Approval) bool {
+		return card.Owner == "task"
+	})
+	return snapshot
 }
 
 // Phone and OS notifications suppress requests already delivered to the Bot.
@@ -130,7 +109,7 @@ func (a *Application) approvalsForNotifications(snapshot api.Snapshot) api.Snaps
 }
 
 func (a *Application) suppressApprovalNotification(card api.Approval) bool {
-	if !card.GuardianEligible() || card.Action == "permission" && card.Target == "" {
+	if card.Owner != "task" {
 		return false
 	}
 	resident := a.interactionResident(card.TaskID)
@@ -154,41 +133,42 @@ func (a *Application) observeWorkerApprovalNotice(ctx context.Context, snapshot 
 	}
 }
 
-// Bind the original action and choices, excluding volatile availability,
-// observation timestamps and localized card presentation. The private
-// details remain on the original card and never enter the notice.
+// Bind the original Runtime projection to the Bot wakeup. The Bot reads the
+// current approval through interactions before deciding, so the event carries
+// only identity and a digest of the complete original projection.
 func approvalEvent(a api.Approval) api.InteractionEvent {
-	var sections []api.ApprovalSection
-	for _, section := range a.Sections {
-		if section.TitleKey != "chat.approvalDetails" {
-			sections = append(sections, section)
-		}
-	}
 	digest := api.WorkFingerprint(struct {
 		Owner, NativeID, Action, Target, Details, URL string
 		Command                                       *api.ApprovalCommand
 		Choices                                       []api.Choice
 		Questions                                     []api.Question
-		Sections                                      []api.ApprovalSection `json:",omitempty"`
-		Description                                   string                `json:",omitempty"`
-	}{a.Owner, a.NativeID, a.Action, a.Target, a.Details, a.URL, a.Command, a.Choices, a.Questions, sections, a.Description})
-	return api.InteractionEvent{Handle: a.ID, NativeID: a.ID, Task: a.TaskID, Turn: a.TurnKey, RequestDigest: digest, UserOnlyReason: a.WorkerRestriction()}
+		Sections                                      []api.ApprovalSection
+		Description                                   string
+	}{a.Owner, a.NativeID, a.Action, a.Target, a.Details, a.URL, a.Command, a.Choices, a.Questions, a.Sections, a.Description})
+	return api.InteractionEvent{Handle: a.ID, NativeID: a.ID, Task: a.TaskID, Turn: a.TurnKey, RequestDigest: digest}
 }
 
 // A handle has to identify one native card across active, retained and
 // remote owners. An ambiguous match cannot authorize any bridge operation.
 func uniqueWorkerApprovals(cards []api.Approval) []api.Approval {
-	counts := make(map[string]int, len(cards))
-	for _, card := range cards {
-		counts[card.ID]++
-	}
+	seen := make(map[string]string, len(cards))
+	ambiguous := make(map[string]bool)
 	var unique []api.Approval
 	for _, card := range cards {
-		if card.Owner == "task" && card.ID != "" && counts[card.ID] == 1 {
-			unique = append(unique, card)
+		if card.Owner != "task" || card.ID == "" {
+			continue
 		}
+		digest := approvalEvent(card).RequestDigest
+		if previous, ok := seen[card.ID]; ok {
+			if previous != digest {
+				ambiguous[card.ID] = true
+			}
+			continue
+		}
+		seen[card.ID] = digest
+		unique = append(unique, card)
 	}
-	return unique
+	return slices.DeleteFunc(unique, func(card api.Approval) bool { return ambiguous[card.ID] })
 }
 
 func canNotifyWorkerApproval(approval api.Approval) bool {

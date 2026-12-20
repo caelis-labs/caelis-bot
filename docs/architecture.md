@@ -477,8 +477,12 @@ Explicit Session creation still supplies the empty-catalog version token for
 compatibility with older Hosts. Native MCP configuration updates omit the
 callback fields for an empty catalog.
 Existing background grants can still be revoked or used to complete their
-original schedules. New arrangements wake the resident as external material
-and any subsequent tool action follows native approval.
+original schedules. New arrangements wake the resident as external material.
+Worker native approval requests are delivered to the resident Bot first. The Bot
+reads the Runtime projection, including original details and offered options,
+and submits only an offered native option. Missing context or high-risk choices
+are discussed with the user in ordinary conversation. Runtime owns credential
+masking and protocol-level redaction.
 No resident offers a model tool for replacing its Session. Memory review stays
 in the current Session and is
 independent of native compaction.
@@ -1036,8 +1040,10 @@ only eligible unattempted content from bounded current IM. Native options stay c
 Channel failures/budgets cannot alter other output or execution authority.
 
 Only recognized controls bypass ordinary chat admission. A leading slash alone
-(for example, in an absolute path) does not identify a command. Replies to bound
-approval cards retain their own decision and privacy checks.
+(for example, in an absolute path) does not identify a command. Worker approval
+cards are not user-facing controls. The resident Bot preserves the original
+request identity, owner, pending state, native option IDs and receipts while
+handling them through the Runtime route.
 The channel host handles controls without submitting a turn. `/status` uses
 the resident execution readback and the owned active Worker count. Only the
 active Codex ChatGPT adapter can supply subscription percentages. It reads

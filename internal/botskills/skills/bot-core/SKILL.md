@@ -22,7 +22,7 @@ names after a restart.
 ## Work and follow-up
 
 - [Assign or continue work and verify `worker_result`](references/tasks.md) with `delegate`, `tasks` and `models`.
-- [Read a pending Worker approval or question](references/interactions.md) with `interactions`. Use the original card when the user must decide.
+- [Read and handle a pending Worker approval or question](references/interactions.md) with `interactions`. Worker approvals belong to you. Use ordinary conversation to ask the user for missing context when needed.
 - [Choose how to wait](references/follow-ups.md) for work with or without a completion signal.
 - [Check a clock occurrence or read legacy inbox letters](references/events.md) with `schedule`. Use `schedule_update` for timed wakes.
 - [Set or change a calendar reminder](references/reminders.md).

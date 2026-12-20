@@ -146,7 +146,7 @@ func (s *Session) observeWorkLocked(id string, w worker) (api.WorkObservation, e
 	for _, a := range s.snapshotLocked().Approvals {
 		if a.TaskID == id {
 			out.Approvals = append(out.Approvals, a)
-			if s.connected && !w.Stopped && a.Status == "pending" && !a.HistoryOnly && !a.GuardianEligible() {
+			if s.connected && !w.Stopped && a.Status == "pending" && !a.HistoryOnly {
 				out.State.PendingUserApprovals++
 			}
 		}

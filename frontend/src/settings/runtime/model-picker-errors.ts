@@ -9,6 +9,8 @@ const blocked:Record<string,MessageKey>={
  setup_blocked_worker_model_parameters_unavailable:'runtime.modelSaveParameters',
  setup_blocked_worker_selection_persistence_failed:'runtime.modelSavePersistence',
  setup_blocked_worker_configuration_changed:'runtime.modelSaveChanged',
+ setup_blocked_worker_runtime_unavailable:'settings.pairRuntimeUnavailable',
+ setup_blocked_runtime_not_ready:'settings.pairRuntimeUnavailable',
  setup_blocked_conversation_selection_superseded:'runtime.modelSaveSuperseded',
 };
 

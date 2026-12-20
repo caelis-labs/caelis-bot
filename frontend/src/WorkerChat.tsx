@@ -65,7 +65,9 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  },[pages.latest,output.observation?.items,output.observation?.windowStartsAt,output.observation?.activeTurnKey]);
  const hasMessages=!!(messages.length||output.earlier?.length);
  const historyLoadFailed=!output.conversation&&!hasMessages&&(output.historyFailed||output.environmentUnavailable);
- const requests=showRequests?interactionQueue(output.observation?.approvals,output.observation?.questions):[];
+ // Worker approvals are owned by the resident Bot. The workbench only
+ // renders Worker questions that genuinely require user input.
+ const requests=showRequests?interactionQueue([],output.observation?.questions):[];
  const status=output.observation?.task.status??output.conversation?.status;
  const history:WorkerHistoryWithTurnStatuses|null|undefined=pages.latest?.history;
  const failure=output.observation?.task.failure??output.conversation?.failure;

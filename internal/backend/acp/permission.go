@@ -132,7 +132,6 @@ func originalPermissionDetails(raw json.RawMessage) string {
 // Retain only recent terminal projections in memory. The native request and
 // its response receipt remain the sole authority for a decision.
 func (s *session) retainPermissionResult(card api.Approval, selected string, written, accepted bool) {
-	eligible := card.GuardianEligible()
 	card.Status = "unknown"
 	card.HistoryOnly = true
 	card.Available = nil
@@ -159,10 +158,6 @@ func (s *session) retainPermissionResult(card api.Approval, selected string, wri
 	// the command or raw payload. HistoryOnly prevents a second decision.
 	card.Description, card.Action, card.Details, card.URL, card.Target = "", "", "", "", ""
 	card.Command, card.Sections, card.Questions, card.ChannelDisclosure = nil, nil, nil, nil
-	if !eligible {
-		card.Title = ""
-		card.Choices = nil
-	}
 	const maxCards = 32
 	s.approvalHistory = append(s.approvalHistory, card)
 	if len(s.approvalHistory) > maxCards {

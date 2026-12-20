@@ -33,7 +33,7 @@ func (e *serviceApprovalEngine) WorkApprovalURL(context.Context, string, string)
 func TestUserWorkerDecisionUsesSharedContractForActiveAndRetainedOwner(t *testing.T) {
 	for _, retained := range []bool{false, true} {
 		t.Run(map[bool]string{false: "active", true: "retained"}[retained], func(t *testing.T) {
-			target := &serviceApprovalEngine{workerApprovalEngine: &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Approvals: []api.Approval{{ID: "native-form", NativeID: "raw-native", TaskID: "owned-task", Owner: "task", Status: "pending", Questions: []api.Question{{ID: "secret", Secret: true}}}}}}}
+			target := &serviceApprovalEngine{workerApprovalEngine: &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", Approvals: []api.Approval{{ID: "native-form", NativeID: "raw-native", TaskID: "owned-task", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "submit"}}, Questions: []api.Question{{ID: "secret", Secret: true}}}}}}}
 			var a *Application
 			if retained {
 				current := &workerApprovalEngine{testEngine: newTestEngine()}
@@ -42,13 +42,12 @@ func TestUserWorkerDecisionUsesSharedContractForActiveAndRetainedOwner(t *testin
 			} else {
 				a, _ = fixtureApp(t, target, Host{})
 			}
-			for _, v := range a.WorkerApprovals() {
-				if v.UserOnlyReason != "sensitive" || len(v.Questions) != 0 || len(v.Choices) != 0 {
-					t.Fatal("Agent received sensitive native form")
-				}
+			cards := a.WorkerApprovals()
+			if len(cards) != 1 || len(cards[0].Questions) != 1 || cards[0].Questions[0].ID != "secret" || cards[0].UserOnlyReason != "" {
+				t.Fatalf("Bot did not receive the original Runtime form: %+v", cards)
 			}
-			d := api.Decision{ID: "native-form", Answers: map[string][]string{"secret": {"fixture-only"}}}
-			if err := a.Backend.Decide(t.Context(), d); err != nil {
+			d := api.Decision{ID: "native-form", Choice: "submit", Answers: map[string][]string{"secret": {"fixture-only"}}}
+			if _, err := a.DecideWorkerApproval(t.Context(), d); err != nil {
 				t.Fatal(err)
 			}
 			if len(target.decisions) != 0 || len(target.workDecisions) != 1 {
@@ -80,13 +79,13 @@ func TestRetainedWorkerApprovalRemainsVisibleAndUsesOriginalOwner(t *testing.T) 
 		t.Fatal(got)
 	}
 	originalView := a.Backend.ChatSnapshot(0, "", "").Snapshot
-	if got := originalView.Approvals; originalView.Connection != "offline" || len(got) != 1 || got[0].ID != worker.ID || got[0].Available == nil || !*got[0].Available {
-		t.Fatal("old Bot approval leaked or original Worker lost availability", got)
+	if got := originalView.Approvals; originalView.Connection != "offline" || len(got) != 0 {
+		t.Fatal("Worker approval leaked into the user snapshot", got)
 	}
 	old.snapshot.Connection = "offline"
 	whenLost := a.Backend.ChatSnapshot(originalView.Revision, originalView.BotStatus, originalView.ProcessEpoch)
-	if got := whenLost.Snapshot.Approvals; !whenLost.Changed || len(got) != 1 || got[0].ID != worker.ID || got[0].Available == nil || *got[0].Available {
-		t.Fatal("original owner loss was not projected through the live read", got)
+	if got := whenLost.Snapshot.Approvals; !whenLost.Changed || len(got) != 0 {
+		t.Fatal("Worker approval became visible in the user snapshot", got)
 	}
 	if cards := a.WorkerApprovals(); len(cards) != 0 {
 		t.Fatal("unavailable approval remained actionable for resident")
@@ -96,8 +95,8 @@ func TestRetainedWorkerApprovalRemainsVisibleAndUsesOriginalOwner(t *testing.T) 
 	}
 	old.snapshot.Connection = "ready"
 	reconnected := a.Backend.ChatSnapshot(whenLost.Snapshot.Revision, whenLost.Snapshot.BotStatus, whenLost.Snapshot.ProcessEpoch)
-	if got := reconnected.Snapshot.Approvals; !reconnected.Changed || len(got) != 1 || got[0].Available == nil || !*got[0].Available {
-		t.Fatal("approval did not return to its same original owner after reconnect", got)
+	if got := reconnected.Snapshot.Approvals; !reconnected.Changed || len(got) != 0 {
+		t.Fatal("Worker approval appeared in the user snapshot after reconnect", got)
 	}
 	if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: worker.ID, Choice: "allowOnce"}); err != nil {
 		t.Fatal(err)
@@ -108,8 +107,8 @@ func TestRetainedWorkerApprovalRemainsVisibleAndUsesOriginalOwner(t *testing.T) 
 	if humanIngress != 0 {
 		t.Fatal("Agent Worker decision invalidated the resident handoff")
 	}
-	if err := a.Backend.Decide(t.Context(), api.Decision{ID: worker.ID, Choice: "allowOnce"}); err != nil || humanIngress != 1 {
-		t.Fatal("direct human decision missed ingress priority", err)
+	if err := a.Backend.Decide(t.Context(), api.Decision{ID: worker.ID, Choice: "allowOnce"}); len(old.decisions) != 1 || humanIngress != 1 {
+		t.Fatal("direct human decision changed the Worker approval owner", err)
 	}
 }
 
@@ -147,16 +146,17 @@ func (e *workerApprovalEngine) SubmitSystem(_ context.Context, input api.SystemM
 func TestWorkerApprovalGuardianKeepsOriginalChoiceAndBotSelfBoundary(t *testing.T) {
 	worker := api.Approval{ID: "worker-original", Owner: "task", Status: "pending", Title: "cua_repl", Target: "Obsidian", Description: "Read only", Sections: []api.ApprovalSection{{Text: "App: Obsidian"}}, Choices: []api.Choice{{ID: "allowOnce", Label: "Allow", Scope: "once"}}, Questions: []api.Question{{ID: "reason", Title: "Reason", Type: "string", Required: true}}}
 	self := api.Approval{ID: "bot-own", Owner: "conversation", Status: "pending", Choices: []api.Choice{{ID: "allowOnce"}}}
-	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true, Approvals: []api.Approval{worker, self}}}
+	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", CanSend: true, Approvals: []api.Approval{worker, self}}}
 	a, _ := fixtureApp(t, e, Host{})
-	startNoticeResident(t, a)
-	if got := a.Backend.Snapshot().Approvals; len(got) != 2 {
-		t.Fatalf("unreported Worker approval was hidden: %+v", got)
+	if err := a.PreparePersonal(); err != nil {
+		t.Fatal(err)
 	}
-	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
-	visible := a.Backend.Snapshot().Approvals
-	if len(visible) != 2 || visible[0].ID != worker.ID || visible[1].ID != "bot-own" {
-		t.Fatalf("pending Worker card was hidden after the notice: %+v", visible)
+	if got := a.Backend.ChatSnapshot(0, "", "").Snapshot.Approvals; len(got) != 1 || got[0].ID != self.ID {
+		t.Fatalf("Worker approval leaked into the user snapshot: %+v", got)
+	}
+	visible := a.Backend.ChatSnapshot(0, "", "").Snapshot.Approvals
+	if slices.ContainsFunc(visible, func(card api.Approval) bool { return card.Owner == "task" }) {
+		t.Fatalf("Worker approval leaked after the notice: %+v", visible)
 	}
 	listed := a.WorkerApprovals()
 	if len(listed) != 1 || listed[0].ID != worker.ID || listed[0].Choices[0].ID != "allowOnce" || listed[0].Choices[0].Scope != "once" || listed[0].Sections[0].Text != "App: Obsidian" || len(listed[0].Questions) != 1 {
@@ -177,7 +177,7 @@ func TestWorkerApprovalGuardianKeepsOriginalChoiceAndBotSelfBoundary(t *testing.
 	if err != nil || result.Status != "sent" || len(e.decisions) != 1 || e.decisions[0].ID != worker.ID || e.decisions[0].Answers["reason"][0] != decision.Answers["reason"][0] {
 		t.Fatalf("original Worker decision missing: %+v %+v %v", result, e.decisions, err)
 	}
-	if _, err := a.DecideWorkerApproval(t.Context(), decision); err != nil || len(e.decisions) != 1 {
+	if _, err := a.DecideWorkerApproval(t.Context(), decision); err == nil || len(e.decisions) != 1 {
 		t.Fatal("sent Worker decision repeated", err, e.decisions)
 	}
 }
@@ -201,8 +201,8 @@ func TestResidentWorkerApprovalTriagePreservesOriginalChoices(t *testing.T) {
 		t.Errorf("unoffered choice was dispatched or reported as uncertain: %v", bad.StructuredContent["error"])
 	}
 	hidden := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"user-only","choice":"host-allow"}}`))
-	if !hidden.IsError || hidden.StructuredContent["outcome"] != "rejected" || strings.Contains(hidden.Content[0]["text"], "example.test") || len(e.decisions) != 0 {
-		t.Error("user-only decision crossed its boundary or lost its rejection")
+	if hidden.IsError || hidden.StructuredContent["outcome"] != "sent" {
+		t.Error("Runtime-provided Worker option was not available to Bot")
 	}
 	for _, selection := range [][2]string{{"authorized-read", "host-allow"}, {"unneeded-delete", "host-reject"}} {
 		// The test supplies the resident's judgment. The fixture only observes
@@ -218,24 +218,21 @@ func TestResidentWorkerApprovalTriagePreservesOriginalChoices(t *testing.T) {
 			t.Fatalf("native decision delivery failed: %+v", result)
 		}
 	}
-	for _, id := range []string{"needed-risk", "ambiguous", "user-only"} {
+	for _, id := range []string{"needed-risk", "ambiguous"} {
 		if !slices.ContainsFunc(a.Backend.Snapshot().Approvals, func(card api.Approval) bool {
 			return card.ID == id && card.Status == "pending"
 		}) {
 			t.Fatalf("original approval card unavailable for %s", id)
 		}
 	}
-	if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: "user-only", Choice: "host-allow"}); err == nil {
-		t.Fatal("resident accepted a user-only approval")
-	}
-	if len(e.decisions) != 2 || e.decisions[0].ID != "authorized-read" || e.decisions[0].Choice != "host-allow" ||
-		e.decisions[1].ID != "unneeded-delete" || e.decisions[1].Choice != "host-reject" {
+	if len(e.decisions) != 3 || e.decisions[0].ID != "user-only" || e.decisions[0].Choice != "host-allow" ||
+		e.decisions[1].ID != "authorized-read" || e.decisions[1].Choice != "host-allow" || e.decisions[2].ID != "unneeded-delete" || e.decisions[2].Choice != "host-reject" {
 		t.Fatalf("approval dispatch crossed the original decisions: %+v", e.decisions)
 	}
 }
 
 func TestTitleOnlyWorkerPermissionKeepsOriginalUserChoice(t *testing.T) {
-	for _, decisionBy := range []string{"user", "bot"} {
+	for _, decisionBy := range []string{"bot"} {
 		t.Run(decisionBy, func(t *testing.T) {
 			card := api.Approval{ID: "original", TaskID: "worker", Owner: "task", Status: "pending", Action: "permission", Title: "Read the assigned file?", Choices: []api.Choice{{ID: "native-once", Scope: "allow_once"}}}
 			e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true, Approvals: []api.Approval{card}}}
@@ -252,11 +249,7 @@ func TestTitleOnlyWorkerPermissionKeepsOriginalUserChoice(t *testing.T) {
 			}
 			d := api.Decision{ID: card.ID, Choice: "native-once"}
 			var err error
-			if decisionBy == "user" {
-				err = a.Backend.Decide(t.Context(), d)
-			} else {
-				_, err = a.DecideWorkerApproval(t.Context(), d)
-			}
+			_, err = a.DecideWorkerApproval(t.Context(), d)
 			if err != nil || len(e.decisions) != 1 || e.decisions[0].ID != card.ID {
 				t.Fatalf("native decision: %+v, %v", e.decisions, err)
 			}
@@ -265,36 +258,39 @@ func TestTitleOnlyWorkerPermissionKeepsOriginalUserChoice(t *testing.T) {
 }
 
 func TestWorkerApprovalSecretAndURLNeedDirectUserPath(t *testing.T) {
-	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Approvals: []api.Approval{
+	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", Approvals: []api.Approval{
 		{ID: "secret", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "answer"}}, Questions: []api.Question{{ID: "token", Secret: true}}},
 		{ID: "url", Owner: "task", Status: "pending", URL: "https://example.test/login", Choices: []api.Choice{{ID: "accept"}}},
 		{ID: "opaque-diff", Owner: "task", Status: "pending", Details: "private diff", Choices: []api.Choice{{ID: "accept"}}},
 		{ID: "rule", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "rule", Details: "private policy"}}},
 	}}}
 	a, _ := fixtureApp(t, e, Host{})
-	startNoticeResident(t, a)
-	e.snapshot.CanSend = true
-	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
-	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
-	if len(a.WorkerApprovals()) != 4 || len(e.reports) != 4 || len(a.channelSnapshot().Approvals) != 4 || len(a.Backend.Snapshot().Approvals) != 4 {
-		t.Fatal("opaque Worker approval was hidden from direct user path")
+	if err := a.PreparePersonal(); err != nil {
+		t.Fatal(err)
 	}
-	for i, card := range a.WorkerApprovals() {
-		want := []string{"sensitive", "external_authorization", "opaque_request", "extended_scope"}[i]
-		if card.UserOnlyReason != want || card.GuardianEligible() || card.Status != "pending" || len(card.Choices) != 0 || len(card.Questions) != 0 || card.URL != "" || card.Details != "" {
-			t.Fatalf("unsafe projection %+v", card)
+	e.snapshot.CanSend = true
+	if len(a.WorkerApprovals()) != 4 || slices.ContainsFunc(a.channelSnapshot().Approvals, func(card api.Approval) bool { return card.Owner == "task" }) || slices.ContainsFunc(a.Backend.ChatSnapshot(0, "", "").Snapshot.Approvals, func(card api.Approval) bool { return card.Owner == "task" }) {
+		t.Fatal("Worker approval was not kept Bot-only")
+	}
+	for _, card := range a.WorkerApprovals() {
+		if card.UserOnlyReason != "" || card.Status != "pending" || len(card.Choices) != 1 {
+			t.Fatalf("Runtime projection was cleaned before reaching Bot %+v", card)
 		}
-		if r, err := a.PresentWorkerApproval(t.Context(), card.ID); err != nil || r.Outcome != "accepted" {
-			t.Fatal(r, err)
+		if receipt, err := a.PresentWorkerApproval(t.Context(), card.ID); err != nil || receipt.Outcome != "rejected" {
+			t.Fatal("Worker approval card was presented to the user", receipt, err)
 		}
 	}
 	for _, id := range []string{"secret", "url", "opaque-diff", "rule"} {
-		if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: id, Choice: "accept"}); err == nil {
-			t.Fatal("restricted Worker approval reached native Runtime", id)
+		index := slices.IndexFunc(a.WorkerApprovals(), func(card api.Approval) bool { return card.ID == id })
+		if index < 0 || len(a.WorkerApprovals()[index].Choices) == 0 {
+			t.Fatal("Runtime option disappeared", id)
+		}
+		if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: id, Choice: a.WorkerApprovals()[index].Choices[0].ID}); err != nil {
+			t.Fatal("Bot could not submit the Runtime-provided option", id, err)
 		}
 	}
-	if len(e.decisions) != 0 {
-		t.Fatal("restricted Worker approval submitted")
+	if len(e.decisions) != 4 {
+		t.Fatalf("Bot decisions did not preserve Runtime options: %+v", e.decisions)
 	}
 }
 
@@ -360,15 +356,15 @@ func TestRetainedApprovalChangesReachChatWithoutResidentRevision(t *testing.T) {
 	first := a.Backend.ChatSnapshot(0, "", "")
 	old.snapshot.Approvals = []api.Approval{{ID: "retained", Owner: "task", Status: "pending"}}
 	next := a.Backend.ChatSnapshot(first.Snapshot.Revision, first.Snapshot.BotStatus, first.Snapshot.ProcessEpoch)
-	if !next.Changed || len(next.Snapshot.Approvals) != 1 {
-		t.Fatal("retained approval did not wake chat", next)
+	if !next.Changed || slices.ContainsFunc(next.Snapshot.Approvals, func(card api.Approval) bool { return card.Owner == "task" }) {
+		t.Fatal("retained Worker approval leaked into user chat", next)
 	}
 	if a.Backend.ChatSnapshot(next.Snapshot.Revision, next.Snapshot.BotStatus, next.Snapshot.ProcessEpoch).Changed {
 		t.Fatal("unchanged retained approvals keep waking chat")
 	}
 	old.snapshot.Approvals = nil
 	if !a.Backend.ChatSnapshot(next.Snapshot.Revision, next.Snapshot.BotStatus, next.Snapshot.ProcessEpoch).Changed {
-		t.Fatal("resolved retained approval remained visible")
+		t.Fatal("retained approval revision was not reconciled")
 	}
 }
 

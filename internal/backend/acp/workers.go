@@ -351,7 +351,7 @@ func (e *Engine) workerState(s *session) api.WorkState {
 	for _, p := range s.approvals {
 		card := p.card
 		if s.canDecide(p) && card.TaskID == s.Task.ID && card.TurnKey == s.Turn &&
-			card.Status == "pending" && !card.HistoryOnly && !card.GuardianEligible() {
+			card.Status == "pending" && !card.HistoryOnly {
 			v.PendingUserApprovals++
 		}
 	}

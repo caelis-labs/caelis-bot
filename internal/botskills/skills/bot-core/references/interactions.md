@@ -14,11 +14,13 @@ On a private notice, read the original task and use `interactions` with
 Match `taskId` or the list's `approvalTasks` to that task. Check every pending
 field. Inspect the action, target, effects, options and the user's authorization.
 
-A `userOnlyReason` gives you status only. Never choose, decline or answer it.
-Check whether a clarification or an independently authorized alternative can
-advance the task without bypassing the request. If a decision is still needed,
-use the original card. Keep login, credentials, private fields and mandatory
-human confirmation there. Never ask the user to paste a secret into chat.
+Read the Runtime projection as provided, including its original details, command,
+target and offered choices. Runtime owns credential masking and protocol-level
+redaction. Do not reconstruct or simplify the request before assessing it. A
+Worker approval is always yours to handle. Do not expose its approval card to the
+user or route it to the user's workbench. When information is insufficient or
+the impact is too high for you to decide, ask the user in ordinary conversation
+for the missing context or decision. Never ask the user to paste a secret into chat.
 
 For a synchronous form, use `decide` with the offered submission choice and
 `answers` mapping the original field IDs to arrays of strings. Use exact option
@@ -41,11 +43,11 @@ exact `choice` ID. For example, approve an authorized read of an assigned
 fixture, or reject an unrelated request to delete its enclosing workspace.
 
 For a necessary high-risk action, unclear authorization, incomplete evidence,
-or a choice you cannot make, explain the impact and ask the user to decide on
-the original pending approval card. For example, leave a required operation
-that bypasses the sandbox pending if the user needs to decide on that scope.
-Marked-secret, URL and opaque user-only requests stay in the original native
-interface. The host applies Guardian and runtime policy to every route.
+or a choice you cannot make, explain the impact and ask the user in ordinary
+conversation. Keep the original request pending until the user provides enough
+context. Marked-secret, URL and opaque fields may be present in the Runtime
+projection. Do not make up values or option IDs. The host applies Runtime policy
+to every route.
 
 Use the returned receipt directly. `sent` confirms delivery only. `resolved`
 closes the request. Only `resolution` identifies a known decision, which may
@@ -56,16 +58,10 @@ and collect all chunks before interpreting the resolution.
 `decision_not_dispatched` means this attempt sent nothing. Read the same
 approval. Correct only the rejected fields while that request is still
 pending, available to you and authorized. Use an offered choice and omit
-`answers` if the choice takes none. Keep user-only decisions on their card.
+`answers` if the choice takes none. Every Worker decision must use an option
+provided by the original Runtime request.
 For unknown or in-flight delivery, check the original receipt by ID. Never
 resubmit it or infer the outcome from an empty list or a pending snapshot.
-
-To show the original card, send only `{"type":"decide","approval":"<id>","present":true}`
-or `{"type":"answer","question":"<id>","present":true}` inside `request`.
-Leave out choices, answers, bindings and submission IDs. Presentation leaves
-the request pending. Never paraphrase or duplicate it. After clarification,
-read it again. You may still answer within the original authority if pending.
-Never answer a user-only request or repeat a submitted response.
 
 `list` returns pending requests including user-only statuses with optional `limit` and opaque
 `cursor`; follow `nextCursor` without changing filters. Large originals appear in

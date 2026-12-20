@@ -455,8 +455,10 @@ func TestRuntimeRouteUnavailableChoiceIsExplicitAndNeverRetries(t *testing.T) {
 	target.view.Connection, target.view.CanSend = "offline", false
 	target.publish()
 	target.mu.Unlock()
-	if err := a.Backend.SaveSelectedModel(t.Context(), "conversation", "caelis", api.WorkExecutionSettings{Model: "caelis-next"}); err == nil || strings.Contains(err.Error(), "private diagnostic") {
-		t.Fatal("unavailable selection did not return a product error", err)
+	err := a.Backend.SaveSelectedModel(t.Context(), "conversation", "caelis", api.WorkExecutionSettings{Model: "caelis-next"})
+	var blocked *api.SetupBlockedError
+	if err == nil || strings.Contains(err.Error(), "private diagnostic") || !errors.As(err, &blocked) || blocked.Code != "worker_runtime_unavailable" {
+		t.Fatalf("unavailable selection did not return a classified product error: %v", err)
 	}
 	if err := a.Backend.SaveSelectedModel(t.Context(), "work", "codex", api.WorkExecutionSettings{Model: "codex-work"}); err != nil {
 		t.Fatal(err)

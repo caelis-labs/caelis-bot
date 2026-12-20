@@ -53,7 +53,7 @@ func (a *Application) activateRuntimeSelection(ctx context.Context, order uint64
 	// application's update, plugin, or lifecycle locks.
 	if entry.engine.Snapshot().Connection != "ready" {
 		if source, ok := entry.engine.(api.RecoverySource); ok && source.RecoveryState().Automatic {
-			return errors.New(a.text("completeRuntimeConnectionFirst"))
+			return &api.SetupBlockedError{Code: "runtime_not_ready", Message: a.text("completeRuntimeConnectionFirst")}
 		}
 		if adapter, ok := entry.engine.(api.PluginConfigurator); ok {
 			a.pluginSyncMu.Lock()
@@ -86,10 +86,10 @@ func (a *Application) activateRuntimeSelection(ctx context.Context, order uint64
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			return errors.New(a.text("completeRuntimeConnectionFirst"))
+			return &api.SetupBlockedError{Code: "worker_runtime_unavailable", Message: a.text("completeRuntimeConnectionFirst")}
 		}
 		if entry.engine.Snapshot().Connection != "ready" {
-			return errors.New(a.text("completeRuntimeConnectionFirst"))
+			return &api.SetupBlockedError{Code: "worker_runtime_unavailable", Message: a.text("completeRuntimeConnectionFirst")}
 		}
 	}
 	if err := selections.check(ctx, order); err != nil {

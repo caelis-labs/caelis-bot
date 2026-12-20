@@ -103,7 +103,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
  const canSendNewInput=value?.task.canPromptWhileActive&&!draft.request;
  const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(!stopState||stopState==='rejected')&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending'&&feedback!=='sent');
  const outstanding=value?.pendingFollowup;
- const hasInteractions=interactionQueue(value?.approvals,value?.questions).some(entry=>interactionKind(entry)==='action');
+ const hasInteractions=interactionQueue([],value?.questions).some(entry=>interactionKind(entry)==='action');
  const updateDraft=(text:string)=>update(old=>({...old,draft:{text},checked:old.feedback==='accepted'?undefined:old.checked}));
  const applyOutcome=useCallback((request:string,outcome:string,pending=false,rejection?:string,checked?:Receipt)=>{
   const feedback=outcome==='accepted'?'accepted':outcome==='sent'?'sent':outcome==='rejected'||outcome==='conflicted'?'rejected':pending?'pending':'unknown';

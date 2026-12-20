@@ -41,11 +41,10 @@ func TestTelegramWorkerApprovalAcrossResidentNoticeAndPresentation(t *testing.T)
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}
-	// The resident is busy until Telegram confirms the original keyboard.
-	waitReplyFixture(t, "no confirmed Telegram approval", func() bool { return a.Telegram.FileReviewDelivered(card, "") })
+	// Worker approvals remain private to the resident Bot and have no user keyboard.
 	buttons := a.textControl.NativeButtons(card)
-	if len(buttons) != 1 {
-		t.Fatal("missing original option")
+	if len(buttons) != 0 {
+		t.Fatal("Worker approval exposed a user keyboard")
 	}
 	engine.guard.Lock()
 	engine.view.CanSend = true
@@ -70,19 +69,16 @@ func TestTelegramWorkerApprovalAcrossResidentNoticeAndPresentation(t *testing.T)
 		if original, ok := read.StructuredContent["data"].(api.Approval); read.IsError || !ok || original.ID != card.ID || original.Status != "pending" {
 			t.Fatalf("%s: original Worker approval was no longer pending", phase)
 		}
-		if !a.Telegram.FileReviewDelivered(card, "") || strings.Count(sent, "cua_repl") != 1 || strings.Contains(sent, "已处理") {
-			t.Errorf("%s: pending original was edited or closed: %s", phase, sent)
-		}
-		if got := a.textControl.NativeButtons(card); len(got) != 1 || got[0] != buttons[0] {
-			t.Errorf("%s: original button lost or replaced", phase)
+		if a.Telegram.FileReviewDelivered(card, "") || strings.Contains(sent, "cua_repl") || len(a.textControl.NativeButtons(card)) != 0 {
+			t.Errorf("%s: Worker approval leaked to Telegram: %s", phase, sent)
 		}
 	}
 	refresh("notice-start")
 	refresh("notice-observed")
 	check("private notice")
 	result := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"worker-review","present":true}}`))
-	if result.IsError || result.StructuredContent["outcome"] != "presented" || !a.textControl.PresentedApproval(card) {
-		t.Fatal("presentation did not leave the original pending")
+	if !result.IsError || a.textControl.PresentedApproval(card) {
+		t.Fatalf("Worker approval presentation was exposed: %+v", result)
 	}
 	refresh("present-start")
 	refresh("present-observed")
@@ -94,8 +90,8 @@ func TestTelegramWorkerApprovalAcrossResidentNoticeAndPresentation(t *testing.T)
 	engine.work = []api.WorkState{{Task: api.Task{ID: card.TaskID, Status: "working"}, ExecutionKey: card.TurnKey}}
 	engine.update()
 	engine.guard.Unlock()
-	waitReplyFixture(t, "original resolution was not reflected", func() bool {
-		_, sent := phone.messages()
-		return strings.Contains(sent, "已允许（本会话）")
-	})
+	_, sent := phone.messages()
+	if strings.Contains(sent, "已允许（本会话）") {
+		t.Fatal("Worker resolution leaked into the user approval channel")
+	}
 }
