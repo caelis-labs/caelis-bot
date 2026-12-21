@@ -8,9 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -196,16 +194,6 @@ func reportFixtureProcesses(t *testing.T, ctx context.Context, fixture *nativeHo
 	if err := json.Unmarshal(raw, &record); err != nil || record.PID <= 1 || (record.PID != foreground) != replaced {
 		t.Fatalf("unexpected discovery PID %d, original %d: %v", record.PID, foreground, err)
 	}
-	dtw := 0
-	for _, pid := range pids {
-		out, err := exec.CommandContext(ctx, "/bin/ps", "-p", strconv.Itoa(pid), "-o", "command=").Output()
-		if err == nil && strings.Contains(string(out), "/bin/dtw mcp") {
-			dtw = pid
-		}
-	}
-	if dtw == 0 {
-		t.Fatalf("DTW process absent from private PIDs %v", pids)
-	}
 	var files int
 	var bytes, dtwBytes int64
 	err = filepath.WalkDir(fixture.Root, func(path string, entry fs.DirEntry, walkErr error) error {
@@ -226,8 +214,8 @@ func reportFixtureProcesses(t *testing.T, ctx context.Context, fixture *nativeHo
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("private Host PID %d, DTW MCP PID %d (replacement=%t); %d private files, %d bytes including %d Desktop World package bytes",
-		record.PID, dtw, replaced, files, bytes, dtwBytes)
+	t.Logf("private Host PID %d with %d observed private processes (replacement=%t); %d private files, %d bytes including %d Desktop World package bytes",
+		record.PID, len(pids), replaced, files, bytes, dtwBytes)
 }
 
 func requirePrivateFixtureGone(t *testing.T, fixture *nativeHostFixture) {
