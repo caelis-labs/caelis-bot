@@ -90,6 +90,7 @@ func (r Request) IsStart() bool {
 }
 
 type Request struct {
+	startFingerprint  string                 // decoded by the authenticated receiver
 	ProfileQuery      *api.ModelProfileQuery `json:"profileQuery,omitempty"`
 	URLSubmission     api.WorkURLSubmission  `json:"urlSubmission,omitempty"`
 	Contract          int                    `json:"contract"`

@@ -26,6 +26,11 @@ func (f *isolationReviewRuntime) WorkStates() []api.WorkState {
 	defer f.mu.Unlock()
 	return f.fixtureRuntime.WorkStates()
 }
+func (*isolationReviewRuntime) RemoteStartFingerprint(in api.WorkStart) string {
+	in.Machine = ""
+	return api.WorkFingerprint(in)
+}
+
 func (f *isolationReviewRuntime) PrepareRemoteWork(context.Context, api.TaskStart, string) (string, error) {
 	return "/isolated-review-workspace", nil
 }

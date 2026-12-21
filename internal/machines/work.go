@@ -113,6 +113,10 @@ func (s *Service) PrepareRemoteWork(ctx context.Context, in api.TaskStart, id st
 	return r.Task.Workspace, nil
 }
 
+func (*Service) RemoteStartFingerprint(in api.WorkStart) string {
+	return workerpeer.StartFingerprint(in)
+}
+
 func (s *Service) StartWork(ctx context.Context, in api.WorkStart) (api.Task, error) {
 	if in.Machine == "" {
 		return s.local.StartWork(ctx, in)

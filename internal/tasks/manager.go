@@ -863,12 +863,14 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		}
 	}()
 	workspace := filepath.Join(m.root, id)
+	fingerprintStart := func(in api.WorkStart) string { return api.WorkFingerprint(in) }
 	if in.Machine != "" {
 		p, ok := m.work.(api.RemoteWorkspaceRuntime)
 		if !ok {
 			return m.rejectStartBeforeDispatch(in.RequestID, "environment_unavailable", errors.New("remote work unavailable"))
 		}
 		var err error
+		fingerprintStart = p.RemoteStartFingerprint
 		workspace, err = workerIO(m, in.Machine, func() (string, error) { return p.PrepareRemoteWork(ctx, in, id) })
 		if err != nil {
 			var rejected *api.WorkMessageRejection
@@ -884,6 +886,11 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 			}
 		}
 	} else if in.Workspace != "" {
+		// Inspect the existing ancestor before MkdirAll can create any suffix.
+		// Recheck the resolved directory below before binding it to the task.
+		if err := m.checkNotebookWorkspace(in.Workspace); err != nil {
+			return m.rejectStartBeforeDispatch(in.RequestID, "workspace_invalid", err)
+		}
 		var err error
 		workspace, err = ensureSelectedWorkspace(in.Workspace)
 		if err != nil {
@@ -900,12 +907,11 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		return m.rejectStartBeforeDispatch(in.RequestID, "updater_paused", errors.New(m.text("host.installingUpdateRetryLater")))
 	}
 	nativeStart := api.WorkStart{TaskStart: in, ID: id, Workspace: workspace}
-	nativeIntent := nativeStart
-	nativeIntent.Machine = ""
+	startFingerprint := fingerprintStart(nativeStart)
 	m.mu.Lock()
 	pinned := true
 	now := m.now().UnixMilli()
-	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(nativeIntent)}}, RequestOutcomes: map[string]string{in.RequestID: "unknown"}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: now, ActiveAt: now, Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}}
+	r := &record{Operations: map[string]api.WorkOperationQuery{in.RequestID: {TaskID: id, RequestID: in.RequestID, Kind: "start", Fingerprint: startFingerprint}}, RequestOutcomes: map[string]string{in.RequestID: "unknown"}, Requests: []string{in.RequestID}, Runtime: runtime, CreatedAt: now, ActiveAt: now, Pinned: &pinned, Provider: provider, Fingerprint: fp, OriginalPrompt: in.Prompt, View: api.Task{ID: id, Machine: in.Machine, Title: in.Title, Workspace: workspace, Profile: in.Profile, Status: "unknown", Outcome: "unknown"}}
 	r.FileStorageVersion = 1
 	r.retainInputFiles(in.RequestID, in.Attachments, in.Files)
 	m.state.Sequence++

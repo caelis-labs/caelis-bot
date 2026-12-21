@@ -896,6 +896,13 @@ atomically. A returns on admission and reads the original request on explicit ch
 entry. Pending peers have no work routes. Each direction requires independent authority;
 browser cookies, loopback, network reachability and SSH do not authorize peer execution.
 
+Peer start receipts retain the v0.38.2 JSON identity. The sender records the
+wire digest before dispatch, including a nonblank placeholder for older Codex
+receivers. The receiving peer strips the legacy field and commits the wire and
+native digests with the authenticated source/task binding before starting work.
+Receipt reads verify the original request and both identities across a restart.
+The Runtime receives the assignment and uses its native workspace discovery.
+
 Peer traffic rejects browser Origins and credential-following redirects. Plain HTTP
 requires protected external transport. SSH uses system/private OpenSSH configuration
 only as a one-way network channel; passwords/passphrases use transient askpass.

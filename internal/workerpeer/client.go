@@ -70,8 +70,6 @@ func Compatible(c api.WorkCapabilities) bool {
 func Call(ctx context.Context, c Connection, in Request) (Response, error) {
 	in.Contract = api.WorkerContract
 	if in.IsStart() {
-		in.Start.Machine = ""
-		in.Start.ExecutionOverride = nil
 		files, err := readFiles(ctx, in.Start.Files)
 		if err != nil {
 			return Response{}, err
@@ -103,7 +101,11 @@ func Call(ctx context.Context, c Connection, in Request) (Response, error) {
 		in.Message.FileDigests = digests
 		in.Files = files
 	}
-	b, err := json.Marshal(in)
+	wire := wireRequest{Request: in, Start: wireStart{WorkStart: in.Start}}
+	if in.IsStart() {
+		wire.Start = outgoingStart(in.Start)
+	}
+	b, err := json.Marshal(wire)
 	if err != nil {
 		return Response{}, err
 	}

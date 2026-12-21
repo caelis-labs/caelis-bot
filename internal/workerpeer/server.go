@@ -55,6 +55,7 @@ type grant struct {
 	RequestID string `json:"requestId,omitempty"`
 }
 type registry struct {
+	Starts         map[string]map[string]startReceipt              `json:"starts,omitempty"`
 	LegacyProfiles map[string]map[string]string                    `json:"legacyProfiles,omitempty"`
 	Profiles       map[string]map[string]api.WorkExecutionSettings `json:"modelProfiles,omitempty"`
 	Requests       map[string]pairingRequest                       `json:"requests,omitempty"`
@@ -106,6 +107,9 @@ func Open(root string, factory Factory) (*Server, error) {
 	}
 	if err = os.MkdirAll(root, 0700); err != nil {
 		return nil, err
+	}
+	if s.state.Starts == nil {
+		s.state.Starts = map[string]map[string]startReceipt{}
 	}
 	if s.state.Profiles == nil {
 		s.state.Profiles = map[string]map[string]api.WorkExecutionSettings{}
@@ -332,10 +336,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Only authenticated Worker requests receive the bounded attachment budget;
 	// browser/headless defaults and all peer authentication remain unchanged.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(api.WorkerAttachmentTimeout))
-	var in Request
-	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 230<<20)).Decode(&in); err != nil {
+	var wire wireRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 230<<20)).Decode(&wire); err != nil {
 		http.Error(w, "invalid_worker_request", 400)
 		return
+	}
+	in := wire.Request
+	in.Start = wire.Start.WorkStart
+	if in.IsStart() {
+		wire.Start.Machine = ""
+		in.startFingerprint = api.WorkFingerprint(wire.Start)
 	}
 	out := Response{Contract: api.WorkerContract, Peer: identity}
 	if in.Contract != api.WorkerContract {
@@ -616,7 +626,7 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 		if !ok {
 			return fail(api.ErrWorkOperationUnsupported)
 		}
-		out.Operation, err = p.ReadWorkOperation(ctx, in.Query)
+		out.Operation, err = s.readOperation(ctx, peer, p, in.Query)
 		if err != nil {
 			return fail(err)
 		}
@@ -739,9 +749,23 @@ func (s *Server) dispatch(ctx context.Context, peer string, in Request) (out Res
 			return fail(profileUnavailable())
 		}
 		wasPrepared := s.state.Preparations[peer][id]
+		starts := s.state.Starts[peer]
+		receipt := startReceipt{RequestID: in.Start.RequestID, Wire: in.startFingerprint, Native: api.WorkFingerprint(in.Start)}
+		if old, ok := starts[id]; ok && old != receipt {
+			s.mu.Unlock()
+			return fail(errors.New("worker_start_intent_conflict"))
+		}
+		if wasPrepared {
+			if starts == nil {
+				starts = map[string]startReceipt{}
+				s.state.Starts[peer] = starts
+			}
+			starts[id] = receipt
+		}
 		delete(s.state.Preparations[peer], id)
 		if saveErr := s.save(); saveErr != nil {
 			if wasPrepared {
+				delete(starts, id)
 				s.state.Preparations[peer][id] = true
 			}
 			s.mu.Unlock()
