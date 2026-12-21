@@ -100,6 +100,8 @@ type view struct {
 	Failure         string                           `json:"failure,omitempty"`
 }
 type typedRecord struct {
+	PluginRevision uint64 `json:"pluginRevision,omitempty"`
+
 	ReceiptID string          `json:"receiptID,omitempty"`
 	Path      string          `json:"path"`
 	Digest    string          `json:"digest,omitempty"`
@@ -114,6 +116,8 @@ type callRecord struct {
 }
 
 type binding struct {
+	AppliedPluginRevision uint64 `json:"appliedPluginRevision,omitempty"`
+
 	packed          bool             // keep using compressed pages after the first large checkpoint
 	Continuity      continuity.State `json:"continuity,omitempty"`
 	migrationSource json.RawMessage

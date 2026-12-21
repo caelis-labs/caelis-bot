@@ -1,27 +1,27 @@
 {
-  "version": "v0.97.1",
-  "commit": "7e78e1f50e7791eddf4949f85437aabaf169792d",
+  "version": "v0.97.2",
+  "commit": "bcc0109384e5b192a9f4c807a8cf4ebab4506ef3",
   "team": "64KZ67PM5J",
   "targets": {
     "darwin-arm64": {
-      "artifact": "caelis_0.97.1_darwin_arm64.tar.gz",
-      "sha256": "1401f6147e90a79547ecbe78b88d4e26d64058c620b2a451fae5cc2036e43a1d",
-      "binary_sha256": "737d87697fa342adf41f15b91d25ec1082dcae68f235ad18e2cbef9759ac871e"
+      "artifact": "caelis_0.97.2_darwin_arm64.tar.gz",
+      "sha256": "308831879e8edd246fb49ab52b99520bd8ac6bbb2c7e66b2958fd9df2a3ba05d",
+      "binary_sha256": "78a0f05f6ab0f6f51ad39b0ea3bf388b957db91224cc889b8a22af6ce5b82c91"
     },
     "windows-amd64": {
-      "artifact": "caelis_0.97.1_windows_amd64.tar.gz",
-      "sha256": "289b38fbc7a7077f07ab780ea1f9d6e56a8cdda9f7bea6ae74411cf5f531b6a8",
-      "binary_sha256": "d55aab420bf5cf8529fc987438d359cd25d54c1055c179917b49f54a863bfeb7"
+      "artifact": "caelis_0.97.2_windows_amd64.tar.gz",
+      "sha256": "f4c1b1af496426a5aac08dc9654286c9cae8518f50d5809593aae09e35a7b5ce",
+      "binary_sha256": "021fa1c26f0dca2a216c27c71ace5f8cef6da5eca90f80b63fb1e509268f8680"
     },
     "linux-amd64": {
-      "artifact": "caelis_0.97.1_linux_amd64.tar.gz",
-      "sha256": "d15e5fcb6a76e9c072d9a54e20fd87a14c2f8f4537a8d05b88acf31db8593cee",
-      "binary_sha256": "5b9119b4cc8ac4c781cd9409385ee885e666f82d012ddbdf91722ba12ad036e2"
+      "artifact": "caelis_0.97.2_linux_amd64.tar.gz",
+      "sha256": "b3a0169b86ddfe7b42872781f790883a28ebdcce30230c76c59f985759daae7b",
+      "binary_sha256": "ca0b77a0c9e81fb5b8832e68a25da1a7881ab81844af6ac59f0a47cee188d60a"
     },
     "linux-arm64": {
-      "artifact": "caelis_0.97.1_linux_arm64.tar.gz",
-      "sha256": "1a62c127b655198a2a1d7a034dcb496d8ed636cd87516b1fb9cab9b5de151f79",
-      "binary_sha256": "cbe373630019d02744ffd531b90d3de14bee5175e71638f367c7ca45f9e1bc8f"
+      "artifact": "caelis_0.97.2_linux_arm64.tar.gz",
+      "sha256": "025ab5b41db3266eb4c193303a099caf645099afd635d84a6128912baffcfaa0",
+      "binary_sha256": "85324228076a49e237d79500f12c9cc56fcf181871a2621ab655974f9323c555"
     }
   }
 }

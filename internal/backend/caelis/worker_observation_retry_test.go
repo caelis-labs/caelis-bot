@@ -3,7 +3,9 @@ package caelis
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"os"
@@ -254,4 +256,84 @@ func TestUnchangedWorkerReadSkipsBindingWriter(t *testing.T) {
 		t.Fatal("binding was not re-published", err)
 	}
 
+}
+
+func TestWorkerReadFailureRespectsLiveObservation(t *testing.T) {
+	for _, mode := range []string{"failed", "cancelled", "cancelled_response", "wrong_session", "unconfirmed", "poll", "no_new_evidence"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			reading, release := make(chan struct{}), make(chan struct{})
+			var reads atomic.Int32
+			head := nativeWorkHead("turn")
+			head.ProtocolVersion, head.ApiVersion, head.EnvelopeVersion = 1, "v1", "caelis.control.envelope/v1"
+			s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.Method + " " + r.URL.Path {
+				case "GET /api/control/v1/sessions/work/reconnect":
+					w.Header().Set("Content-Type", "text/event-stream")
+					data, _ := json.Marshal(head)
+					fmt.Fprintf(w, "event: caelis.control.bootstrap\ndata: %s\n\n", data)
+				case "GET /api/control/v1/sessions/work/state":
+					if reads.Add(1) == 1 {
+						close(reading)
+					}
+					<-release
+					switch mode {
+					case "cancelled_response":
+						writeFixture(w, head)
+					case "wrong_session":
+						writeFixture(w, wire.SessionState{SessionId: "other"})
+					case "unconfirmed":
+						writeFixture(w, wire.SessionState{SessionId: "work", Run: wire.RunState{Status: pointer("unknown")}})
+					default:
+						w.WriteHeader(http.StatusBadRequest)
+					}
+				default:
+					t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+					http.NotFound(w, r)
+				}
+			})
+			// The same run observed again is still newer evidence.
+			addServiceWorker(s, "task", "work", head)
+			stream, closeStream := s.client.observationClient()
+			defer closeStream()
+			if mode == "cancelled_response" {
+				s.client.http.Transport = cancelReadTransport{RoundTripper: s.client.http.Transport, cancel: cancel}
+			}
+			done := make(chan error, 1)
+			go func() {
+				if mode == "poll" {
+					done <- s.refreshWorker(ctx, s.client, "task")
+					return
+				}
+				_, err := s.ReadWork(ctx, "task")
+				done <- err
+			}()
+			select {
+			case <-reading:
+			case err := <-done:
+				t.Fatal("read ended before dispatch", err)
+			}
+			if mode != "no_new_evidence" {
+				if err := s.watch(t.Context(), stream, "work", "instance"); !errors.Is(err, io.EOF) || s.WorkStates()[0].Activity != "active" {
+					t.Error("live observation missing", err)
+				}
+			}
+			if mode == "cancelled" {
+				cancel()
+			}
+			close(release)
+			if err := <-done; err == nil || reads.Load() != 1 {
+				t.Fatal("failed read lost or retried", err, reads.Load())
+			}
+			got := s.WorkStates()[0]
+			if mode == "no_new_evidence" {
+				if got.Activity != "" || got.Task.Status != "unknown" {
+					t.Fatal("read failed without evidence", got)
+				}
+			} else if got.Activity != "active" || got.Task.Status != "working" {
+				t.Fatal("old read revoked live activity", got.Activity, got.Task.Status)
+			}
+		})
+	}
 }

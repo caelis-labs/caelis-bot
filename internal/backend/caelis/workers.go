@@ -667,11 +667,11 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		}
 		var state wire.SessionState
 		if err := c.json(ctx, "GET", "/sessions/"+idPath(sid)+"/state", nil, &state, "", ""); err != nil {
-			s.markWorkerUnconfirmed(id, w, c, generation)
+			s.markWorkerUnconfirmed(id, w, c, generation, before, observed)
 			return projected, err
 		}
 		if state.SessionId != sid {
-			s.markWorkerUnconfirmed(id, w, c, generation)
+			s.markWorkerUnconfirmed(id, w, c, generation, before, observed)
 			return projected, errors.New("original worker state mismatch")
 		}
 		if state.Run.Active == nil && !nativeRunActive(state) {
@@ -685,11 +685,11 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 				// The agent status endpoint samples the exact Session's live
 				// controller and active-turn registry independently of history.
 				if !w.Native || !nativeWorkerInactive(ctx, c, sid) {
-					s.markWorkerUnconfirmed(id, w, c, generation)
+					s.markWorkerUnconfirmed(id, w, c, generation, before, observed)
 					return projected, errors.New("original worker activity unconfirmed")
 				}
 			default:
-				s.markWorkerUnconfirmed(id, w, c, generation)
+				s.markWorkerUnconfirmed(id, w, c, generation, before, observed)
 				return projected, errors.New("original worker activity unconfirmed")
 			}
 		}
@@ -713,14 +713,18 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		}
 		// A successful HTTP response can race cancellation. Check before
 		// publishing a fresh idle/finish proof for this owner.
+		changed := observationChanged(p, before, observed) || s.workerViewLocked(current).Status != projected.Status || !bytes.Equal(currentState, previous)
 		if err := ctx.Err(); err != nil {
+			if changed {
+				return s.workerViewLocked(current), err
+			}
 			current.Activity = ""
 			current.Unconfirmed = true
 			s.state.Workers[id] = current
 			s.bumpLocked()
 			return s.workerViewLocked(current), err
 		}
-		if s.workerViewLocked(current).Status != projected.Status || p != before || p != nil && (p.Observed != observed || !bytes.Equal(currentState, previous)) {
+		if changed {
 			return s.workerViewLocked(current), api.ErrWorkObservationChanged
 		}
 		created := p == nil
@@ -1074,7 +1078,7 @@ func (s *Session) refreshWorker(ctx context.Context, c *client, id string) error
 		if errors.Is(e, errObservationYielded) {
 			return e
 		}
-		s.markWorkerUnconfirmed(id, w, c, generation)
+		s.markWorkerUnconfirmed(id, w, c, generation, before, observed)
 		return e
 	}
 	if v.SessionId != sid {
@@ -1162,13 +1166,22 @@ func (s *Session) observeWorkerActivityLocked(sid string, state wire.SessionStat
 	}
 }
 
-func (s *Session) markWorkerUnconfirmed(id string, w worker, c *client, generation uint64) {
+// Both failed reads and successful reads lose authority when the stream
+// advances, even if it reports the very same run again.
+func observationChanged(current, before *view, observed uint64) bool {
+	return current != before || current != nil && current.Observed != observed
+}
+
+func (s *Session) markWorkerUnconfirmed(id string, w worker, c *client, generation uint64, before *view, observed uint64) {
 	s.mu.Lock()
+	defer s.mu.Unlock()
+	if observationChanged(s.state.Views[w.Binding.SessionId], before, observed) {
+		return
+	}
 	if current, ok := s.state.Workers[id]; ok && s.client == c && s.generation == generation && sameWorkerOwner(w, current) {
 		current.Activity = ""
 		current.Unconfirmed = true
 		s.state.Workers[id] = current
 		s.bumpLocked()
 	}
-	s.mu.Unlock()
 }

@@ -429,6 +429,7 @@ func (m *Manager) ConfigureOAuthGrant(ctx context.Context, id, state string, gra
 	old := m.state
 	next := cloneState(old)
 	next.Revision++
+	next.ExplicitRevision = next.Revision
 	current := old.Connections[id]
 	replacement := connectionRecord{Revision: next.Revision, Configured: true, Mode: "oauth", RetiredOAuth: append([]uint64(nil), current.RetiredOAuth...)}
 	if current.Configured {

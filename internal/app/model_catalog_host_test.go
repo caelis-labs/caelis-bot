@@ -19,7 +19,8 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/testsupport/hostfixture"
 )
 
-func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
+func startCatalogHost(t *testing.T, ctx context.Context) (string, api.RuntimeSettings, <-chan string) {
+	t.Helper()
 	binary := os.Getenv("CAELIS_BOT_TEST_BINARY")
 	if binary == "" {
 		t.Skip("set CAELIS_BOT_TEST_BINARY to a released CLI for isolated native Host acceptance")
@@ -27,8 +28,6 @@ func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
 	fixture := hostfixture.New(t, binary, "store")
 	fixture.IsolateRecoveryEnvironment(t)
 	t.Setenv("CODEX_HOME", filepath.Join(fixture.Root, "codex"))
-	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
-	defer cancel()
 	p := api.RuntimeSettings{Runtime: "caelis", CLIPath: binary, CaelisStore: fixture.Path}
 	process, err := fixture.StartForeground(ctx)
 	if err != nil {
@@ -49,7 +48,6 @@ func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
 		}
 	}
 	calls := make(chan string, 8)
-	const marker = "isolated-worker-first-reply"
 	modelService := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]json.RawMessage
 		var selector string
@@ -64,21 +62,29 @@ func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if _, responses := body["input"]; responses {
-			fmt.Fprintf(w, `data: {"type":"response.output_text.delta","item_id":"fixture","output_index":0,"delta":%q}`+"\n\n", marker)
-			fmt.Fprintf(w, `data: {"type":"response.completed","response":{"model":%q,"status":"completed","output":[{"id":"fixture","type":"message","role":"assistant","content":[{"type":"output_text","text":%q}]}]}}`, selector, marker)
+			fmt.Fprintf(w, `data: {"type":"response.output_text.delta","item_id":"fixture","output_index":0,"delta":%q}`+"\n\n", catalogReply)
+			fmt.Fprintf(w, `data: {"type":"response.completed","response":{"model":%q,"status":"completed","output":[{"id":"fixture","type":"message","role":"assistant","content":[{"type":"output_text","text":%q}]}]}}`, selector, catalogReply)
 		} else {
-			fmt.Fprintf(w, `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, marker)
+			fmt.Fprintf(w, `data: {"choices":[{"index":0,"delta":{"role":"assistant","content":%q},"finish_reason":"stop"}]}`, catalogReply)
 		}
 		fmt.Fprint(w, "\n\ndata: [DONE]\n\n")
 	}))
-	defer modelService.Close()
+	t.Cleanup(modelService.Close)
 	for _, model := range []string{"fixture-resident", "fixture-worker"} {
 		if err := caelis.ApplySetup(ctx, api.SetupRequest{Settings: p, Action: "connect-model", Provider: "custom", BaseURL: modelService.URL + "/v1", Model: model, APIKey: "SYNTHETIC_ONLY"}); err != nil {
 			t.Fatal(err)
 		}
 	}
 
-	root := filepath.Join(fixture.Root, "bot")
+	return filepath.Join(fixture.Root, "bot"), p, calls
+}
+
+const catalogReply = "isolated-worker-first-reply"
+
+func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	root, p, calls := startCatalogHost(t, ctx)
 	if err := backend.SaveActiveRuntimeSettings(root, p); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +154,7 @@ func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
 	defer tick.Stop()
 	for {
 		view, err := a.tasks.ReadTask(ctx, task.ID)
-		if err == nil && view.Status == "completed" && strings.Contains(view.Result, marker) {
+		if err == nil && view.Status == "completed" && strings.Contains(view.Result, catalogReply) {
 			t.Logf("confirmed original start %s and first response on %s", task.ID, view.Execution.Model)
 			return
 		}
@@ -161,4 +167,102 @@ func TestCaelisSavedWorkerSelectionStartsNativeFirstTurn(t *testing.T) {
 			t.Fatal("first Worker result did not arrive", view.Status, err, ctx.Err())
 		}
 	}
+}
+
+// The Caelis client, profile store, private Host and plugin manager are real.
+// A local Codex stand-in keeps the switch independent of installed accounts.
+func TestCaelisRetainedPluginSelectionAfterRestart(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 60*time.Second)
+	defer cancel()
+	root, p, calls := startCatalogHost(t, ctx)
+	if err := backend.SaveActiveRuntimeSettings(root, p); err != nil {
+		t.Fatal(err)
+	}
+	if err := backend.SaveRuntimeProfile(root, p); err != nil {
+		t.Fatal(err)
+	}
+	open := func() *Application {
+		t.Helper()
+		a, err := newApplication(root, Host{}, func(id string) (providerFactory, error) {
+			if id != "codex" {
+				return resolveProvider(id)
+			}
+			return providerFactory{ID: id, Open: func(c providerConfig) (api.Engine, error) { return newRoutingEngine(id, c), nil }}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := a.Close(); err != nil {
+				t.Error(err)
+			}
+		})
+		if err := a.Start(); err != nil {
+			t.Fatal(err)
+		}
+		if err := a.Backend.Connect(ctx); err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	check := func(a *Application, roots int) string {
+		t.Helper()
+		s := a.currentEngine().(*caelis.Session)
+		for {
+			snap := s.Snapshot()
+			cfg, err := s.Configuration(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if snap.CanSend && len(cfg.Profile.SkillRoots) == roots && slices.Equal(cfg.Profile.SkillRoots, a.pluginSelection().SkillRoots) && !s.BotPluginProjectionPending() {
+				return cfg.SessionId
+			}
+			if _, err := s.WaitSnapshot(ctx, snap.Revision); err != nil {
+				t.Fatalf("wanted %d roots, got %d, can send %t: %v", roots, len(cfg.Profile.SkillRoots), snap.CanSend, err)
+			}
+		}
+	}
+	a := open()
+	sid := check(a, 0)
+	if _, err := a.PluginAction(ctx, "markdown-work", "install"); err != nil {
+		t.Fatal(err)
+	}
+	if check(a, 1) != sid {
+		t.Fatal("install replaced conversation")
+	}
+	draft, err := a.Backend.SaveDraft(api.Draft{Text: "unsent Caelis draft"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := a.activateRuntime(ctx, api.RuntimeSettings{Runtime: "codex"}, false); err != nil {
+		t.Fatal(err)
+	}
+	other, err := a.Backend.SaveDraft(api.Draft{Text: "unsent Codex draft"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.PluginAction(ctx, "markdown-work", "disable"); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	a = open()
+	if d := a.Backend.Draft(); d.Text != other.Text || d.Revision != other.Revision {
+		t.Fatal("Codex draft changed across restart")
+	}
+	if err := a.activateRuntime(ctx, p, false); err != nil {
+		t.Fatal(err)
+	}
+	if check(a, 0) != sid {
+		t.Fatal("plugin clear replaced conversation")
+	}
+	if d := a.Backend.Draft(); d.Text != draft.Text || d.Revision != draft.Revision {
+		t.Fatal("Caelis draft changed across restart")
+	}
+	if len(calls) != 0 {
+		t.Fatal("draft restoration invoked a model")
+	}
+	t.Log("retained Caelis Session, both unsent drafts and send readiness confirmed after explicit plugin removal")
 }

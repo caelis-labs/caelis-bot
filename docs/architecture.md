@@ -457,14 +457,11 @@ Core owns discovery, manual approvals and Guardian auto-review. Worker Sessions
 keep their native configuration and tools.
 
 With `session-profile-tool-sets-v1`, Bot selects `fs`, `web` and `shell` on
-the workspace-write Caelis resident with private MCP. Local files and Markdown
-links cover delivery on creation and reattachment. Bot replaces an old
-selection with the same negotiated sets it uses on a fresh Session.
-A Host advertising
+a new workspace-write Caelis resident with private MCP. A Host advertising
 `session-profile-computer-use-v1` also receives `computer_use`, selecting Core's
-paired Desktop World Skill and tools for the resident Session. Creation,
-reattachment, configuration updates and rotation use the same negotiated
-selection. Hosts without the tool-set selector keep their defaults. Workers
+paired Desktop World Skill and tools. Reattachment and model changes preserve
+the Host's current capability choices. A plugin edit keeps the existing
+tool sets. Hosts without the tool-set selector keep their defaults. Workers
 keep their own tool selection. The generated protocol and packaged binary stay pinned
 together to the formal Core release.
 
@@ -704,7 +701,7 @@ the Notebook cwd without prepending workspace rules to the first user message.
 Caelis sets `inherit.cwd_instructions: true` on new resident sessions as well
 as idle renewals and lost/archived rebuilds; existing pre-upgrade sessions keep
 their immutable creation-time `inherit` setting until the next renewal or
-rebuild. With `inherit.cwd_instructions: true`, pinned Core v0.97.1 assembles
+rebuild. With `inherit.cwd_instructions: true`, pinned Core v0.97.2 assembles
 native `<user_custom_instructions>` in precedence order (Host process
 `SystemPrompt` if set, `Notebook/AGENTS.md` in the bound cwd without parent
 traversal, and global `~/.agents/AGENTS.md` overridden by `Notebook/AGENTS.md`
@@ -1123,6 +1120,16 @@ not call tools; service claims do not extend built-in approval exemptions. Gener
 fenced relays inject write-only private credentials only at dispatch, cap responses and
 block redirects; unknown tool effects are not retried. Hosted service implementation is
 publisher-owned and cannot be byte-pinned by a local package hash.
+
+The plugin manager checkpoints the last explicit selection revision separately
+from automatic package staging. Caelis records the selection included in
+creation and journals later changes with the configuration operation. On
+restart, binding local tools cannot acknowledge an unapplied selection. When
+Caelis becomes active, Bot applies the outstanding selection to the retained
+Session. Unknown writes recover by original receipt, and admission requires
+public configuration readback. A later Host edit does not renew an already
+settled request. Older catalogs without explicit revision evidence do not
+authorize a write on attachment.
 
 The app consumes Notebook plugin registration requests from `bot-core` through
 the same package manager as Settings. Private operation receipts fence replay.

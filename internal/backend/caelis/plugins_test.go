@@ -425,3 +425,60 @@ func TestPluginUnknownReceiptAndConfirmedSelectionGateSending(t *testing.T) {
 		t.Fatal("matching public configuration did not release admission")
 	}
 }
+
+func TestExplicitPluginRecoveryAfterRestartKeepsLaterHostChanges(t *testing.T) {
+	var posts, reads atomic.Int32
+	var original atomic.Value
+	selection := plugins.Selection{Revision: 7, ExplicitRevision: 7, SkillRoots: []string{"/selected"}}
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == "POST":
+			posts.Add(1)
+			original.Store(r.Header.Get("Idempotency-Key"))
+			drop(w)
+		case strings.Contains(r.URL.Path, "/operations/"):
+			id := original.Load().(string)
+			if r.URL.Path != "/api/control/v1/operations/"+id {
+				t.Error("changed receipt identity")
+			}
+			reads.Add(1)
+			writeFixture(w, wire.CommandResult{OperationId: id, Outcome: "committed", Configuration: &wire.SessionConfiguration{SessionId: "main", Revision: "2", Profile: &wire.SessionProfile{SkillRoots: selection.SkillRoots}}})
+		case posts.Load() == 0:
+			writeFixture(w, wire.SessionConfiguration{SessionId: "main", Revision: "1", Profile: &wire.SessionProfile{}})
+		default:
+			writeFixture(w, wire.SessionConfiguration{SessionId: "main", Revision: "3", Profile: &wire.SessionProfile{SkillRoots: []string{"/host"}}})
+		}
+	})
+	s.tools = &api.ToolConnection{}
+	s.info.Capabilities = []string{atomicCapabilities}
+	if err := s.UpdateBotPlugins(t.Context(), selection); err == nil {
+		t.Fatal("lost response treated as success")
+	}
+	reopened := New(Options{Directory: filepath.Dir(s.path)})
+	reopened.client, reopened.connected, reopened.info = s.client, true, s.info
+	if err := reopened.ConfigureBotTools(&api.ToolConnection{Plugins: selection}); err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.BotPluginProjectionPending() || reopened.Snapshot().CanSend {
+		t.Fatal("attachment confirmed unknown operation")
+	}
+	if err := reopened.UpdateBotPlugins(t.Context(), selection); err == nil {
+		t.Fatal("unresolved receipt admitted a write")
+	}
+	if err := reopened.recoverConfigurations(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.UpdateBotPlugins(t.Context(), selection); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.BotPluginProjectionPending() || !reopened.Snapshot().CanSend || posts.Load() != 1 || reads.Load() != 1 {
+		t.Fatal("receipt was replayed or kept admission fenced", posts.Load(), reads.Load())
+	}
+	b, err := loadBinding(s.path)
+	if err != nil || b.AppliedPluginRevision != selection.ExplicitRevision || b.Typed[original.Load().(string)].Outcome != "committed" {
+		t.Fatal("original receipt lost", err)
+	}
+	if profile := b.Configurations["main"].Profile; profile == nil || len(profile.SkillRoots) != 1 || profile.SkillRoots[0] != "/host" {
+		t.Fatal("later Host change lost")
+	}
+}

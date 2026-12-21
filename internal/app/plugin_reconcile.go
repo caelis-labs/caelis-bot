@@ -60,6 +60,11 @@ func (a *Application) pluginSelection() plugins.Selection {
 	return a.plugins.Selection()
 }
 
+func pluginProjectionPending(engine api.Engine) bool {
+	tracker, ok := engine.(interface{ BotPluginProjectionPending() bool })
+	return ok && tracker.BotPluginProjectionPending()
+}
+
 // Package and credential writes confirm first. Runtime assembly follows on a
 // separate worker and never changes the original management result.
 func (a *Application) queuePluginReconcile() {
@@ -122,16 +127,17 @@ func (a *Application) reconcilePlugins() {
 		a.pluginSyncPending = false
 		a.pluginSyncMu.Unlock()
 
+		a.pluginAdmission.Lock()
+		engine := a.currentEngine()
 		selection := a.pluginSelection()
 		a.pluginSyncMu.Lock()
 		alreadyProjected := selection.Revision == a.pluginSyncRevision
 		a.pluginSyncMu.Unlock()
-		if alreadyProjected && !a.workspaceMCPChanged() {
+		if alreadyProjected && !a.workspaceMCPChanged() && !pluginProjectionPending(engine) {
+			a.pluginAdmission.Unlock()
 			continue
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-		a.pluginAdmission.Lock()
-		engine := a.currentEngine()
 		adapter, ok := engine.(api.PluginConfigurator)
 		if !ok {
 			a.pluginAdmission.Unlock()
@@ -156,6 +162,13 @@ func (a *Application) reconcilePlugins() {
 				dispatched = true
 				return apply(ctx, latest)
 			})
+		}
+		if err == nil && dispatched && pluginProjectionPending(engine) {
+			// A disconnected adapter can stage tools for creation. Wait for
+			// readiness before acknowledging a retained Session's projection.
+			a.pluginAdmission.Unlock()
+			cancel()
+			continue
 		}
 		a.pluginAdmission.Unlock()
 		cancel()
@@ -197,8 +210,10 @@ func (a *Application) reconcilePlugins() {
 		}
 		a.residentMu.Unlock()
 		a.pluginSyncMu.Lock()
-		a.pluginSyncRevision = projectedRevision
-		a.pluginSyncError = false
+		if engine == a.currentEngine() {
+			a.pluginSyncRevision = projectedRevision
+			a.pluginSyncError = false
+		}
 		if latestRevision != projectedRevision {
 			a.pluginSyncPending = true
 		}

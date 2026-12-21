@@ -39,10 +39,12 @@ type installed struct {
 	Root            string // immutable version directory; empty reads schema-1 state
 }
 type state struct {
-	Version     int
-	Revision    uint64
-	Installed   map[string]installed
-	Connections map[string]connectionRecord
+	// Built-in staging can advance Revision without a management action.
+	ExplicitRevision uint64 `json:",omitempty"`
+	Version          int
+	Revision         uint64
+	Installed        map[string]installed
+	Connections      map[string]connectionRecord
 }
 type connectionRecord struct {
 	Revision   uint64
@@ -100,10 +102,11 @@ type SelectedServer struct {
 	Connection                  *ConnectionSpec
 }
 type Selection struct {
-	Revision   uint64
-	SkillRoots []string
-	Servers    []SelectedServer
-	Issues     []Issue
+	ExplicitRevision uint64
+	Revision         uint64
+	SkillRoots       []string
+	Servers          []SelectedServer
+	Issues           []Issue
 }
 
 func (s Selection) Clone() Selection {
@@ -375,7 +378,7 @@ func (m *Manager) readInstalledAt(e Entry, rootName string) (Package, error) {
 	return p, nil
 }
 func (m *Manager) selectionLocked(next state) Selection {
-	out := Selection{Revision: next.Revision, SkillRoots: []string{}, Servers: []SelectedServer{}, Issues: []Issue{}}
+	out := Selection{Revision: next.Revision, ExplicitRevision: next.ExplicitRevision, SkillRoots: []string{}, Servers: []SelectedServer{}, Issues: []Issue{}}
 	for id, record := range next.Installed {
 		if !record.Enabled {
 			continue
@@ -620,6 +623,7 @@ func (m *Manager) MutateVersion(ctx context.Context, id, action, version string,
 		return m.snapshotLocked(), errors.New("unsupported plugin action")
 	}
 	next.Revision++
+	next.ExplicitRevision = next.Revision
 	selection := m.selectionLocked(next)
 	for _, issue := range selection.Issues {
 		if issue.Component == "package" && issue.Name == id {

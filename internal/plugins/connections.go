@@ -78,6 +78,7 @@ func (m *Manager) ConfigureConnection(ctx context.Context, id, secret, caPEM str
 	currentState := m.state
 	next := cloneState(currentState)
 	next.Revision++
+	next.ExplicitRevision = next.Revision
 	record := connectionRecord{Revision: next.Revision, Configured: !clear, HasCA: !clear && (caPEM != "" || current.HasCA), RetiredOAuth: append([]uint64(nil), current.RetiredOAuth...)}
 	if !clear && current.Mode == "oauth" {
 		record.RetiredOAuth = append(record.RetiredOAuth, current.Revision)

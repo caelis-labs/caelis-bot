@@ -4,7 +4,7 @@ Bot consumes the single public Core OpenAPI document and its generated Go wire
 (package name changed to `wire`). There is no private Application schema, overlay,
 registration, separate credential or lease. Bot and TUI use the same Host identity.
 No sibling Go import, module replacement or go.work is used. Source license:
-Apache-2.0 (`LICENSE`).
+[MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
 
 `manifest.json` pins the published Control schema and generated Go wire SDK
 to the same release and commit as `resources/caelis-runtime/release.json`.

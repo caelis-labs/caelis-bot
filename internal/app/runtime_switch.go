@@ -70,7 +70,7 @@ func (a *Application) activateRuntimeSelection(ctx context.Context, order uint64
 					return apply(ctx, latest)
 				})
 				a.pluginAdmission.Unlock()
-				if syncErr == nil {
+				if syncErr == nil && !pluginProjectionPending(entry.engine) {
 					a.pluginSyncMu.Lock()
 					entry.pluginRevision = appliedRev
 					a.pluginSyncMu.Unlock()

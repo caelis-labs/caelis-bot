@@ -373,13 +373,16 @@ func TestNativeHostIntegration(t *testing.T) {
 	}
 	open()
 
-	if !t.Run("B00_shared_principal_rebind", func(t *testing.T) {
+	if !t.Run("B00_shared_principal_plugins", func(t *testing.T) {
 		ids := map[string]string{}
-		for _, name := range []string{"rebind-a", "rebind-b"} {
+		s.mu.Lock()
+		initialPrincipal := s.state.PrincipalID
+		s.mu.Unlock()
+		for _, name := range []string{"plugin-a", "plugin-b"} {
 			dir := filepath.Join(root, name)
 			openBot := func(connection *api.ToolConnection) *Session {
 				bot := New(Options{RequireApproval: true, Directory: dir, Settings: settings, Execution: api.ExecutionSettings{Model: miniSelector, ApprovalMode: "workspace-write"}})
-				defer closeNativeFixture(t, bot)
+				registerNativeFixture(t, bot)
 				if err := bot.ConfigureBotTools(connection); err != nil {
 					t.Fatal(err)
 				}
@@ -389,40 +392,88 @@ func TestNativeHostIntegration(t *testing.T) {
 				return bot
 			}
 			old := openBot(config)
+			sid := old.ConversationState().Session
+			selected := plugins.Selection{Revision: 1, ExplicitRevision: 1, SkillRoots: []string{filepath.Dir(skillPath)}}
+			if err := old.UpdateBotPlugins(ctx, selected); err != nil {
+				t.Fatal(err)
+			}
 			if err := old.Close(ctx); err != nil {
 				t.Fatal(err)
 			}
+
 			updated := config.Clone()
-			updated.BuiltinSkillRoots = append(updated.BuiltinSkillRoots, filepath.Dir(skillPath))
+			updated.Plugins = plugins.Selection{Revision: 2, ExplicitRevision: 2}
 			bot := openBot(updated)
+			initial, err := bot.Configuration(ctx)
+			if err != nil || initial.SessionId != sid || !slices.Equal(initial.Profile.SkillRoots, selected.SkillRoots) || !bot.BotPluginProjectionPending() || bot.Snapshot().CanSend {
+				t.Fatal("attachment lost the binding, implicitly rebound, or admitted a pending selection", err)
+			}
+			if err := bot.UpdateBotPlugins(ctx, updated.Plugins); err != nil {
+				t.Fatal(err)
+			}
+			waitAcceptance(t, ctx, func() bool { return bot.Snapshot().CanSend })
+			final, err := bot.Configuration(ctx)
+			if err != nil || final.SessionId != sid || len(final.Profile.SkillRoots) != 0 || bot.BotPluginProjectionPending() {
+				t.Fatal("explicit clear did not reach the retained Session", err)
+			}
 			bot.mu.Lock()
-			sid, principal := bot.state.Session.SessionId, bot.state.PrincipalID
-			records := clone(bot.state.Typed)
+			records, principal := clone(bot.state.Typed), bot.state.PrincipalID
 			bot.mu.Unlock()
-			if principal != s.state.PrincipalID {
+			if principal != initialPrincipal {
 				t.Fatal("Bots did not share the same Host principal")
 			}
-			found := false
 			for id, record := range records {
-				if !strings.HasPrefix(id, "rebind-") {
+				if !strings.HasPrefix(id, "plugin-") {
 					continue
 				}
-				found = true
 				if record.Outcome != "committed" || ids[id] != "" {
-					t.Fatal("shared-principal rebind collided", id, record.Outcome)
+					t.Fatal("plugin operation collision", id, record.Outcome)
 				}
 				var receipt wire.CommandResult
-				if err := host.json(ctx, "GET", "/operations/"+idPath(id), nil, &receipt, "", ""); err != nil || receipt.Configuration == nil || receipt.Configuration.SessionId != sid {
-					t.Fatal("Core did not retain a Session-specific receipt", err)
+				if err := host.json(ctx, "GET", "/operations/"+idPath(id), nil, &receipt, "", ""); err != nil || receipt.OperationId != id || receipt.Outcome != "committed" || receipt.Configuration == nil || receipt.Configuration.SessionId != sid || receipt.Configuration.Profile == nil {
+					t.Fatal("Core did not retain original plugin receipt", err)
+				}
+				want := initial
+				if record.PluginRevision == 2 {
+					want = final
+				} else if record.PluginRevision != 1 {
+					t.Fatal("unexpected plugin revision")
+				}
+				if want.Revision != receipt.Configuration.Revision || !slices.Equal(want.Profile.SkillRoots, receipt.Configuration.Profile.SkillRoots) {
+					t.Fatal("receipt changed after restart")
 				}
 				ids[id] = sid
 			}
-			if !found {
-				t.Fatal("upgraded Bot did not rebind its original Session")
+			// An independent client now changes the same capability. Neither
+			// ordinary attachment nor model replacement may undo this change.
+			op := "host-skill-" + name
+			body := map[string]any{"operation_id": op, "expected_configuration_revision": final.Revision, "patch": map[string]any{"skill_roots": selected.SkillRoots}}
+			var result wire.CommandResult
+			if err := host.json(ctx, "POST", "/sessions/"+idPath(sid)+"/configuration", body, &result, op, ""); err != nil || result.Outcome != "committed" || result.Configuration == nil {
+				t.Fatal("Host edit", err)
+			}
+			if err := bot.Close(ctx); err != nil {
+				t.Fatal(err)
+			}
+			bot = openBot(updated)
+			actual, err := bot.Configuration(ctx)
+			if err != nil || actual.SessionId != sid || actual.Revision != result.Configuration.Revision || !slices.Equal(actual.Profile.SkillRoots, selected.SkillRoots) || bot.BotPluginProjectionPending() {
+				t.Fatal("reattachment replaced a Host-owned change", err)
+			}
+			waitAcceptance(t, ctx, func() bool { return bot.Snapshot().CanSend })
+			if err := bot.ChangeExecution(ctx, api.ExecutionSettings{Model: fullSelector, ApprovalMode: "workspace-write"}, func() error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			actual, err = bot.Configuration(ctx)
+			if err != nil || actual.SessionId != sid || actual.Profile.Model != fullSelector || !slices.Equal(actual.Profile.SkillRoots, selected.SkillRoots) || !bot.Snapshot().CanSend {
+				t.Fatal("model selection lost a Host-owned capability or fenced sending", err)
+			}
+			if err := bot.Close(ctx); err != nil {
+				t.Fatal(err)
 			}
 		}
-		if len(ids) != 2 {
-			t.Fatal("expected two independent rebind receipts", ids)
+		if len(ids) != 4 {
+			t.Fatal("expected four independent plugin receipts", ids)
 		}
 	}) {
 		return
