@@ -886,6 +886,11 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 			}
 		}
 	} else if in.Workspace != "" {
+		// Inspect the existing ancestor before MkdirAll can create any suffix.
+		// Recheck the resolved directory below before binding it to the task.
+		if err := m.checkNotebookWorkspace(in.Workspace); err != nil {
+			return m.rejectStartBeforeDispatch(in.RequestID, "workspace_invalid", err)
+		}
 		var err error
 		workspace, err = ensureSelectedWorkspace(in.Workspace)
 		if err != nil {

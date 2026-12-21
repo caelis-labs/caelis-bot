@@ -1,12 +1,14 @@
 package tasks
 
 import (
+	"errors"
 	"fmt"
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
 func TestSelectedMissingWorkspaceIsCreatedAndBound(t *testing.T) {
@@ -16,6 +18,7 @@ func TestSelectedMissingWorkspaceIsCreatedAndBound(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	m.ConfigureNotebook(t.TempDir())
 	selected := filepath.Join(root, "new", "project")
 	in := input("selected-missing-project")
 	in.Workspace = selected
@@ -34,6 +37,44 @@ func TestSelectedMissingWorkspaceIsCreatedAndBound(t *testing.T) {
 	if _, err := os.Stat(m.root); !os.IsNotExist(err) {
 		t.Fatal("allocated an unrelated private workspace")
 	}
+}
+
+func TestSelectedMissingNotebookWorkspaceRejectedBeforeCreation(t *testing.T) {
+	root := t.TempDir()
+	notebook := filepath.Join(root, "Notebook")
+	if err := os.Mkdir(notebook, 0700); err != nil {
+		t.Fatal(err)
+	}
+	f := &terminalFixture{fixtureRuntime: newRuntime()}
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.ConfigureNotebook(notebook)
+	check := func(t *testing.T, parent, name string) {
+		t.Helper()
+		in := input("prohibited-" + name)
+		in.Workspace = filepath.Join(parent, name, "project")
+		task, err := m.StartTask(t.Context(), in)
+		var rejection *api.WorkMessageRejection
+		if !errors.As(err, &rejection) || rejection.Code != "workspace_invalid" || task.Outcome != "rejected" || f.starts != 0 {
+			t.Fatalf("unexpected admission: outcome=%q err=%v starts=%d", task.Outcome, err, f.starts)
+		}
+		if _, err := os.Lstat(filepath.Join(notebook, name)); !os.IsNotExist(err) {
+			t.Fatalf("rejected workspace left a directory in the Notebook: %v", err)
+		}
+	}
+	check(t, notebook, "direct")
+	t.Run("alias", func(t *testing.T) {
+		alias := filepath.Join(root, "alias")
+		if err := os.Symlink(notebook, alias); err != nil {
+			if runtime.GOOS == "windows" {
+				t.Skipf("directory link fixture unavailable: %v", err)
+			}
+			t.Fatal(err)
+		}
+		check(t, alias, "linked")
+	})
 }
 
 func TestSelectedWorkspaceCreationFailureDoesNotDispatch(t *testing.T) {
