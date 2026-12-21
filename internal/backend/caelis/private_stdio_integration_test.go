@@ -372,6 +372,7 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 		t.Fatal("resident did not activate the native task MCP profile", err)
 	}
 	restricted := slices.Contains(s.info.Capabilities, residentToolSetsCapability)
+	var hostSets []wire.SessionProfileToolSet
 	assertResidentToolSets := func(session *Session, id string) {
 		t.Helper()
 		current, err := session.configuration(ctx, id)
@@ -387,6 +388,9 @@ func privateStdioWorkerRoundTrip(t *testing.T, settings api.RuntimeSettings, mai
 			if slices.Contains(session.info.Capabilities, computerUseToolSetCapability) {
 				want = append(want, wire.SessionProfileToolSet("computer_use"))
 			}
+		}
+		if id == sid && hostSets != nil {
+			want = hostSets
 		}
 		if !slices.Equal(want, current.Profile.ToolSets) || (current.Profile.ToolSets == nil) != (want == nil) {
 			t.Fatal("resident tool sets differ", current.Profile.ToolSets, want)
@@ -726,8 +730,9 @@ return 'RESIDENT_SCOPE_OK';
 	}
 	t.Logf("native Worker operation %s %s %s", createID, create.Path, create.Outcome)
 	if restricted {
-		// Change configuration directly through Core to simulate a resident
-		// originally saved without the desired selection.
+		// An independent Host client owns this change across reconnect,
+		// model replacement and subsequent managed plugin edits.
+		hostSets = []wire.SessionProfileToolSet{"collaboration"}
 		current, err := s.Configuration(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -735,7 +740,7 @@ return 'RESIDENT_SCOPE_OK';
 		op := "fixture-drift-resident-tool-sets"
 		var out wire.CommandResult
 		body := map[string]any{"operation_id": op, "expected_configuration_revision": current.Revision,
-			"patch": map[string]any{"tool_sets": []string{"collaboration"}}}
+			"patch": map[string]any{"tool_sets": hostSets}}
 		if err := s.client.json(ctx, "POST", "/sessions/"+idPath(sid)+"/configuration", body, &out, op, ""); err != nil || !succeeded(out.Outcome) {
 			t.Fatal("seed divergent resident tool selection", out.Outcome, err)
 		}
@@ -776,6 +781,12 @@ return 'RESIDENT_SCOPE_OK';
 		t.Fatal("resident reconnect replaced the original Session")
 	}
 	assertResidentToolSets(s, sid)
+	for _, model := range []string{workerModel, mainModel} {
+		if err := s.ChangeExecution(ctx, api.ExecutionSettings{Model: model, ApprovalMode: "workspace-write"}, func() error { return nil }); err != nil {
+			t.Fatal("replace resident model", err)
+		}
+		assertResidentToolSets(s, sid)
+	}
 	// The default result view contains final messages. These checks
 	// also need the original Worker inputs across reconnect and renewal.
 	history := map[string]any{"request": map[string]any{"type": "read", "task": task, "view": "history"}}
@@ -893,6 +904,10 @@ return 'RESIDENT_SCOPE_OK';
 	if err := manual.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
+	originalManual, err := manual.Configuration(ctx)
+	if err != nil || hasNativeTaskMCP(originalManual.Profile) {
+		t.Fatal("manual Session must start without Bot MCP", err)
+	}
 	if err := manual.Close(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -927,8 +942,15 @@ return 'RESIDENT_SCOPE_OK';
 	}
 	manualResident.Start(resumedManual)
 	manualConfig, err := resumedManual.Configuration(ctx)
-	if err != nil || !hasNativeTaskMCP(manualConfig.Profile) {
-		t.Fatal("retained manual Session did not migrate to native MCP", err)
+	if err != nil || manualConfig.SessionId != originalManual.SessionId || manualConfig.Revision != originalManual.Revision || hasNativeTaskMCP(manualConfig.Profile) {
+		t.Fatal("ordinary attachment changed the manual Session", err)
+	}
+	if err := resumedManual.UpdateBotPlugins(ctx, selection); err != nil {
+		t.Fatal("apply explicit manual Session plugin selection", err)
+	}
+	manualConfig, err = resumedManual.Configuration(ctx)
+	if err != nil || manualConfig.SessionId != originalManual.SessionId || !hasNativeTaskMCP(manualConfig.Profile) || !hasNativeMCPServer(manualConfig.Profile.McpServers, plugins.RuntimeName("fixture", "first")) {
+		t.Fatal("explicit selection did not configure the original manual Session", err)
 	}
 	waitAcceptance(t, ctx, func() bool { return resumedManual.Snapshot().CanSend })
 	submitAcceptance(t, ctx, resumedManual, "CASE_STDIO_MANUAL_READY")

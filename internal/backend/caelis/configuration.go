@@ -16,6 +16,10 @@ import (
 // typedMutation journals exact requests before dispatch. A lost result is only
 // reconciled through its documented receipt route, never resent under a new ID.
 func (s *Session) typedMutation(ctx context.Context, op, path string, body any, out any) error {
+	return s.typedMutationWithRevision(ctx, op, path, body, out, 0)
+}
+
+func (s *Session) typedMutationWithRevision(ctx context.Context, op, path string, body, out any, pluginRevision uint64) error {
 	raw, e := json.Marshal(body)
 	if e != nil {
 		return e
@@ -65,7 +69,7 @@ func (s *Session) typedMutation(ctx context.Context, op, path string, body any, 
 	} else {
 		// Different native targets share the operation namespace. Publish
 		// the reservation under the same lock as the absence check.
-		old = typedRecord{Path: path, Body: raw, Digest: digest(raw), Outcome: "unknown"}
+		old = typedRecord{PluginRevision: pluginRevision, Path: path, Body: raw, Digest: digest(raw), Outcome: "unknown"}
 		s.state.Typed[op] = old
 		e = s.saveLocked()
 		if e == nil && strings.HasSuffix(path, "/configuration") {
@@ -112,6 +116,11 @@ func (s *Session) typedMutation(ctx context.Context, op, path string, body any, 
 	// establishes the actual configuration before sending is admitted.
 	if configuration, ok := out.(*wire.SessionConfiguration); ok {
 		delete(s.state.Configurations, configuration.SessionId)
+		if configuration.SessionId == s.state.Session.SessionId && old.PluginRevision != 0 {
+			// Commit and recovery share this checkpoint. Missing public
+			// readback still fences admission, but cannot trigger a new POST.
+			s.state.AppliedPluginRevision = old.PluginRevision
+		}
 	}
 	e = s.saveLocked()
 	s.mu.Unlock()
@@ -165,10 +174,18 @@ func (s *Session) UpdateConfiguration(ctx context.Context, op, revision string, 
 	return s.updateConfiguration(ctx, sid, op, revision, patch)
 }
 func (s *Session) updateConfiguration(ctx context.Context, sid, op, revision string, patch map[string]any) (wire.SessionConfiguration, error) {
-	sets := s.residentToolSets()
-	if sets != nil {
+	return s.updateConfigurationWithRevision(ctx, sid, op, revision, patch, 0)
+}
+
+func (s *Session) updateConfigurationWithRevision(ctx context.Context, sid, op, revision string, patch map[string]any, pluginRevision uint64) (wire.SessionConfiguration, error) {
+	// Preserve Host-owned tool sets. Only migrate the retired resource
+	// reader on profiles that still explicitly carry it.
+	s.mu.Lock()
+	current := s.state.Configurations[sid].Profile
+	s.mu.Unlock()
+	if current != nil && slices.Contains(current.ToolSets, "artifacts") {
 		patch = maps.Clone(patch)
-		patch["tool_sets"] = sets
+		s.applyResidentToolSets(patch)
 	}
 	if _, changesModel := patch["model"]; changesModel {
 		s.mu.Lock()
@@ -181,7 +198,7 @@ func (s *Session) updateConfiguration(ctx context.Context, sid, op, revision str
 	// cannot represent a catalog clear. Do not alter the pinned generated types.
 	body := map[string]any{"operation_id": op, "expected_configuration_revision": revision, "patch": patch}
 	var v wire.SessionConfiguration
-	e := s.typedMutation(ctx, op, "/sessions/"+idPath(sid)+"/configuration", body, &v)
+	e := s.typedMutationWithRevision(ctx, op, "/sessions/"+idPath(sid)+"/configuration", body, &v, pluginRevision)
 	if e != nil {
 		return v, e
 	}
@@ -191,7 +208,7 @@ func (s *Session) updateConfiguration(ctx context.Context, sid, op, revision str
 	// Operation receipts are immutable historical values. A replay must not roll
 	// the cached desired configuration backward after later committed updates.
 	actual, e := s.configuration(ctx, sid)
-	if e == nil && sets != nil && !slices.Equal(sets, actual.Profile.ToolSets) {
+	if sets, ok := patch["tool_sets"].([]wire.SessionProfileToolSet); e == nil && ok && !slices.Equal(sets, actual.Profile.ToolSets) {
 		e = errors.New("Caelis resident tool selection was not applied")
 	}
 	return v, e

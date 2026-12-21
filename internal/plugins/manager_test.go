@@ -22,6 +22,9 @@ func TestReviewedInstallActivationRecoveryAndRollback(t *testing.T) {
 	if items := m.Snapshot().Items; len(items) != 6 || items[0].Installed {
 		t.Fatal(items)
 	}
+	if m.Selection().ExplicitRevision != 0 {
+		t.Fatal("initial catalog staging claimed an explicit selection")
+	}
 	var applied []Selection
 	apply := func(_ context.Context, s Selection) error { applied = append(applied, s.Clone()); return nil }
 	ctx := context.Background()
@@ -38,19 +41,19 @@ func TestReviewedInstallActivationRecoveryAndRollback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(reopened.Selection().SkillRoots) != 1 {
+	if got := reopened.Selection(); len(got.SkillRoots) != 1 || got.ExplicitRevision != m.Selection().Revision {
 		t.Fatal("selection did not recover")
 	}
 	if _, err = reopened.Mutate(ctx, "markdown-work", "disable", apply); err != nil {
 		t.Fatal(err)
 	}
-	if len(applied) != 1 || len(applied[0].SkillRoots) != 0 {
-		t.Fatal("disable still projected Skill")
+	if len(applied) != 1 || len(applied[0].SkillRoots) != 0 || applied[0].ExplicitRevision <= m.Selection().ExplicitRevision {
+		t.Fatal("disable did not project a new empty selection")
 	}
 	if _, err = reopened.Mutate(ctx, "markdown-work", "enable", func(context.Context, Selection) error { return errors.New("runtime rejected") }); err == nil {
 		t.Fatal("activation rejection ignored")
 	}
-	if reopened.Snapshot().Items[0].Enabled {
+	if reopened.Snapshot().Items[0].Enabled || reopened.Selection().ExplicitRevision != applied[0].ExplicitRevision {
 		t.Fatal("failed activation committed")
 	}
 	if _, err = reopened.Mutate(ctx, "markdown-work", "enable", apply); err != nil {

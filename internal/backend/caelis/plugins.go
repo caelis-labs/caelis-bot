@@ -19,8 +19,6 @@ import (
 const atomicCapabilities = "session-atomic-capabilities-v1"
 
 // Called with s.mu. A lost plugin result stays fenced across reconnects.
-// Once its original receipt is resolved, the public configuration must match
-// the Bot-confirmed selection before the next turn can enter.
 func (s *Session) pluginConfigurationUnknownLocked() bool {
 	sid := s.state.Session.SessionId
 	for op, record := range s.state.Typed {
@@ -49,7 +47,23 @@ func (s *Session) BotPluginRecoveryPending() bool {
 	return false
 }
 
+// BotPluginProjectionPending distinguishes local tool binding from a
+// committed selection on the retained Session, including after a restart.
+func (s *Session) BotPluginProjectionPending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.pluginProjectionPendingLocked()
+}
+
+func (s *Session) pluginProjectionPendingLocked() bool {
+	return s.tools != nil && s.state.Session.SessionId != "" &&
+		s.tools.Plugins.ExplicitRevision > s.state.AppliedPluginRevision
+}
+
 func (s *Session) pluginConfigurationUnconfirmedLocked() bool {
+	if s.pluginProjectionPendingLocked() {
+		return true
+	}
 	sid := s.state.Session.SessionId
 	seen := false
 	for op, record := range s.state.Typed {
@@ -65,8 +79,16 @@ func (s *Session) pluginConfigurationUnconfirmedLocked() bool {
 		return false
 	}
 	actual := s.state.Configurations[sid]
+	if actual.Revision == "" || actual.Profile == nil {
+		return true
+	}
+	// A settled selection is not authority to enforce a permanent profile
+	// fingerprint. The shared Host can change capabilities independently.
+	if s.tools != nil && s.tools.Plugins.Revision != 0 && s.tools.Plugins.ExplicitRevision == s.state.AppliedPluginRevision {
+		return false
+	}
 	servers := s.profile.McpServers
-	return actual.Revision == "" || actual.Profile == nil || !slices.EqualFunc(actual.Profile.McpServers, servers, sameMCPServer) ||
+	return !slices.EqualFunc(actual.Profile.McpServers, servers, sameMCPServer) ||
 		!slices.Equal(actual.Profile.SkillRoots, s.profile.SkillRoots) || !slices.Equal(actual.Profile.SkillDirs, s.profile.SkillDirs)
 }
 
@@ -151,6 +173,7 @@ func (s *Session) updateBotPluginsLocked(ctx context.Context, selection plugins.
 	residentServers := s.profile.McpServers
 	sid := s.state.Session.SessionId
 	connected := s.connected
+	alreadyApplied := selection.ExplicitRevision != 0 && selection.ExplicitRevision == s.state.AppliedPluginRevision
 	capable := slices.Contains(s.info.Capabilities, atomicCapabilities)
 	for _, record := range s.state.Typed {
 		if record.Outcome == "unknown" && record.Path == "/sessions/"+idPath(sid)+"/configuration" {
@@ -176,7 +199,7 @@ func (s *Session) updateBotPluginsLocked(ctx context.Context, selection plugins.
 	if connected && !capable && (len(servers) > 0 || len(roots) > 0 || len(skillDirs) > 0) {
 		return errors.New("Caelis Core requires session-atomic-capabilities-v1")
 	}
-	if connected && sid != "" {
+	if connected && sid != "" && !alreadyApplied {
 		current, err := s.configuration(ctx, sid)
 		if err != nil {
 			return err
@@ -187,7 +210,8 @@ func (s *Session) updateBotPluginsLocked(ctx context.Context, selection plugins.
 		// A new user action gets a fresh journaled ID. Unknown actions are
 		// recovered above by their original ID, never submitted again.
 		operation := "plugin-" + rand.Text()
-		_, err = s.updateConfiguration(ctx, sid, operation, string(current.Revision), map[string]any{"mcp_servers": servers, "skill_roots": roots, "skill_dirs": skillDirs})
+		patch := map[string]any{"mcp_servers": servers, "skill_roots": roots, "skill_dirs": skillDirs}
+		_, err = s.updateConfigurationWithRevision(ctx, sid, operation, string(current.Revision), patch, selection.ExplicitRevision)
 		if err != nil {
 			var remote *remoteError
 			if !errors.As(err, &remote) || remote.Status >= 500 {
@@ -212,6 +236,7 @@ func (s *Session) updateBotPluginsLocked(ctx context.Context, selection plugins.
 	s.profile.McpServers = servers
 	s.profile.SkillRoots = roots
 	s.profile.SkillDirs = skillDirs
+	s.bumpLocked()
 	s.mu.Unlock()
 	return nil
 }

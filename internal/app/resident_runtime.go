@@ -127,6 +127,9 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 				}
 			}
 			err = engine.(api.BotToolBinder).ConfigureBotTools(config)
+			if err == nil && pluginProjectionPending(engine) {
+				configuredPluginRevision = 0
+			}
 		}
 	}
 	if err != nil {

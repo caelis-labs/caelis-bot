@@ -161,6 +161,11 @@ func (s *Session) ensureSession(ctx context.Context, host *client, selection ...
 			}
 			s.mu.Lock()
 			s.state.CreateID = op
+			// Freeze the revision with the original creation intent. A later
+			// selection must not be attributed to a recovered create.
+			if s.tools != nil {
+				s.state.AppliedPluginRevision = s.tools.Plugins.ExplicitRevision
+			}
 			s.mu.Unlock()
 			out, e := s.createResident(ctx, op, profile)
 			if e != nil {
