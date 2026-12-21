@@ -1,6 +1,6 @@
 # Asset and Third-Party Notices
 
-Starting with the next release after `v0.38.3`, Caelis Bot's own application
+Starting with `v0.38.4`, Caelis Bot's own application
 code, authoring scripts, project-owned character assets, and bundled own
 content are unified under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
 (`LicenseRef-MITNC-1.0`). No separate license applies to project-owned character
