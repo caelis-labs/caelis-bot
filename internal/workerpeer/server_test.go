@@ -305,7 +305,7 @@ func TestUnknownOperationReadsOriginalReceiptAndScopedFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 	start.FileDigests, _ = api.WorkInputDigests(start.Files)
-	q := api.WorkOperationQuery{TaskID: start.ID, RequestID: start.RequestID, Kind: "start", Fingerprint: api.WorkFingerprint(start)}
+	q := api.WorkOperationQuery{TaskID: start.ID, RequestID: start.RequestID, Kind: "start", Fingerprint: StartFingerprint(start)}
 	out, err := Call(t.Context(), a, Request{Action: "operation", Query: q})
 	if err != nil || out.Operation.Outcome != "accepted" {
 		t.Fatal(out.Operation, err)

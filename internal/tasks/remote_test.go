@@ -12,6 +12,11 @@ type remoteFixture struct {
 	prepares int
 }
 
+func (*remoteFixture) RemoteStartFingerprint(in api.WorkStart) string {
+	in.Machine = ""
+	return api.WorkFingerprint(in)
+}
+
 func (f *remoteFixture) PrepareRemoteWork(_ context.Context, _ api.TaskStart, _ string) (string, error) {
 	f.prepares++
 	return "/remote/not-a-local-directory", nil

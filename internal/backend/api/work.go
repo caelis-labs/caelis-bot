@@ -206,6 +206,8 @@ type TaskPreview struct {
 
 // RemoteWorkspaceRuntime resolves a target path without evaluating it locally.
 type RemoteWorkspaceRuntime interface {
+	// RemoteStartFingerprint binds receipt reads to the transported intent.
+	RemoteStartFingerprint(WorkStart) string
 	PrepareRemoteWork(context.Context, TaskStart, string) (string, error)
 }
 type TaskMachine struct {
