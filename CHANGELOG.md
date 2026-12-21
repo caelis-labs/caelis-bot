@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.38.4](https://github.com/caelis-labs/caelis-bot/compare/v0.38.3...v0.38.4) (2026-12-21)
+
+
+### Bug Fixes
+
+* **approval:** preserve native approval payloads on the lightweight bridge ([#635](https://github.com/caelis-labs/caelis-bot/issues/635)) ([ad2743d](https://github.com/caelis-labs/caelis-bot/commit/ad2743dcb21229f54cc44ac535a7538613a08599))
+* **caelis:** avoid implicit resident capability rebind ([#638](https://github.com/caelis-labs/caelis-bot/issues/638)) ([0c7617a](https://github.com/caelis-labs/caelis-bot/commit/0c7617a5bc7c41bd8a0760fc5c74e93e2f447445))
+* **caelis:** bundle v0.97.2, restore plugin choices and preserve live Worker state ([#649](https://github.com/caelis-labs/caelis-bot/issues/649)) ([eda339b](https://github.com/caelis-labs/caelis-bot/commit/eda339b1ea243e66f0064dea9313f2c289ee2dd2))
+* **chat:** keep highlighted code columns aligned ([#631](https://github.com/caelis-labs/caelis-bot/issues/631)) ([a5c8b66](https://github.com/caelis-labs/caelis-bot/commit/a5c8b66767ff2ddea5e0c0a4916800fe1a432f41))
+* **license:** switch Caelis Bot own content to MITNC-1.0 from v0.38.4 and bump character pack to 0.7.1 ([#647](https://github.com/caelis-labs/caelis-bot/issues/647)) ([de67de8](https://github.com/caelis-labs/caelis-bot/commit/de67de8f7f1d2aabf310b9ad925769b8e5c38f2e))
+* preserve retained approval routing ([#640](https://github.com/caelis-labs/caelis-bot/issues/640)) and per-field Telegram question binding ([#643](https://github.com/caelis-labs/caelis-bot/issues/643)) ([#650](https://github.com/caelis-labs/caelis-bot/issues/650)) ([1b9389d](https://github.com/caelis-labs/caelis-bot/commit/1b9389dcf9660f21c0dc240ae119a473decc2d00))
+* **telegram:** clean up question and approval card presentation ([#634](https://github.com/caelis-labs/caelis-bot/issues/634)) ([5fccda4](https://github.com/caelis-labs/caelis-bot/commit/5fccda4ffac0863406210f7e1c2b00c9891f0dc4))
+* **worker:** create selected workspace before dispatch ([#639](https://github.com/caelis-labs/caelis-bot/issues/639)) ([2428310](https://github.com/caelis-labs/caelis-bot/commit/2428310c96812ed0ac0b72977fcd490e80068cf8))
+* **worker:** reconcile cross-version peer starts and validate workspaces before creation ([#648](https://github.com/caelis-labs/caelis-bot/issues/648)) ([7365db4](https://github.com/caelis-labs/caelis-bot/commit/7365db42d4aa2a7358b7a473c97b99163631a913))
+
 ## [0.38.3](https://github.com/caelis-labs/caelis-bot/compare/v0.38.2...v0.38.3) (2026-12-20)
 
 
