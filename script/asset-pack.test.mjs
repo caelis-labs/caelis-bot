@@ -109,6 +109,11 @@ test('basic built-in variants require a licensed local avatar and distribution n
 
 test('shipped project-owned assets use MITNC-1.0 while Whale Girl stays CC-BY-NC-SA-4.0 and legacy licenses remain readable',()=>{
  const shipped=readManifest();
+ const [major,minor,patch]=shipped.version.split('.').map(Number);
+ assert.ok(
+  major>0||minor>7||(minor===7&&patch>=1),
+  `expected character pack version past 0.7.0 after MITNC-1.0 transition, got ${shipped.version}`,
+ );
  for(const f of shipped.files){
   if(f.path.includes('whale-girl')) assert.equal(f.license,'CC-BY-NC-SA-4.0',f.path);
   else assert.equal(f.license,'LicenseRef-MITNC-1.0',f.path);
