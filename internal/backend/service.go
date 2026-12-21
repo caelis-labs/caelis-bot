@@ -1185,6 +1185,10 @@ func (s *Service) DecideWorkerApproval(ctx context.Context, d api.Decision) erro
 }
 
 func (s *Service) decide(ctx context.Context, d api.Decision) error {
+	s.admission.RLock()
+	release := sync.OnceFunc(s.admission.RUnlock)
+	defer release()
+	ctx = api.WithDecisionAdmissionRelease(ctx, release)
 	if snapshot := s.currentEngine().Snapshot(); hasWorkerApproval(snapshot.Approvals, d.ID) {
 		return errors.New("Worker approvals are handled by the Bot")
 	}
@@ -1196,16 +1200,19 @@ func (s *Service) decide(ctx context.Context, d api.Decision) error {
 			return errors.New("Worker approvals are handled by the Bot")
 		}
 	}
-	s.admission.RLock()
-	release := sync.OnceFunc(s.admission.RUnlock)
-	defer release()
-	ctx = api.WithDecisionAdmissionRelease(ctx, release)
+	if owner, ok := s.workerInteractionOwner().(interface {
+		DecideRetainedApproval(context.Context, api.Decision) (bool, error)
+	}); ok {
+		if handled, err := owner.DecideRetainedApproval(ctx, d); handled {
+			return err
+		}
+	}
 	return s.currentEngine().Decide(ctx, d)
 }
 
 func hasWorkerApproval(approvals []api.Approval, id string) bool {
 	for _, approval := range approvals {
-		if approval.ID == id && approval.Owner == "task" && approval.Status == "pending" {
+		if approval.ID == id && approval.Owner == "task" {
 			return true
 		}
 	}

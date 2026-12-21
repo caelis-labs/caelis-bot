@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
@@ -177,8 +178,8 @@ func TestWorkerApprovalGuardianKeepsOriginalChoiceAndBotSelfBoundary(t *testing.
 	if err != nil || result.Status != "sent" || len(e.decisions) != 1 || e.decisions[0].ID != worker.ID || e.decisions[0].Answers["reason"][0] != decision.Answers["reason"][0] {
 		t.Fatalf("original Worker decision missing: %+v %+v %v", result, e.decisions, err)
 	}
-	if _, err := a.DecideWorkerApproval(t.Context(), decision); err == nil || len(e.decisions) != 1 {
-		t.Fatal("sent Worker decision repeated", err, e.decisions)
+	if got, err := a.DecideWorkerApproval(t.Context(), decision); err != nil || got.Status != "sent" || len(e.decisions) != 1 {
+		t.Fatal("sent Worker decision repeated", got, err, e.decisions)
 	}
 }
 
@@ -453,5 +454,125 @@ func TestApprovalReceiptCannotSuppressDifferentTaskOrChoice(t *testing.T) {
 	changed.Choices = []api.Choice{{ID: "decline", Scope: "deny"}}
 	if a.suppressApprovalNotification(changed) {
 		t.Fatal("changed choices inherited notice")
+	}
+}
+
+func TestRetainedConversationDecisionRoutesToOriginalOwner(t *testing.T) {
+	originalApproval := api.Approval{
+		ID: "old-conversation-approval", Owner: "conversation", Status: "pending",
+		Title: "Approve original request?", Action: "write", Target: "original/path",
+		Details: "native payload",
+		Choices: []api.Choice{{ID: "allow-once", Scope: "once"}, {ID: "deny-once", Scope: "deny"}},
+	}
+	workerApproval := api.Approval{
+		ID: "old-worker-approval", Owner: "task", TaskID: "worker-task", Status: "pending",
+		Choices: []api.Choice{{ID: "allow-once", Scope: "once"}},
+	}
+	old := &workerApprovalEngine{
+		testEngine: newTestEngine(),
+		snapshot: api.Snapshot{
+			Connection: "ready",
+			Approvals:  []api.Approval{originalApproval, workerApproval},
+		},
+	}
+	current := &workerApprovalEngine{
+		testEngine: newTestEngine(),
+		snapshot:   api.Snapshot{Connection: "ready"},
+	}
+	a, _ := fixtureApp(t, old, Host{})
+	if err := a.Backend.CommitRuntime(t.Context(), backend.RuntimeBinding{Engine: current}, false, func() error {
+		a.localWork.SwitchResident("codex", current)
+		a.setEngine(current)
+		return nil
+	}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	visible := a.Backend.ChatSnapshot(0, "", "").Snapshot.Approvals
+	if len(visible) != 1 || visible[0].ID != originalApproval.ID {
+		t.Fatalf("expected retained conversation approval only in chat snapshot: %+v", visible)
+	}
+	if err := a.Backend.Decide(t.Context(), api.Decision{ID: workerApproval.ID, Choice: "allow-once"}); err == nil || len(old.decisions) != 0 || len(current.decisions) != 0 {
+		t.Fatalf("conversation decide bypassed Bot-only Worker approval guard: err=%v old=%+v current=%+v", err, old.decisions, current.decisions)
+	}
+	if err := a.Backend.Decide(t.Context(), api.Decision{ID: originalApproval.ID, Choice: "allow-once"}); err != nil {
+		t.Fatalf("retained conversation decision failed: %v", err)
+	}
+	if len(current.decisions) != 0 || len(old.decisions) != 1 || old.decisions[0].ID != originalApproval.ID || old.decisions[0].Choice != "allow-once" {
+		t.Fatalf("retained conversation decision routed wrong owner: old=%+v current=%+v", old.decisions, current.decisions)
+	}
+}
+
+func TestWorkerApprovalReadRetainsDispositionsAndDoesNotRedispatch(t *testing.T) {
+	resolved := api.Approval{
+		ID: "resolved-worker", TaskID: "task-a", Owner: "task", Status: "resolved", HistoryOnly: true,
+		Details:    "retained detail payload",
+		Choices:    []api.Choice{{ID: "native-allow", Scope: "once"}, {ID: "native-deny", Scope: "deny"}},
+		Resolution: &api.ApprovalResolution{Outcome: "allowed", Scope: "once", ChoiceID: "native-allow"},
+	}
+	uncertain := api.Approval{
+		ID: "unknown-worker", TaskID: "task-b", Owner: "task", Status: "unknown",
+		Details: "uncertain payload",
+		Choices: []api.Choice{{ID: "native-allow", Scope: "once"}},
+	}
+	pendingOffline := api.Approval{
+		ID: "offline-pending", TaskID: "task-c", Owner: "task", Status: "pending",
+		Choices: []api.Choice{{ID: "native-allow", Scope: "once"}},
+	}
+	old := &workerApprovalEngine{
+		testEngine: newTestEngine(),
+		snapshot: api.Snapshot{
+			Connection: "offline",
+			Approvals:  []api.Approval{resolved, uncertain, pendingOffline},
+		},
+	}
+	current := &workerApprovalEngine{
+		testEngine: newTestEngine(),
+		snapshot:   api.Snapshot{Connection: "ready", CanSend: true},
+	}
+	a, _ := fixtureApp(t, current, Host{})
+	a.localWork.mu.Lock()
+	a.localWork.owners["codex"] = old
+	a.localWork.mu.Unlock()
+	startNoticeResident(t, a)
+	a.companion.ConfigureWorkerInteractions(a)
+
+	listed := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"list"}}`))
+	if listed.IsError {
+		t.Fatalf("list failed: %+v", listed)
+	}
+	data := listed.StructuredContent["data"].(map[string]any)
+	if got := data["approvals"].([]api.Approval); len(got) != 0 {
+		t.Fatalf("non-live approvals leaked into pending list: %+v", got)
+	}
+
+	readResolved := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"resolved-worker"}}`))
+	gotResolved, ok := readResolved.StructuredContent["data"].(api.Approval)
+	if readResolved.IsError || !ok || gotResolved.Status != "resolved" || !gotResolved.HistoryOnly ||
+		gotResolved.Resolution == nil || gotResolved.Resolution.ChoiceID != "native-allow" ||
+		gotResolved.Details != resolved.Details || len(gotResolved.Choices) != 2 {
+		t.Fatalf("resolved Worker approval omitted or mutated: %+v", readResolved)
+	}
+
+	readUnknown := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"unknown-worker"}}`))
+	gotUnknown, ok := readUnknown.StructuredContent["data"].(api.Approval)
+	if readUnknown.IsError || !ok || gotUnknown.Status != "unknown" || gotUnknown.Details != uncertain.Details {
+		t.Fatalf("unknown Worker approval omitted or mutated: %+v", readUnknown)
+	}
+
+	readOffline := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"read","kind":"approval","id":"offline-pending"}}`))
+	if !readOffline.IsError {
+		t.Fatalf("offline pending approval should remain unavailable: %+v", readOffline)
+	}
+
+	for _, id := range []string{"resolved-worker", "unknown-worker"} {
+		res := a.companion.CallTool(t.Context(), "interactions", json.RawMessage(`{"request":{"type":"decide","approval":"`+id+`","choice":"native-allow"}}`))
+		got, ok := res.StructuredContent["data"].(api.Approval)
+		if !ok || got.ID != id {
+			t.Fatalf("decide on %s did not return retained receipt: %+v", id, res)
+		}
+	}
+	if len(old.decisions) != 0 || len(current.decisions) != 0 {
+		t.Fatalf("non-pending Worker approval redispatched: old=%+v current=%+v", old.decisions, current.decisions)
 	}
 }
