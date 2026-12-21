@@ -13,9 +13,6 @@ import (
 func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 	out := api.Approval{Status: "pending", Choices: []api.Choice{}}
 	sensitive, opaque := approvalInputPresence(a.Permission)
-	if sensitive || a.Subject != nil && value(a.Subject.SensitiveInput) {
-		out.UserOnlyReason = "sensitive"
-	}
 	if a.Subject != nil {
 		subject := approvalDisplaySubject(a.Subject)
 		out.Title = approvalFieldText(subject.Title)
@@ -54,7 +51,8 @@ func approvalDisplay(a *wire.ActiveApproval, p nativePermission) api.Approval {
 		knownLegacy := json.Unmarshal(p.ToolCall.RawInput, &legacyInput) == nil && legacyInput != nil && len(p.Options) != 0
 		if knownLegacy && !sensitive && !opaque {
 			// Preserve the already supported, unmarked legacy tool display. It
-			// does not make opaque requests eligible for Agent decisions.
+			// Keep opaque requests in the original Runtime projection. The Bot
+			// decides whether more context is needed.
 			details, _ := json.MarshalIndent(p.ToolCall.RawInput, "", "  ")
 			out.Details = string(details)
 		} else {
@@ -93,6 +91,42 @@ func permissionDescription(p nativePermission) string {
 		return p.Context.Description
 	}
 	return ""
+}
+
+func subjectFields(subject *wire.ApprovalSubject) []wire.ApprovalField {
+	if subject == nil {
+		return nil
+	}
+	fields := []wire.ApprovalField{subject.Tool, subject.Operation, subject.Effect, subject.Scope}
+	if subject.Title != nil {
+		fields = append(fields, *subject.Title)
+	}
+	if subject.Description != nil {
+		fields = append(fields, *subject.Description)
+	}
+	fields = append(fields, subject.Targets...)
+	for _, grant := range subject.Grants {
+		fields = append(fields, grant.Scope)
+	}
+	return fields
+}
+
+func subjectHasSensitiveField(subject *wire.ApprovalSubject) bool {
+	for _, field := range subjectFields(subject) {
+		if value(field.Sensitive) {
+			return true
+		}
+	}
+	return false
+}
+
+func subjectHasOpaqueField(subject *wire.ApprovalSubject) bool {
+	for _, field := range subjectFields(subject) {
+		if field.State == wire.ApprovalFieldStateOpaque {
+			return true
+		}
+	}
+	return false
 }
 
 func approvalFieldText(field *wire.ApprovalField) string {

@@ -27,8 +27,8 @@ func TestWorkerFileApprovalUsesOriginalPreviewAndOffer(t *testing.T) {
 	request := map[string]any{"threadId": thread, "turnId": turn, "itemId": item.ID, "availableDecisions": []string{"decline", "accept"}}
 	f.emit(wireMessage{ID: raw(88), Method: "item/fileChange/requestApproval", Params: raw(request)})
 	a := awaitState(t, s, func(v api.Snapshot) bool { return len(v.Approvals) == 1 }).Approvals[0]
-	if a.Owner != "task" || a.TaskID != task.ID || a.Details != "【删除】one\n+first\n【新增】two\n"+diff+"\n" || !textchannel.ChannelActionable(a) {
-		t.Fatalf("wrong Worker or incomplete native preview: task=%t bytes=%d omitted=%t", a.TaskID == task.ID, len(a.Details), a.DiffOmitted)
+	if a.Owner != "task" || a.TaskID != task.ID || a.Details != "【删除】one\n+first\n【新增】two\n"+diff+"\n" || a.WorkerRestriction() != "" || !a.GuardianEligible() || !textchannel.ChannelActionable(a) {
+		t.Fatalf("wrong Worker or incomplete native preview: task=%t bytes=%d omitted=%t restriction=%q", a.TaskID == task.ID, len(a.Details), a.DiffOmitted, a.WorkerRestriction())
 	}
 	if len(a.Choices) != 2 || a.Choices[0].ID != "decline" || a.Choices[1].ID != "accept" {
 		t.Fatalf("offer changed: %+v", a.Choices)
@@ -118,8 +118,8 @@ func TestFileApprovalPreviewIsolation(t *testing.T) {
 			}
 			f.emit(wireMessage{ID: raw(100 + i), Method: "item/fileChange/requestApproval", Params: raw(map[string]string{"threadId": thread, "turnId": turn, "itemId": id})})
 			a := awaitState(t, s, func(v api.Snapshot) bool { return len(v.Approvals) > i }).Approvals[i]
-			if !a.DiffOmitted || textchannel.ChannelActionable(a) || a.TaskID != task.ID {
-				t.Fatalf("unsafe preview: %d bytes, omitted=%v", len(a.Details), a.DiffOmitted)
+			if !a.DiffOmitted || a.WorkerRestriction() != "incomplete_request" || a.GuardianEligible() || textchannel.ChannelActionable(a) || a.TaskID != task.ID {
+				t.Fatalf("unsafe preview: %d bytes, omitted=%v restriction=%q", len(a.Details), a.DiffOmitted, a.WorkerRestriction())
 			}
 			if tc.name != "partial" && tc.name != "oversize" && strings.Contains(a.Details, "+only this Worker") {
 				t.Fatal("unrelated file disclosed")

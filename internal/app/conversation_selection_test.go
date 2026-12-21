@@ -265,7 +265,7 @@ func TestConversationSelectionRecoversFromCanceledOrFailedConnect(t *testing.T) 
 					t.Fatal(err)
 				}
 			}
-			if err := awaitConversationSelection(t, ctx, done); err == nil || err.Error() != "model_selection_unconfirmed" {
+			if err := awaitConversationSelection(t, ctx, done); err == nil || (mode == "failure" && err.Error() != "setup_blocked_worker_runtime_unavailable") || (mode != "failure" && err.Error() != "model_selection_unconfirmed") {
 				t.Fatalf("unexpected product confirmation result after %s: %v", mode, err)
 			}
 			if err := awaitConversationSelection(t, ctx, connectResult); (mode != "failure") != errors.Is(err, context.Canceled) {

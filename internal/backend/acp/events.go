@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -83,7 +81,6 @@ func (c *connection) SessionUpdate(_ context.Context, in wire.SessionNotificatio
 }
 
 type interaction struct {
-	readTool     *wire.ToolCallUpdate
 	turn         *turn
 	card         api.Approval
 	form         *elicitation.Schema
@@ -136,12 +133,6 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 		}
 	}
 	e, s := c.engine, c.session
-	target := ""
-	if slices.IndexFunc(i.card.Choices, func(choice api.Choice) bool {
-		return choice.Scope != "allow_once" && choice.Scope != "reject_once"
-	}) == -1 {
-		target = workerReadTarget(c.directory, i.readTool)
-	}
 	e.mu.Lock()
 	awaitingForeground := func() bool {
 		return s.connection == c && s.active == nil && (s.Task.Status == "sending" || c.workerResume)
@@ -173,12 +164,6 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 	i.card.SeenAt = time.Now().UnixMicro()
 	if s.Task.ID != "" {
 		i.card.Owner, i.card.TaskID, i.card.TaskTitle = "task", s.Task.ID, s.Task.Title
-		if target != "" {
-			i.card.Sections = []api.ApprovalSection{{TitleKey: "chat.approvalDetails", Text: i.card.Details}}
-			i.card.Action, i.card.Target, i.card.Details = "read", target, ""
-			i.card.Title, i.card.TitleKey = target, "chat.approveAgentRead"
-			i.card.ChannelDisclosure = &api.ApprovalDisclosure{Tool: "read"}
-		}
 	} else {
 		i.card.Owner = "conversation"
 	}
@@ -253,40 +238,15 @@ func (c *connection) waitDecision(ctx context.Context, id wire.SessionId, i *int
 }
 
 func (c *connection) requestPermission(ctx context.Context, in wire.RequestPermissionRequest, raw json.RawMessage) (wire.RequestPermissionResponse, error) {
-	card, readTool, err := stablePermissionCard(in, raw, c.directory, c.engine.options.Agent.ID)
+	card, err := stablePermissionCard(in, raw, c.directory, c.engine.options.Agent.ID)
 	if err != nil {
 		return wire.RequestPermissionResponse{}, err
 	}
-	selected, ok := c.waitDecision(ctx, in.SessionId, &interaction{card: card, readTool: readTool, recordCard: true})
+	selected, ok := c.waitDecision(ctx, in.SessionId, &interaction{card: card, recordCard: true})
 	if !ok {
 		return wire.RequestPermissionResponse{Outcome: wire.NewRequestPermissionOutcomeCancelled()}, nil
 	}
 	return wire.RequestPermissionResponse{Outcome: wire.NewRequestPermissionOutcomeSelected(wire.PermissionOptionId(selected.Choice))}, nil
-}
-
-// Only a fully represented workspace file read reaches the resident approval service.
-func workerReadTarget(workspace string, tool *wire.ToolCallUpdate) string {
-	if workspace == "" || tool == nil || tool.Kind == nil || *tool.Kind != wire.ToolKindRead ||
-		len(tool.Locations) != 1 || len(tool.Meta) != 0 || tool.RawInput != nil || tool.RawOutput != nil || len(tool.Content) != 0 {
-		return ""
-	}
-	path := tool.Locations[0].Path
-	relative, err := filepath.Rel(workspace, path)
-	if err != nil || !filepath.IsAbs(path) || relative == "." || !filepath.IsLocal(relative) {
-		return ""
-	}
-	// A symlink can lead to a credential or outside the declared workspace.
-	// Keep those requests for direct review rather than obscuring their target.
-	info, err := os.Lstat(path)
-	if err != nil || !info.Mode().IsRegular() {
-		return ""
-	}
-	actual, err := filepath.EvalSymlinks(path)
-	root, rootErr := filepath.EvalSymlinks(workspace)
-	if err != nil || rootErr != nil || filepath.Join(root, relative) != actual {
-		return ""
-	}
-	return relative
 }
 
 func permissionChoice(id, label, scope string) api.Choice {

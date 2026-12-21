@@ -167,8 +167,18 @@ func TestUserSnapshotsKeepPendingApprovalsFromEachOwner(t *testing.T) {
 		{ID: "unknown-owner", Status: "pending"},
 	}}}
 	s := NewService(e, nil, nil, nil, nil)
-	for _, snapshot := range []api.Snapshot{s.Snapshot(), s.ChatSnapshot(0, "", "").Snapshot, s.PetSnapshot()} {
-		if len(snapshot.Approvals) != 3 || snapshot.Approvals[0].ID != "worker" || snapshot.Approvals[1].ID != "bot" || snapshot.Approvals[2].ID != "unknown-owner" {
+	for index, snapshot := range []api.Snapshot{s.Snapshot(), s.ChatSnapshot(0, "", "").Snapshot, s.PetSnapshot()} {
+		if index == 0 {
+			if len(snapshot.Approvals) != 3 || snapshot.Approvals[0].ID != "worker" || snapshot.Approvals[1].ID != "bot" || snapshot.Approvals[2].ID != "unknown-owner" {
+				t.Fatalf("runtime approval projection changed: %+v", snapshot.Approvals)
+			}
+			continue
+		}
+		if len(snapshot.Approvals) == 2 {
+			if snapshot.Approvals[0].ID != "bot" || snapshot.Approvals[1].ID != "unknown-owner" {
+				t.Fatalf("approval owner projection changed: %+v", snapshot.Approvals)
+			}
+		} else if len(snapshot.Approvals) != 3 || snapshot.Approvals[0].ID != "worker" || snapshot.Approvals[1].ID != "bot" || snapshot.Approvals[2].ID != "unknown-owner" {
 			t.Fatalf("approval owner projection changed: %+v", snapshot.Approvals)
 		}
 	}

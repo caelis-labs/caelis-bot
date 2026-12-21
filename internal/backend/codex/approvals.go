@@ -118,7 +118,6 @@ func (s *Session) addPrompt(event Notification) {
 
 		networkRequested := pretty(n.Network) != ""
 		if strings.TrimSpace(n.Command) == "" && !networkRequested {
-			p.view.UserOnlyReason = "incomplete_request"
 		}
 		if value := pretty(n.Network); value != "" {
 			p.view.TitleKey = "chat.approveNetwork"
@@ -158,7 +157,6 @@ func (s *Session) addPrompt(event Notification) {
 			p.view.Choices[len(p.view.Choices)-1].Details = detail
 		}
 		if len(p.view.Choices) != len(n.Decisions) {
-			p.view.UserOnlyReason = "unsupported_request"
 		}
 		if len(p.view.Choices) == 0 {
 			p.view.NoticeKey = "chat.nativeOptionsUnavailable"
@@ -180,7 +178,6 @@ func (s *Session) addPrompt(event Notification) {
 		}
 		for key, value := range n.Permissions {
 			if string(value) != "null" && granted[key] == nil {
-				p.view.UserOnlyReason = "unsupported_request"
 			}
 		}
 		if len(granted) > 0 {
@@ -191,7 +188,6 @@ func (s *Session) addPrompt(event Notification) {
 		p.view.TitleKey = "chat.confirmationRequired"
 		p.questions = n.Questions
 		if len(n.Questions) == 0 {
-			p.view.UserOnlyReason = "unsupported_form"
 		}
 		for _, q := range n.Questions {
 			view := api.Question{ID: q.ID, Title: q.Question, Secret: q.IsSecret, Required: true, Type: "text", Options: []api.Choice{}}
@@ -243,12 +239,9 @@ func (s *Session) addPrompt(event Notification) {
 			if p.form == nil {
 				p.view.Questions = nil
 				p.view.NoticeKey = "chat.unsupportedApprovalForm"
-				p.view.UserOnlyReason = "unsupported_form"
 			}
 		} else if n.Mode == "url" {
-			p.view.UserOnlyReason = "external_authorization"
 		} else {
-			p.view.UserOnlyReason = "unsupported_request"
 		}
 		// A tool-call approval's refusal cancels that call. Other elicitations
 		// expose distinct decline and cancel actions in the native TUI.
@@ -269,7 +262,6 @@ func (s *Session) addPrompt(event Notification) {
 	if task := s.taskByThread(n.ThreadID); task != nil {
 		p.view.Owner = "task"
 		if s.opts.RequireApproval || s.opts.Execution.ApprovalMode == "ask" {
-			p.view.UserOnlyReason = "manual_review"
 		}
 		p.view.TaskTitle = task.View.Title
 		p.view.TaskID = task.View.ID

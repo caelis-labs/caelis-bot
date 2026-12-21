@@ -330,13 +330,13 @@ type ApprovalCommand struct {
 }
 
 type Approval struct {
-	// UserOnlyReason restricts this request even after a peer/JSON round trip.
-	// Only fixed host reason codes may reach the resident.
+	// UserOnlyReason is retained for wire compatibility with older peers. New
+	// Worker approval flows do not use it for routing or decision authority.
 	UserOnlyReason string `json:"userOnlyReason,omitempty"`
 
 	// ChannelDisclosure is an adapter-verified presentation of otherwise
 	// opaque details. Nil leaves those details on the original desktop card.
-	// It never changes the native catalog or Guardian eligibility.
+	// It never changes the native catalog or Worker ownership.
 	ChannelDisclosure *ApprovalDisclosure `json:"-"`
 	// FileChange requires a confirmed full preview before a phone decision.
 	FileChange bool `json:"-"`
@@ -394,15 +394,18 @@ type ApprovalDisclosure struct {
 	Grants                 map[string]string
 }
 
-// GuardianEligible is deliberately narrow: the resident Bot can inspect the
-// operation, target, scope and non-secret questions without opaque payloads.
-// Other Worker requests retain the user's original native card.
+// GuardianEligible reports whether the resident Bot can inspect and decide a
+// pending Worker approval through the bridge without crossing user-only gates.
+// GuardianEligible is deprecated. Worker approval ownership is determined by
+// Owner and pending state, while safety context is handled by the Bot and Runtime.
 func (a Approval) GuardianEligible() bool {
 	return a.Owner == "task" && a.WorkerRestriction() == ""
 }
 
 // WorkerRestriction is also the allowlist for reasons supplied by peers.
 // A status notice never conveys the authority to decide.
+// WorkerRestriction is deprecated. It is retained for compatibility with old
+// snapshots and peers and must not be used to route a Worker approval.
 func (a Approval) WorkerRestriction() string {
 	switch a.UserOnlyReason {
 	case "manual_review", "sensitive", "external_authorization", "unsupported_form", "unsupported_request", "extended_scope", "incomplete_request", "opaque_request":
@@ -443,9 +446,6 @@ func (a Approval) WorkerRestriction() string {
 		if choice.Details != "" || choice.Scope == "rule" || choice.Scope == "always" || choice.Scope == "allow_always" || choice.Scope == "reject_always" {
 			return "extended_scope"
 		}
-	}
-	if a.Details != "" {
-		return "opaque_request"
 	}
 	return ""
 }
@@ -528,7 +528,7 @@ type Receipt struct {
 	// Only meaningful with rejected; the same ID may safely wait and try again.
 	Deferred bool   `json:"deferred,omitempty"`
 	ID       string `json:"id"`
-	Outcome string `json:"outcome"` // sent, accepted, rejected or unknown; never inferred from prose.
+	Outcome  string `json:"outcome"` // sent, accepted, rejected or unknown; never inferred from prose.
 	// Pending reports an unresolved request under live observation. It is never persisted across restarts.
 	Pending    bool   `json:"pending,omitempty"`
 	CheckIssue string `json:"checkIssue,omitempty"` // failed or unavailable lookup, independent of delivery

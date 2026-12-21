@@ -236,7 +236,7 @@ func (s *Session) workerStateLocked(t *taskRecord) api.WorkState {
 	if s.state.Connection == "ready" && !state.StopRequested {
 		for _, request := range s.prompts {
 			card := request.view
-			if card.TaskID == id && card.Owner == "task" && card.Status == "pending" && !card.GuardianEligible() && (request.turn == "" || request.turn == t.Run) {
+			if card.TaskID == id && card.Owner == "task" && card.Status == "pending" && (request.turn == "" || request.turn == t.Run) {
 				state.PendingUserApprovals++
 			}
 		}

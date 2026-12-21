@@ -214,11 +214,12 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				}
 				snapshot.Items[i] = card
 			}
+			userSnapshot := withoutWorkerApprovals(a.approvalsForNotifications(snapshot))
 			if a.Weixin != nil {
-				a.Weixin.ObserveTurn(a.approvalsForNotifications(snapshot))
+				a.Weixin.ObserveTurn(userSnapshot)
 			}
-			a.replyRoutes.Observe(snapshot)
-			a.Backend.ObserveChat(snapshot)
+			a.replyRoutes.Observe(userSnapshot)
+			a.Backend.ObserveChat(userSnapshot)
 			// Register pending answers and the latest IM rows before the ready
 			// edge wakes a resident that can now inspect conversation activity.
 			if admission != priorAdmission {
@@ -236,11 +237,12 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 			}
 			a.observePluginReadiness(snapshot.Connection, &priorConnection, &priorPluginRecoveryPending)
 			snapshot.Approvals = append(snapshot.Approvals, a.retainedWorkerApprovals()...)
-			// Notification suppression cannot retire a live native reference.
+			// Worker approvals are delivered through the resident Bot interaction
+			// port. They never enter the user-facing conversation snapshot.
+			snapshot = withoutWorkerApprovals(a.approvalsForNotifications(snapshot))
 			if err := a.textControl.Reconcile(snapshot); err != nil && a.host.ReportError != nil {
 				a.host.ReportError(err)
 			}
-			snapshot = a.approvalsForNotifications(snapshot)
 			observer.Observe(snapshot)
 			if a.host.Observe != nil {
 				a.host.Observe(snapshot)

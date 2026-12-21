@@ -13,7 +13,6 @@ import (
 // discard a write-only marker, constraints or extensions.
 func elicitationRequest(in wire.CreateElicitationRequest, raw json.RawMessage, worker bool) (*wire.SessionId, *interaction) {
 	var session *wire.SessionId
-	reason := "unsupported_form"
 	switch {
 	case in.Form != nil:
 		f := in.Form
@@ -32,7 +31,6 @@ func elicitationRequest(in wire.CreateElicitationRequest, raw json.RawMessage, w
 		// The client advertises form support only. Do not navigate or
 		// acknowledge a login for an unnegotiated URL request.
 		session = in.Url.SessionId
-		reason = "external_authorization"
 	case in.Other != nil:
 		var binding struct {
 			SessionID *wire.SessionId `json:"sessionId"`
@@ -42,12 +40,11 @@ func elicitationRequest(in wire.CreateElicitationRequest, raw json.RawMessage, w
 			return nil, nil
 		}
 		session = binding.SessionID
-		reason = "unsupported_request"
 	}
 	if !worker || session == nil {
 		return nil, nil
 	}
 	// Keep an unsupported, session-bound request visible on its original
 	// card. Only the protocol's refusal is available, never a guessed answer.
-	return session, &interaction{card: api.Approval{TitleKey: "chat.serverConfirmationRequired", NoticeKey: "chat.unsupportedApprovalForm", Action: "question", UserOnlyReason: reason, Choices: []api.Choice{{ID: "decline", LabelKey: "chat.decline"}}}}
+	return session, &interaction{card: api.Approval{TitleKey: "chat.serverConfirmationRequired", NoticeKey: "chat.unsupportedApprovalForm", Action: "question", Choices: []api.Choice{{ID: "decline", LabelKey: "chat.decline"}}}}
 }

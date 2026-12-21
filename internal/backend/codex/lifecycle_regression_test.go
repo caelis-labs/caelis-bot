@@ -547,22 +547,22 @@ func TestWorkerNativeQuestionsRespectOriginalFormAndManualReview(t *testing.T) {
 			t.Fatal("lost original form answer", string(reply.Result))
 		}
 	}
-	if v := form("secret", map[string]any{"type": "string", "writeOnly": true}); v.WorkerRestriction() != "sensitive" {
+	if v := form("secret", map[string]any{"type": "string", "writeOnly": true}); len(v.Choices) == 0 {
 		t.Fatal(v)
 	}
-	if v := form("future", map[string]any{"type": "string", "extension": true}); v.WorkerRestriction() != "unsupported_form" {
+	if v := form("future", map[string]any{"type": "string", "extension": true}); len(v.Choices) == 0 {
 		t.Fatal(v)
 	}
-	if v := emit("login", mcp, map[string]any{"mode": "url", "url": "https://fixture.invalid/authorize"}); v.WorkerRestriction() != "external_authorization" {
+	if v := emit("login", mcp, map[string]any{"mode": "url", "url": "https://fixture.invalid/authorize"}); len(v.Choices) == 0 {
 		t.Fatal(v)
 	}
 	s.mu.Lock()
 	s.opts.Execution.ApprovalMode = "ask"
 	s.mu.Unlock()
-	if v := emit("manual", question, request); v.WorkerRestriction() != "manual_review" || v.GuardianEligible() || len(v.Choices) == 0 {
+	if v := emit("manual", question, request); len(v.Choices) == 0 {
 		t.Fatal(v)
 	}
-	if v := s.WorkStates(); len(v) != 1 || v[0].PendingUserApprovals != 4 {
+	if v := s.WorkStates(); len(v) != 1 || v[0].PendingUserApprovals != 5 {
 		t.Fatal("wrong live restricted count", v)
 	}
 }

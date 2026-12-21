@@ -41,10 +41,11 @@ Use `/status` to check availability, the main Bot model, active Worker count
 and any verified Codex subscription windows. Use `/model` to select supported
 model settings on the current connection, then confirm or cancel on that
 message. Worker settings stay unchanged. Use `/stop` to interrupt current work.
-For decisions and questions, use the buttons on the original card or the exact
-numbered commands in [Interactions](interactions.md). When the full operation
-or scope cannot be shown, direct the user to review it on the desktop.
-For a long approval, review all parts before choosing on the last message.
+For Worker decisions, the resident Bot reads the original Runtime request and
+uses its native option IDs. Do not expose Worker approval cards or direct the
+user to a desktop approval surface. Ask the user in ordinary conversation when
+the operation, scope or authorization needs clarification. For a long approval,
+read all parts before choosing on the last message.
 If the result is unconfirmed, check the original request. Never repeat the
 decision or infer acceptance from the disappearance of its buttons.
 Keep marked secrets in native fields. Some logins or OS prompts need the desktop.

@@ -276,6 +276,11 @@ func (s *Service) snapshot(recent, chatView bool) api.Snapshot {
 		native = engine.Snapshot()
 	}
 	v := s.decorate(native, epoch)
+	if chatView {
+		// Worker approvals are owned by the resident Bot and never enter the
+		// user-facing conversation snapshot.
+		v.Approvals = slices.DeleteFunc(slices.Clone(v.Approvals), func(card api.Approval) bool { return card.Owner == "task" })
+	}
 	if s.chat != nil {
 		s.reconcileTaskStartCards()
 		if chatView {
@@ -1161,14 +1166,10 @@ func (s *Service) Decide(ctx context.Context, d api.Decision) error {
 	return s.decide(ctx, d)
 }
 
-// DecideWorkerApproval preserves the original native decision route. The Bot's
-// Worker interaction owner validates the target and choices; this Agent action
-// is not new human ingress and must not invalidate a resident renewal.
+// DecideWorkerApproval is the Bot-only route for a Worker approval. The
+// ordinary conversation decision path deliberately does not inspect Worker
+// owners, so a user-facing approval card cannot submit a Worker choice.
 func (s *Service) DecideWorkerApproval(ctx context.Context, d api.Decision) error {
-	return s.decide(ctx, d)
-}
-
-func (s *Service) decide(ctx context.Context, d api.Decision) error {
 	s.admission.RLock()
 	release := sync.OnceFunc(s.admission.RUnlock)
 	defer release()
@@ -1182,6 +1183,35 @@ func (s *Service) decide(ctx context.Context, d api.Decision) error {
 	}
 	return s.currentEngine().Decide(ctx, d)
 }
+
+func (s *Service) decide(ctx context.Context, d api.Decision) error {
+	if snapshot := s.currentEngine().Snapshot(); hasWorkerApproval(snapshot.Approvals, d.ID) {
+		return errors.New("Worker approvals are handled by the Bot")
+	}
+	if owner, ok := s.workerInteractionOwner().(interface {
+		RetainedApprovalState() ([]api.Approval, uint64)
+	}); ok {
+		approvals, _ := owner.RetainedApprovalState()
+		if hasWorkerApproval(approvals, d.ID) {
+			return errors.New("Worker approvals are handled by the Bot")
+		}
+	}
+	s.admission.RLock()
+	release := sync.OnceFunc(s.admission.RUnlock)
+	defer release()
+	ctx = api.WithDecisionAdmissionRelease(ctx, release)
+	return s.currentEngine().Decide(ctx, d)
+}
+
+func hasWorkerApproval(approvals []api.Approval, id string) bool {
+	for _, approval := range approvals {
+		if approval.ID == id && approval.Owner == "task" && approval.Status == "pending" {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Service) Login(ctx context.Context) error {
 	auth, ok := s.currentEngine().(api.Authenticator)
 	if !ok {

@@ -104,7 +104,7 @@ authorized continuation to the same task even while an earlier receipt is
 `sent` or `pending`. Its agent decides when to insert the
 message. An earlier reply ending does not confirm the new input was read.
 Keep each request ID separate. Never stop and restart work to insert a
-message. Resolve pending approvals and questions on their original cards.
+message. Resolve pending Worker approvals through `interactions` using their original Runtime request and native option IDs. Ask the user in ordinary conversation when context is missing or the decision is too risky. Worker approval cards are not user-facing.
 
 ## Verify and report
 

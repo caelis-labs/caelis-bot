@@ -77,14 +77,11 @@ func (m SystemMessage) Body() string {
 		return strings.Join(lines, "\n")
 	case SystemWorkerApproval, SystemWorkerQuestion:
 		if i := m.Interaction; i != nil {
-			kind, action := "approval", "decide"
+			kind := "approval"
 			if m.Source == SystemWorkerQuestion {
-				kind, action = "question", "answer"
+				kind = "question"
 			}
-			if i.UserOnlyReason != "" {
-				return fmt.Sprintf("Pending user-only approval %s (task %s, %s). Never decide. Check interactions for a safe next step. Show original with decide, approval and present=true.", i.Handle, i.Task, i.UserOnlyReason)
-			}
-			return fmt.Sprintf("Pending %s %s (task %s). Read interactions. Act within authority. Never answer user-only. Show original: %s with %s and present=true.", kind, i.Handle, i.Task, action, kind)
+			return fmt.Sprintf("Pending Worker %s %s (task %s). Read the Runtime request, use its offered options, ask the user if context is missing, and do not present the card.", kind, i.Handle, i.Task)
 		}
 	case SystemCommandResult:
 		if c := m.Command; c != nil {

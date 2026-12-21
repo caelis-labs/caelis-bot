@@ -277,7 +277,19 @@ func (s *Server) register(a action) {
 		if authorization != nil {
 			ctx = context.WithValue(ctx, botConnectionCallKey{}, authorization)
 		}
-		value, e := invoke(api.WithSetupAccess(ctx, "web:"+owner), in.Args)
+		invokeCtx := api.WithSetupAccess(ctx, "web:"+owner)
+		var value any
+		var e error
+		if remote && a.Path == "/api/v1/conversation/decide" && len(in.Args) == 1 {
+			var decision api.Decision
+			if json.Unmarshal(in.Args[0], &decision) == nil {
+				e = s.services.Backend.DecideWorkerApproval(invokeCtx, decision)
+			} else {
+				value, e = invoke(invokeCtx, in.Args)
+			}
+		} else {
+			value, e = invoke(invokeCtx, in.Args)
+		}
 		if native != nil {
 			receipt, _ := value.(api.Receipt)
 			if receipt.ID != native.ID || receipt.ChatOwner != "" && receipt.ChatOwner != native.Owner || receipt.Outcome == "" {

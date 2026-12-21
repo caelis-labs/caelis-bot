@@ -101,6 +101,9 @@ func disclosureLines(a api.Approval) []string {
 	if d := a.ChannelDisclosure; d != nil {
 		for _, field := range [][2]string{{"工具", d.Tool}, {"影响", d.Effect}, {"范围", d.Scope}, {"命令", d.CommandLine}, {"目录", d.Directory}} {
 			if field[1] != "" && (field[1] != a.Action || field[0] == "命令" || field[0] == "目录") {
+				if a.Command != nil && (field[0] == "命令" || field[0] == "目录") {
+					continue
+				}
 				lines = append(lines, field[0]+"："+field[1])
 			}
 		}

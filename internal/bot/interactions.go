@@ -25,11 +25,7 @@ func (r *Runtime) callCompactInteractions(ctx context.Context, q map[string]any)
 			}
 			receipt, err = presenter.PresentWorkerQuestion(ctx, str(q, "question"), nil)
 		case "decide":
-			presenter, ok := port.(api.WorkerApprovalPresenter)
-			if !ok {
-				return compactError("unavailable", errors.New("original Worker approval presentation unavailable"))
-			}
-			receipt, err = presenter.PresentWorkerApproval(ctx, str(q, "approval"))
+			return compactError("unsupported", errors.New("Worker approvals are handled by the Bot and cannot be presented to the user"))
 		}
 		if err != nil || receipt.Outcome != "accepted" {
 			return compactError("presentation_unavailable", errors.New("Read the original request to check its current state."))
@@ -83,7 +79,7 @@ func decisionResult(id string, approval api.Approval, err error) api.ToolResult 
 		return compactValue(map[string]any{
 			"ok": false, "outcome": "rejected", "data": map[string]string{"id": id},
 			"error":    map[string]string{"code": "decision_not_dispatched", "message": reason},
-			"guidance": "Nothing was sent. Read the same approval. Correct the input only if it is still pending, available to you and authorized. Leave user-only requests on the original card.",
+			"guidance": "Nothing was sent. Read the same approval. Correct the input only if it is still pending and available to you.",
 			"next":     approvalRead(id),
 		}, true)
 	}
@@ -154,18 +150,13 @@ func approvalGuidance(a api.Approval) string {
 		}
 		return "Approval request closed. Use the recorded resolution. Verify execution separately from the Worker result."
 	case "pending":
-		if a.UserOnlyReason != "" {
-			return "User-only. No decision or answer is permitted. Check the task for a safe alternative or clarification. If needed, use decide with only approval and present=true for the original card."
-		}
-		if a.Command != nil && a.Command.BypassSandbox == nil {
-			return "Sandbox setting unspecified. Do not assume confinement. Use only an original choice authorized even under that uncertainty."
-		}
+		guidance := "Read the original Runtime request and choose only one of its offered options. Ask the user in ordinary conversation when the request needs more context."
 		for _, choice := range a.Choices {
-			switch choice.Scope {
-			case "session", "conversation", "allow_session":
-				return "A session or conversation grant can cover later matching requests in this Worker session. Prefer a one-time choice when offered. Use broader scope only when explicitly authorized."
+			if choice.Scope == "session" || choice.Scope == "conversation" || choice.Scope == "allow_session" {
+				return guidance + " Preserve the Runtime-provided session scope."
 			}
 		}
+		return guidance
 	case "unknown", "sending", "dispatching":
 		return "Decision unconfirmed. Keep the original receipt and do not repeat the decision."
 	}
