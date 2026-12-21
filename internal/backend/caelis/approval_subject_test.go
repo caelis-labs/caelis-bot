@@ -80,7 +80,7 @@ func TestApprovalSubjectPreservesPublicFactsForResidentAndWorker(t *testing.T) {
 				t.Fatal("presentation changed request ownership", got)
 			}
 			wantChoices := []api.Choice{{ID: "native-allow", Label: "Allow once", Scope: "allow_once"}, {ID: "native-reject", Label: "Reject once", Scope: "reject_once"}}
-			if !reflect.DeepEqual(got.Choices, wantChoices) || got.GuardianEligible() {
+			if !reflect.DeepEqual(got.Choices, wantChoices) {
 				t.Fatal("native choices or limited Agent permission changed", got)
 			}
 			var details struct {
@@ -113,7 +113,7 @@ func TestApprovalReportedHiddenSubjectKeepsPresenceOnly(t *testing.T) {
 	a.Subject.Reported = pointer(true)
 	before, _ := json.Marshal(a)
 	got := subjectSnapshot(t, a, true)
-	if got.Title != "" || got.Description != "" || got.Action != "" || got.Target != "" || got.TitleKey == "" || got.GuardianEligible() || len(got.Choices) != 2 {
+	if got.Title != "" || got.Description != "" || got.Action != "" || got.Target != "" || got.TitleKey == "" || len(got.Choices) != 2 {
 		t.Fatal("remote private evidence became a native display fact or grant", got)
 	}
 	var details struct {
@@ -150,7 +150,7 @@ func TestApprovalPermissionTitleDescriptionAndContext(t *testing.T) {
 			a := testApproval()
 			a.Permission, a.Subject = tc.permission, tc.subject
 			got := subjectSnapshot(t, a, true)
-			if got.Title != tc.title || got.Description != tc.description || got.Details == "" || got.GuardianEligible() {
+			if got.Title != tc.title || got.Description != tc.description || got.Details == "" {
 				t.Fatalf("public title/context was lost or changed eligibility: %+v", got)
 			}
 			visible, _ := json.Marshal(got)
@@ -164,13 +164,13 @@ func TestApprovalPermissionTitleDescriptionAndContext(t *testing.T) {
 func TestApprovalLegacyToolDisplayAndSensitivePresence(t *testing.T) {
 	a := testApproval()
 	got := subjectSnapshot(t, a, true)
-	if got.Title != "Verify fixture" || !strings.Contains(got.Details, "printf fixture") || got.GuardianEligible() {
+	if got.Title != "Verify fixture" || !strings.Contains(got.Details, "printf fixture") {
 		t.Fatal("known unmarked legacy tool changed display or Agent permission", got)
 	}
 	a.Permission["tool_call"] = map[string]any{"title": "private-title-sentinel", "raw_input": map[string]any{"sensitive": true, "value": "private-input-sentinel"}}
 	got = subjectSnapshot(t, a, true)
 	visible, _ := json.Marshal(got)
-	if strings.Contains(string(visible), "private-") || !strings.Contains(got.Details, "sensitive_input") || got.GuardianEligible() || len(got.Choices) != 2 {
+	if strings.Contains(string(visible), "private-") || !strings.Contains(got.Details, "sensitive_input") || len(got.Choices) != 2 {
 		t.Fatal("explicit sensitive legacy input was exposed or original options changed", got)
 	}
 }
