@@ -45,6 +45,7 @@ type AsyncButtonQuestion struct {
 	RejectedReplyID                    string
 	Presented                          bool
 	Presentation                       *api.QuestionPresentation
+	Index                              int
 	ShortID, Title, Fingerprint, State string
 	Options                            []string
 	TaskTitle, Reason                  string

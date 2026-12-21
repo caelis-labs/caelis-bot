@@ -13,7 +13,7 @@ import (
 func (a *Application) WorkerApprovals() []api.Approval {
 	out := []api.Approval{}
 	for _, native := range uniqueWorkerApprovals(a.allApprovalSnapshot().Approvals) {
-		if !canNotifyWorkerApproval(native) {
+		if native.Status == "pending" && !canNotifyWorkerApproval(native) {
 			continue
 		}
 		v := native

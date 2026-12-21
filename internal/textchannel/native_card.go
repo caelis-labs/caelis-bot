@@ -213,3 +213,17 @@ func (s *Store) ConfirmedCard(channel, conversation, message string, a api.Appro
 	b, ok := s.state.Cards[cardKey(channel, conversation, message)]
 	return ok && b.NativeID == a.ID && b.Schema == catalogFingerprint(a) && !shortIDExpired(b.IssuedAt)
 }
+
+func (s *Store) ConfirmedCardQuestion(channel, conversation, message string, a api.Approval, questionID string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.state.Cards[cardKey(channel, conversation, message)]
+	if !ok || b.NativeID != a.ID || b.Schema != catalogFingerprint(a) || shortIDExpired(b.IssuedAt) {
+		return false
+	}
+	if questionID == "" {
+		return true
+	}
+	p, exists := s.state.Prompts[b.ShortID]
+	return exists && p.NativeID == a.ID && p.Schema == b.Schema && p.QuestionID == questionID && !shortIDExpired(p.IssuedAt)
+}

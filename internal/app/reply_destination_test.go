@@ -392,14 +392,16 @@ func TestResidentReplyDestinationThroughPhoneAndMainChat(t *testing.T) {
 		var checkpoint struct {
 			Messages map[string]struct {
 				IDs          []int
+				AsyncField   string
 				AsyncButtons []string
 			}
 		}
 		if json.Unmarshal(body, &checkpoint) != nil {
 			return false
 		}
-		got := checkpoint.Messages["item:"+question.ID]
-		return slices.Equal(got.IDs, []int{99}) && len(got.AsyncButtons) == 2
+		_, hasLegacySingleton := checkpoint.Messages["item:"+question.ID]
+		got := checkpoint.Messages["item:"+question.ID+":q:0"]
+		return !hasLegacySingleton && slices.Equal(got.IDs, []int{99}) && got.AsyncField == "Q1" && len(got.AsyncButtons) == 2
 	})
 	wxBody, tgBody := phone.messages()
 	if strings.Contains(wxBody, "Which isolated candidate") ||
