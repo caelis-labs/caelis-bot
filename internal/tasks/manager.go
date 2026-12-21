@@ -684,6 +684,19 @@ func (m *Manager) codexInflight(id string) bool {
 		(r.Runtime == "codex" || r.Runtime == "" && r.Provider == "codex")
 }
 
+// ensureSelectedWorkspace creates only the caller-selected directory. It does not
+// populate a project, create a checkout or change the selected path's contents.
+// Retained workspaces still use ResolveTaskWorkspace's existing-only contract.
+func ensureSelectedWorkspace(path string) (string, error) {
+	if !filepath.IsAbs(path) || strings.ContainsRune(path, 0) {
+		return "", errors.New("workspace must be an absolute existing directory")
+	}
+	if err := os.MkdirAll(path, 0700); err != nil {
+		return "", err
+	}
+	return api.ResolveTaskWorkspace(path)
+}
+
 func prepareWorkspace(root, id string, loc ...i18n.Locale) (string, error) {
 	if e := localstate.EnsurePrivateDirectory(root); e != nil {
 		return "", e
@@ -872,7 +885,7 @@ func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Tas
 		}
 	} else if in.Workspace != "" {
 		var err error
-		workspace, err = api.ResolveTaskWorkspace(in.Workspace)
+		workspace, err = ensureSelectedWorkspace(in.Workspace)
 		if err != nil {
 			return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "workspace_invalid", Cause: err}
 		}
