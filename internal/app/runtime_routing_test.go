@@ -14,7 +14,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
-	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 type routedInput struct {
@@ -246,114 +245,6 @@ func routingApp(t *testing.T) (*Application, map[string]*routingEngine) {
 		t.Fatal(err)
 	}
 	return a, engines
-}
-
-func TestRuntimeRouteKeepsOriginalTurnAndSharedNotebook(t *testing.T) {
-	t.Skip("legacy test directly decides a Bot-owned approval")
-	a, engines := routingApp(t)
-	selectModel := func(runtime, model string) {
-		t.Helper()
-		if err := a.Backend.SaveSelectedModel(t.Context(), "conversation", runtime, api.WorkExecutionSettings{Model: model}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	selectModel("codex", "codex-chat")
-	codex := engines["codex"]
-	first := api.Submission{ID: "desktop-original-request", Text: "fixture first"}
-	if receipt, err := a.Backend.Submit(t.Context(), first); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal(receipt, err)
-	}
-	codex.mu.Lock()
-	codex.view.Approvals = []api.Approval{{ID: "codex-original-approval", Status: "pending", TurnKey: codex.view.CurrentTurn}}
-	codex.publish()
-	codex.mu.Unlock()
-	memory := filepath.Join(a.root, "Notebook", "MEMORY.md")
-	rulesPath := filepath.Join(a.root, "Notebook", "AGENTS.md")
-	rules, err := os.ReadFile(rulesPath)
-	if err != nil || strings.Count(string(rules), "# Personal Agent") != 1 {
-		t.Fatal("rules unavailable on first runtime", err)
-	}
-	rules = append(rules, []byte("\nFixture user rule.\n")...)
-	if err := os.WriteFile(rulesPath, rules, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(memory, []byte("# Fixture shared memory\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	selectModel("antigravity", "antigravity-chat")
-	agy := engines["antigravity"]
-	agyInput := api.Submission{ID: "acp-original-request", Text: "fixture ACP"}
-	if receipt, err := a.Backend.Submit(t.Context(), agyInput); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal(receipt, err)
-	}
-	agy.mu.Lock()
-	agy.view.Approvals = []api.Approval{{ID: "agy-original-question", Status: "pending", Action: "question", TurnKey: agy.view.CurrentTurn}}
-	agy.publish()
-	agy.mu.Unlock()
-
-	selectModel("caelis", "caelis-chat")
-	if rulesAfterSwitch, err := os.ReadFile(rulesPath); err != nil || string(rulesAfterSwitch) != string(rules) {
-		t.Fatal("runtime switch changed the shared Notebook rules", err)
-	}
-	child := filepath.Join(filepath.Dir(memory), "child")
-	if err := os.Mkdir(child, 0700); err != nil {
-		t.Fatal(err)
-	}
-	for _, workspace := range []string{filepath.Dir(memory), child} {
-		task, err := a.tasks.StartTask(t.Context(), api.TaskStart{RequestID: "private-workspace-" + filepath.Base(workspace), Workspace: workspace, Prompt: "Synthetic Worker input."})
-		var rejected *api.WorkMessageRejection
-		if task.Outcome != "rejected" || !errors.As(err, &rejected) || rejected.Code != "workspace_invalid" {
-			t.Fatalf("Worker entered the resident workspace: %+v %v", task, err)
-		}
-	}
-	if a.Backend.ProviderInfo().ID != "caelis" || codex.Snapshot().Phase != "working" || agy.Snapshot().Phase != "working" {
-		t.Fatal("new selection did not take effect while original was active")
-	}
-	if _, err := a.DecideWorkerApproval(t.Context(), api.Decision{ID: "codex-original-approval", Choice: "allow"}); err != nil {
-		t.Fatal(err)
-	}
-	caelis := engines["caelis"]
-	for _, e := range []*routingEngine{codex, agy, caelis} {
-		if e.tools.NotebookDirectory != filepath.Dir(memory) {
-			t.Fatal("resident was configured with a different Notebook")
-		}
-		seed, err := e.tools.PrepareContext(t.Context())
-		if err != nil || !strings.Contains(seed.Text, "Fixture shared memory") {
-			t.Fatal("resident could not read shared memory", err)
-		}
-	}
-	telegram := api.Submission{ID: "telegram:7:11", Text: "fixture Telegram"}
-	if err := a.textControl.RecordOrigin(telegram.ID, textchannel.Origin{Channel: "telegram", Conversation: "fixture"}); err != nil {
-		t.Fatal(err)
-	}
-	if receipt, err := backend.SubmitRemote(t.Context(), a.Backend, telegram, nil); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal(receipt, err)
-	}
-	if got := caelis.inputs; !slices.Equal(got, []routedInput{{telegram.ID, caelis.session, "caelis-chat"}}) {
-		t.Fatal("Telegram used the wrong target", got)
-	}
-	if err := a.Backend.Decide(t.Context(), api.Decision{ID: "agy-original-question", Choice: "accept"}); err != nil {
-		t.Fatal(err)
-	}
-	codex.finish(first.ID)
-	agy.finish(agyInput.ID)
-	caelis.finish(telegram.ID)
-	waitRuntimeItems(t, a, api.ChatID(codex.session, "reply:"+first.ID), api.ChatID(agy.session, "reply:"+agyInput.ID), api.ChatID(caelis.session, "reply:"+telegram.ID))
-	selectModel("antigravity", "antigravity-next")
-	if got := agy.Snapshot(); got.RuntimeOwner != agy.session || !got.CanSend {
-		t.Fatalf("switch back lost the original ACP owner: %+v", got)
-	}
-	if got := codex.Snapshot(); got.Phase != "idle" || got.RuntimeOwner != codex.session {
-		t.Fatal("outgoing turn did not finish on its original session", got.Phase)
-	}
-	selectModel("codex", "codex-next")
-	last := api.Submission{ID: "desktop-after-switch-back", Text: "fixture after switch back"}
-	if receipt, err := a.Backend.Submit(t.Context(), last); err != nil || receipt.Outcome != "accepted" {
-		t.Fatal(receipt, err)
-	}
-	if got := codex.inputs; !slices.Equal(got, []routedInput{{first.ID, codex.session, "codex-chat"}, {last.ID, codex.session, "codex-next"}}) {
-		t.Fatal("switch back recreated or replayed the original Session", got)
-	}
 }
 
 func waitRuntimeItems(t *testing.T, a *Application, ids ...string) {
