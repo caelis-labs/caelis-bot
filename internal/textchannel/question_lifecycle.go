@@ -49,7 +49,7 @@ func questionReceiptKey(q asyncQuestion) string {
 }
 func asyncButtonProjection(id string, q asyncQuestion) AsyncButtonQuestion {
 	return AsyncButtonQuestion{
-		ShortID: id, Fingerprint: q.Fingerprint, Title: q.Title, Options: append([]string(nil), q.Options...),
+		Index: q.Index, ShortID: id, Fingerprint: q.Fingerprint, Title: q.Title, Options: append([]string(nil), q.Options...),
 		State: q.State, TaskTitle: q.TaskTitle, WorkerSource: q.WorkID != "", ReceiptKey: questionReceiptKey(q), Reason: q.Reason, ExpiresAt: asyncDeadline(q),
 		RejectedReplyID: q.RejectedReplyID, Presentation: q.Presentation, Presented: q.Presented,
 	}

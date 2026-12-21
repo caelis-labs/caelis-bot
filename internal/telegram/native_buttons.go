@@ -215,49 +215,61 @@ func (b *Bridge) confirmedApproval(a api.Approval) bool {
 	return messageID > 0 && b.host.TextControl != nil && b.host.TextControl.ConfirmedCard("telegram", fmt.Sprint(chat), fmt.Sprint(messageID), a)
 }
 
-func (b *Bridge) findApprovalMessageRecordLocked(approvalID string, messageID int) (delivery, bool) {
+func (b *Bridge) findApprovalMessageRecordLocked(approvalID string, messageID int) (string, delivery, bool) {
 	if messageID <= 0 {
-		return delivery{}, false
+		return "", delivery{}, false
 	}
-	main := b.state.Messages["approval:"+approvalID]
+	mainKey := "approval:" + approvalID
+	main := b.state.Messages[mainKey]
 	if len(main.IDs) > 0 && main.IDs[len(main.IDs)-1] == messageID {
-		return main, true
+		return mainKey, main, true
 	}
 	prefix := "approval-q:" + approvalID + ":"
 	for key, record := range b.state.Messages {
 		if strings.HasPrefix(key, prefix) && len(record.IDs) > 0 && record.IDs[len(record.IDs)-1] == messageID {
-			return record, true
+			return key, record, true
 		}
 	}
-	return delivery{}, false
+	return "", delivery{}, false
 }
 
 func (b *Bridge) nativeCallback(ctx context.Context, c client, q *tg.CallbackQuery, m *tg.Message, s api.Snapshot) bool {
 	control := b.host.TextControl
 	for _, a := range s.Approvals {
 		buttons := control.NativeButtons(a)
-		keys, _ := nativeKeyboard(a, buttons)
-		if keys == nil {
+		if len(buttons) == 0 {
 			continue
 		}
-		legacyKeys := nativeKeyboardLegacy(a, buttons)
-		for index, row := range keys.InlineKeyboard {
-			if row[0].CallbackData != q.Data {
+		fingerprint := approvalFingerprint(a)
+		for index, button := range buttons {
+			if nativeButtonCallbackData(fingerprint, button) != q.Data {
 				continue
 			}
-			qKeys, _, _ := nativeQuestionKeyboard(a, buttons, buttons[index].QuestionID)
-			validDigests := []string{keyboardDigest(keys)}
-			if qKeys != nil {
-				validDigests = append(validDigests, keyboardDigest(qKeys))
-			}
-			if legacyKeys != nil {
-				validDigests = append(validDigests, keyboardDigest(legacyKeys))
-			}
+			qKeys, _, _ := nativeQuestionKeyboard(a, buttons, button.QuestionID)
 			b.mu.Lock()
-			record, found := b.findApprovalMessageRecordLocked(a.ID, m.MessageID)
-			bound := found && !b.closed && !b.updating && !record.Skip && !record.Closed && slices.Contains(validDigests, record.Keyboard) && record.ApprovalPair == b.endpointLocked().Binding
+			recordKey, record, found := b.findApprovalMessageRecordLocked(a.ID, m.MessageID)
+			pair := b.endpointLocked().Binding
 			b.mu.Unlock()
-			if !bound || !control.ConfirmedCard("telegram", fmt.Sprint(m.Chat.ID), fmt.Sprint(m.MessageID), a) {
+			var legacyDigests []string
+			if found && recordKey == "approval:"+a.ID {
+				if aggKeys, _ := nativeKeyboard(a, buttons); aggKeys != nil {
+					legacyDigests = append(legacyDigests, keyboardDigest(aggKeys))
+				}
+				if legacyKeys := nativeKeyboardLegacy(a, buttons); legacyKeys != nil {
+					legacyDigests = append(legacyDigests, keyboardDigest(legacyKeys))
+				}
+			}
+			matchesQuestion := qKeys != nil && record.Keyboard == keyboardDigest(qKeys)
+			matchesLegacy := slices.Contains(legacyDigests, record.Keyboard)
+			bound := found && !b.closed && !b.updating && !record.Skip && !record.Closed && record.ApprovalPair == pair && (matchesQuestion || matchesLegacy)
+			if !bound {
+				break
+			}
+			if matchesLegacy && recordKey == "approval:"+a.ID {
+				if !control.ConfirmedCard("telegram", fmt.Sprint(m.Chat.ID), fmt.Sprint(m.MessageID), a) {
+					break
+				}
+			} else if !control.ConfirmedCardQuestion("telegram", fmt.Sprint(m.Chat.ID), fmt.Sprint(m.MessageID), a, button.QuestionID) {
 				break
 			}
 			b.answer(ctx, c, q.ID, b.text("Received. Checking the original request.", "已收到，正在核对原请求。"))

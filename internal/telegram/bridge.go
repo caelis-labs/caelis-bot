@@ -76,6 +76,7 @@ type delivery struct {
 	ApprovalPair      string   `json:"approvalPair,omitempty"`
 	AsyncPair         string   `json:"asyncPair,omitempty"`
 	AsyncBinding      string   `json:"asyncBinding,omitempty"`
+	AsyncField        string   `json:"asyncField,omitempty"`
 	AsyncEditRejected bool     `json:"asyncEditRejected,omitempty"`
 	AsyncButtons      []string `json:"asyncButtons,omitempty"`
 	Closed            bool     `json:"closed,omitempty"`       // Native terminal/disappeared; old callback stays fenced.
@@ -1686,12 +1687,7 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 	}
 	for _, itemID := range b.host.TextControl.AsyncButtonItemIDs() {
 		questions := b.host.TextControl.ChannelQuestions(itemID)
-		_, keys, ok := asyncQuestionButtons(questions)
-		if !ok {
-			continue
-		}
-		_, legacyKeys, _ := asyncQuestionButtonsLegacy(questions)
-		for qIdx, question := range questions {
+		for _, question := range questions {
 			if question.State != "" {
 				continue
 			}
@@ -1699,27 +1695,42 @@ func (b *Bridge) asyncQuestionCallback(ctx context.Context, c client, query *tg.
 				if query.Data != asyncQuestionCallbackID(question, index) {
 					continue
 				}
-				_, qKeys, _ := asyncQuestionCardMessage(question)
-				perQuestionKey := asyncQuestionKey("item:"+itemID, qIdx)
+				_, qKeys, qOk := asyncQuestionCardMessage(question)
+				if !qOk || qKeys == nil {
+					break
+				}
+				qDigest := keyboardDigest(qKeys)
+				perQuestionKey := asyncQuestionKey("item:"+itemID, question.Index)
 				legacyKey := "item:" + itemID
 				b.mu.Lock()
+				pair := b.endpointLocked().Binding
 				editKey := perQuestionKey
 				record := b.state.Messages[perQuestionKey]
-				validDigests := []string{keyboardDigest(qKeys)}
+				validDigests := []string{qDigest}
 				original := []textchannel.AsyncButtonQuestion{question}
+				isLegacy := false
 				if !(len(record.IDs) == 1 && message.MessageID > 0 && record.IDs[0] == message.MessageID) {
 					editKey = legacyKey
 					record = b.state.Messages[legacyKey]
-					validDigests = []string{keyboardDigest(keys)}
-					if legacyKeys != nil {
+					isLegacy = true
+				}
+				if isLegacy {
+					if _, aggKeys, aggOk := asyncQuestionButtons(questions); aggOk && aggKeys != nil {
+						validDigests = append(validDigests, keyboardDigest(aggKeys))
+					}
+					if _, legacyKeys, legacyOk := asyncQuestionButtonsLegacy(questions); legacyOk && legacyKeys != nil {
 						validDigests = append(validDigests, keyboardDigest(legacyKeys))
 					}
+				}
+				fieldMatch := record.AsyncField == "" || record.AsyncField == question.ShortID
+				bound := !record.Skip && record.AsyncPair == pair && record.AsyncBinding == question.Fingerprint &&
+					fieldMatch && slices.Contains(record.AsyncButtons, query.Data) &&
+					record.Keyboard != "" && slices.Contains(validDigests, record.Keyboard) &&
+					len(record.IDs) == 1 && message.MessageID > 0 && record.IDs[0] == message.MessageID
+				if isLegacy && bound && record.Keyboard != qDigest {
 					original = questions
 				}
-				bound := !record.Skip && record.AsyncPair == b.endpointLocked().Binding && record.AsyncBinding == question.Fingerprint &&
-					slices.Contains(record.AsyncButtons, query.Data) && record.Keyboard != "" && slices.Contains(validDigests, record.Keyboard) &&
-					len(record.IDs) == 1 && message.MessageID > 0 && record.IDs[0] == message.MessageID
-				edit := asyncEdit{bridge: b, pair: b.endpointLocked().Binding, key: editKey, chat: chat, message: message.MessageID, keyboard: record.Keyboard, original: original}
+				edit := asyncEdit{bridge: b, pair: pair, key: editKey, chat: chat, message: message.MessageID, keyboard: record.Keyboard, original: original}
 				b.mu.Unlock()
 				if !bound {
 					b.answer(ctx, c, query.ID, b.text("This question was handled or changed.", "问题已处理或已变化。"))
@@ -2800,9 +2811,9 @@ func (b *Bridge) sendRenderedTextPriority(ctx context.Context, c client, key str
 				}
 				record.AsyncEditRejected = false
 				if source, ok := ctx.Value(asyncSendKey{}).(asyncSend); ok {
-					record.AsyncPair, record.AsyncBinding, record.AsyncButtons = pair, source.binding, source.buttons
+					record.AsyncPair, record.AsyncBinding, record.AsyncField, record.AsyncButtons = pair, source.binding, source.field, source.buttons
 				} else if keyboard == "" {
-					record.AsyncPair, record.AsyncBinding, record.AsyncButtons = "", "", nil
+					record.AsyncPair, record.AsyncBinding, record.AsyncField, record.AsyncButtons = "", "", "", nil
 				}
 			}
 			if b.issue == "network" || b.issue == "rate_limited" || b.issue == "telegram_error" {
