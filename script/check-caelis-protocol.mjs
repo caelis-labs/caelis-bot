@@ -41,5 +41,5 @@ assert.equal(schemas.CreateSessionRequest.allOf[1].properties.profile.$ref,'#/co
 assert.equal(schemas.SessionConfiguration.properties.profile.$ref,'#/components/schemas/SessionProfile');
 assert.ok(!schemas.SessionConfiguration.required.includes('profile'),'Native Worker readback must not require a Profile');
 assert.ok(schemas.SessionConfiguration.properties.native,'Native Worker readback missing');
-assert.ok(readFileSync('protocol/caelis/LICENSE','utf8').length>100);
+assert.equal(hash('protocol/caelis/LICENSE'),manifest.licenseSha256,'Caelis license drift');
 console.log(`Caelis public protocol ${manifest.commit.slice(0,12)}.`);

@@ -704,7 +704,7 @@ the Notebook cwd without prepending workspace rules to the first user message.
 Caelis sets `inherit.cwd_instructions: true` on new resident sessions as well
 as idle renewals and lost/archived rebuilds; existing pre-upgrade sessions keep
 their immutable creation-time `inherit` setting until the next renewal or
-rebuild. With `inherit.cwd_instructions: true`, pinned Core v0.97.1 assembles
+rebuild. With `inherit.cwd_instructions: true`, pinned Core v0.97.2 assembles
 native `<user_custom_instructions>` in precedence order (Host process
 `SystemPrompt` if set, `Notebook/AGENTS.md` in the bound cwd without parent
 traversal, and global `~/.agents/AGENTS.md` overridden by `Notebook/AGENTS.md`

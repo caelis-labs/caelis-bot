@@ -141,7 +141,7 @@ function downloadPin(current, candidate) {
   return {
     [runtimeFile]: formatJSON({version: tag, commit, team: current.team, targets: verified}),
     [protocolFile]: formatJSON({
-      ...json(protocolFile), source: undefined, commit, schemaSha256: digest(schema), wireSha256: digest(wire), version: tag,
+      ...json(protocolFile), source: undefined, commit, schemaSha256: digest(schema), wireSha256: digest(wire), licenseSha256: digest(license), version: tag,
     }),
     [schemaFile]: schema,
     [wireFile]: wire,
