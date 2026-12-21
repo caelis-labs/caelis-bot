@@ -80,21 +80,21 @@ func TestFailureReportUsesPersistedSafeProjection(t *testing.T) {
 	}
 }
 
-func TestLocalCreationRefusalBeforeDispatchKeepsUnknownReceipts(t *testing.T) {
+func TestLocalWorkspaceCreationAndRefusalKeepReceiptSemantics(t *testing.T) {
 	f := newRuntime()
 	root := t.TempDir()
 	m := openFixture(t, root, "codex", f)
-	_, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "missing-directory", Title: "Create", Prompt: "Create", Workspace: filepath.Join(root, "absent")})
+	created, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "missing-directory", Title: "Create", Prompt: "Create", Workspace: filepath.Join(root, "absent")})
 	var refusal *api.WorkMessageRejection
-	if !errors.As(err, &refusal) || f.starts != 0 {
-		t.Fatal("local refusal reported uncertain", err)
+	if err != nil || created.Workspace == "" || f.starts != 1 {
+		t.Fatal("missing selected workspace was not created and dispatched", created, err)
 	}
 	id := "task-" + hash("codex", "occupied-directory")
 	if err := os.MkdirAll(filepath.Join(root, "Tasks", id), 0700); err != nil {
 		t.Fatal(err)
 	}
 	v, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "occupied-directory", Title: "Create", Prompt: "Create"})
-	if !errors.As(err, &refusal) || v.Outcome != "rejected" || f.starts != 0 {
+	if !errors.As(err, &refusal) || v.Outcome != "rejected" || f.starts != 1 {
 		t.Fatal("allocated workspace refusal reported uncertain", v, err)
 	}
 	f.unknownStart = true
@@ -103,7 +103,7 @@ func TestLocalCreationRefusalBeforeDispatchKeepsUnknownReceipts(t *testing.T) {
 		t.Fatal(v, err)
 	}
 	again, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "unknown-original", Title: "Create", Prompt: "Create"})
-	if err != nil || again.Outcome != "unknown" || f.starts != 1 {
+	if err != nil || again.Outcome != "unknown" || f.starts != 2 {
 		t.Fatal("unknown creation replayed", again, err)
 	}
 }

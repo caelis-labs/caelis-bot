@@ -64,9 +64,18 @@ before resuming cleanup.
 Prefer the actual project workspace for nonparallel work. Only when that workspace
 may be occupied or conflict with other work, plan and prepare a separate branch
 and linked worktree outside Notebook and app-data `Tasks`, near the repository or
-in the system temporary directory. Pass the prepared absolute path as
-`delegate.workspace`; the Worker receives the actual workspace, and a path
-in prose does not select it. You own its later cleanup.
+in the system temporary directory. Pass the selected absolute path as
+`delegate.workspace`; the Worker receives that actual workspace, and a path in
+prose does not select it.
+
+A selected workspace may be a new directory: the task host creates a missing
+selected directory, but it does not clone, checkout, copy or otherwise populate
+it. Before delegating, inspect whether the directory has the project context the
+task needs. If it is empty, either prepare the worktree yourself or include the
+source location and initialization steps in the Worker assignment. Write the
+assignment around the user's goal and verified evidence; do not claim that the
+workspace contains source unless that is known. Keep the source and target
+separate when initialization is required. You own any worktree's later cleanup.
 
 Use the smallest test environment that answers the question. Reuse a suitable
 isolated profile unless it would conflict with another owner or risk live data.

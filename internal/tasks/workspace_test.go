@@ -9,6 +9,51 @@ import (
 	"testing"
 )
 
+func TestSelectedMissingWorkspaceIsCreatedAndBound(t *testing.T) {
+	f := &terminalFixture{fixtureRuntime: newRuntime()}
+	root := t.TempDir()
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	selected := filepath.Join(root, "new", "project")
+	in := input("selected-missing-project")
+	in.Workspace = selected
+	v, err := m.StartTask(t.Context(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	canonical, err := filepath.EvalSymlinks(selected)
+	if err != nil || v.Workspace != canonical || f.lastStart.Workspace != canonical {
+		t.Fatalf("workspace was not created and canonically bound: task=%q start=%q err=%v", v.Workspace, f.lastStart.Workspace, err)
+	}
+	info, err := os.Stat(selected)
+	if err != nil || !info.IsDir() {
+		t.Fatalf("selected workspace was not created: %v", err)
+	}
+	if _, err := os.Stat(m.root); !os.IsNotExist(err) {
+		t.Fatal("allocated an unrelated private workspace")
+	}
+}
+
+func TestSelectedWorkspaceCreationFailureDoesNotDispatch(t *testing.T) {
+	f := &terminalFixture{fixtureRuntime: newRuntime()}
+	root := t.TempDir()
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent := filepath.Join(root, "not-a-directory")
+	if err := os.WriteFile(parent, []byte("file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	in := input("selected-uncreatable-project")
+	in.Workspace = filepath.Join(parent, "child")
+	if _, err := m.StartTask(t.Context(), in); err == nil || f.starts != 0 {
+		t.Fatalf("workspace creation failure dispatched: err=%v starts=%d", err, f.starts)
+	}
+}
+
 func TestSelectedWorkspaceAndAutomaticPins(t *testing.T) {
 	for _, provider := range []string{"codex", "caelis"} {
 		t.Run(provider, func(t *testing.T) {
@@ -68,7 +113,7 @@ func TestSelectedWorkspaceAndAutomaticPins(t *testing.T) {
 			if len(m.TaskPreviews()) != 9 {
 				t.Fatal("new work excluded by display capacity")
 			}
-			for _, bad := range []string{"relative", filepath.Join(root, "missing"), filepath.Join(selected, "sentinel")} {
+			for _, bad := range []string{"relative", filepath.Join(selected, "sentinel")} {
 				req := input("bad-workspace-" + hash(bad))
 				req.Workspace = bad
 				before := f.starts

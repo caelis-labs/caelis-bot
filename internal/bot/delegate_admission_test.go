@@ -71,9 +71,11 @@ func TestDelegateAdmissionSourcesAndDiagnostic(t *testing.T) {
 				f.admit = &api.WorkAdmissionError{Code: reason, Cause: errors.New("application summary cannot authorize work")}
 				wantCause = f.admit.Error()
 			case "workspace_invalid":
-				workspace = filepath.Join(root, "absent")
-				_, cause := api.ResolveTaskWorkspace(workspace)
-				wantCause = cause.Error()
+				workspace = filepath.Join(root, "workspace-file")
+				if err := os.WriteFile(workspace, []byte("not a directory"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				wantCause = "not a directory"
 			default:
 				f.nativeReason = reason
 				wantCause = "native assignment refused"

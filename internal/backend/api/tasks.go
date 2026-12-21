@@ -13,7 +13,9 @@ import (
 // validated original question answers retain their own scope while Bot is idle.
 // Inputs preserve their source,
 // and reject conflicting request IDs. An unknown outcome is not a retry grant.
-// Start validates an explicit workspace or allocates a private directory.
+// Start creates a missing explicit workspace directory or allocates a private
+// directory when no workspace is selected. It never populates a selected
+// workspace; the Bot must provide any project context in its assignment.
 // Stop addresses the exact active turn; read/list never adopt unrelated tasks.
 type TaskProvider interface {
 	ListTasks() []Task
