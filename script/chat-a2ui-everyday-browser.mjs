@@ -80,7 +80,13 @@ async function check(browser, entry, width, mode) {
  assert.equal(await page.evaluate(() => window.fixture.sends),0);
  assert.deepEqual(errors,[]);
  const name = [browser.browserType().name(),entry,width,mode].join('-');
- const png=await row.screenshot({path:join(output,name+'.png')});
+ await row.screenshot({path:join(output,name+'.png')});
+ // Reuse a screenshot from a separate, synthetic prototype authoring page.
+ const prototype=await browser.newPage({viewport:{width:540,height:360}});
+ await prototype.setContent(`<style>body{margin:0;padding:32px;background:#f3f8fa;color:#173c48;font:22px system-ui}strong{display:block;font-size:46px}section{height:166px;margin-top:28px;display:flex;gap:18px;align-items:end;border-bottom:2px solid #a0c4ca}i{flex:1;background:#69b4bb;border-radius:9px 9px 0 0}i:last-child{background:#11646a}</style>
+  本周营业额<strong>¥12,800</strong><section>${[38,64,55,72,60,85,100].map(h=>'<i style="height:'+h+'%"></i>').join('')}</section>`);
+ const png=await prototype.screenshot();
+ await prototype.close();
  const shot='data:image/png;base64,'+png.toString('base64');
  await page.evaluate(installFiles, shot);
  await checkFiles(page,entry,name);
@@ -94,24 +100,23 @@ async function check(browser, entry, width, mode) {
  await page.getByText('外部封面',{exact:true}).waitFor();
  assert.equal(await page.locator('.html-file img').count(),0);
  assert.equal(await page.locator('.html-cover svg').count(),1);
- if(entry==='desktop'){
-  await page.addInitScript(installFiles,shot);
-  await page.goto(origin+'/?surface=worker-task&task=demo');
-  await page.locator('.worker-message .html-file').first().waitFor();
-  await page.evaluate(mode=>document.documentElement.dataset.mode=mode, mode);
-  await checkFiles(page,'worker','worker-'+name);
- }
+ await page.addInitScript(installFiles,shot);
+ await page.goto(origin+(entry==='desktop'?'/?surface=worker-task&task=demo':'/web.html?fixture=worker#/task/demo'));
+ await page.locator('.worker-message .html-file').first().waitFor();
+ await page.evaluate(mode=>document.documentElement.dataset.mode=mode, mode);
+ await checkFiles(page,entry,'worker-'+name,true);
  assert.deepEqual(errors,[]);
  console.log('PASS',name);
  await page.close();
 }
 
 function installFiles(shot){
- const worker=location.search.includes('worker-task');
+ const worker=location.search.includes('worker-task')||location.hash==='#/task/demo';
  const prefix=worker?'task-file:':'';
- const files=[{name:'report.html',id:prefix+'prototype'},{name:'shot.png',id:prefix+'image'},{name:'summary.HTM',id:prefix+'summary'}];
+ const files=[{name:'report.html',id:prefix+'prototype'},{name:'shot.png',id:prefix+'image'},
+  {name:'schedule.HTM',id:prefix+'schedule'},{name:'summary.html',id:prefix+'summary'}];
  const item={kind:'assistant',id:'files',turnKey:'test',status:'completed',
-  text:'[![本周经营概览](shot.png)](report.html)\n\n[下周排班试用版](summary.HTM)',
+  text:'[![本周经营概览](shot.png)](report.html)\n\n[下周排班试用版与跨门店人员调度计划（ShanghaiRegionalOperationsPreview）](schedule.HTM)\n\n[![](shot.png)](summary.html)',
   links:files.map((file,i)=>({destination:file.name,file,image:i===1?{id:file.id,name:file.name}:undefined})),
   artifacts:worker?files:[]};
  const task={id:'demo',title:'试用原型',status:'completed',statusCurrent:true,createdAt:new Date().toISOString()};
@@ -119,14 +124,15 @@ function installFiles(shot){
  window.opened=[];
  window.fixtureCall=async(method,args)=>{
   switch(method){
-   case 'WorkerTasks':return [task];
+   case 'WorkerList':case 'WorkerTasks':return [task];
    case 'WorkerTaskHistory':case 'WorkerTaskConversation':return {status:'completed',messages:[]};
-   case 'WorkerTaskObservation':return {task,items:[item],revision:'first'};
-   case 'WorkerTaskUpdates':return null;
+   case 'WorkerObservation':case 'WorkerTaskObservation':return {task,items:[item],revision:'first'};
+   case 'WorkerUpdates':case 'WorkerTaskUpdates':return null;
    case 'MediaImage':
-    if(worker&&(args[0]!=='task-file:image'||args[1]!==true))throw Error('unexpected Worker thumbnail');
+    if(location.search.includes('worker-task')&&(args[0]!=='task-file:image'||args[1]!==true))throw Error('unexpected Worker thumbnail');
     return shot;
    case 'WorkerFileCopy':return {cached:true,fetchedAt:Date.now()};
+   case 'RevealArtifact':case 'CopyArtifactPath':case 'CopyArtifactContent':
    case 'PreviewArtifact':case 'ShowArtifactPreview':case 'ArtifactExcerpt':case 'OpenArtifact':case 'OpenHTMLDocument':
     window.opened.push([method,args[0]]);return;
    default:return prior(method,args);
@@ -139,26 +145,53 @@ function installFiles(shot){
  }
 }
 
-async function checkFiles(page,entry,name){
+async function checkFiles(page,entry,name,worker=false){
+ const prefix=worker?'task-file:':'';
  const cards=page.locator('.html-file');
- await cards.nth(1).waitFor();
- assert.equal(await cards.count(),2);
- await cards.first().locator('img').evaluate(img=>img.decode());
- assert.equal(await cards.last().locator('.html-cover svg').count(),1);
- assert.equal(await cards.first().locator('strong').textContent(),'本周经营概览');
+ await cards.nth(2).waitFor();
+ assert.equal(await cards.count(),3);
+ await cards.locator('img').evaluateAll(images=>Promise.all(images.map(img=>img.decode())));
+ assert.equal(await cards.locator('img').count(),2);
+ assert.equal(await cards.nth(1).locator('.html-cover svg').count(),1);
+ assert.deepEqual(await cards.allTextContents(),['本周经营概览','下周排班试用版与跨门店人员调度计划（ShanghaiRegionalOperationsPreview）','summary.html']);
  assert.equal(await page.locator('iframe').count(),0);
  assert.deepEqual(await page.evaluate(()=>window.opened),[]);
- assert.equal(await cards.evaluateAll(nodes=>nodes.every(node=>node.scrollWidth<=node.clientWidth+1&&node.getBoundingClientRect().right<=innerWidth)),true);
+ const overflow=await cards.evaluateAll(nodes=>nodes.flatMap(node=>[node,...node.querySelectorAll('button,strong')])
+  .filter(el=>el.scrollWidth>el.clientWidth+1||el.getBoundingClientRect().right>innerWidth||el.getBoundingClientRect().left<0)
+  .map(el=>[el.tagName,el.clientWidth,el.scrollWidth,el.getBoundingClientRect().left,el.textContent]));
+ assert.deepEqual(overflow,[]);
  await cards.first().locator('..').locator('..').screenshot({path:join(output,'html-'+name+'.png')});
- const button=cards.first().getByRole('button',{name:entry==='web'?'下载网页':'在浏览器中打开'});
+ const button=cards.first().getByRole('button',{name:'本周经营概览',exact:true});
  if(entry==='web'){
-  const download=page.waitForEvent('download');
-  await button.click();
-  assert.equal((await download).suggestedFilename(),'report.html');
-  assert.equal((await download).url(),origin+'/api/v1/artifacts/prototype');
+  for(const [id,file,activate] of [
+   ['prototype','report.html',()=>button.click()],
+   ['schedule','schedule.HTM',()=>cards.nth(1).getByRole('button').press('Enter')],
+   ['summary','summary.html',()=>cards.last().getByRole('button').press('Space')],
+  ]){
+   const [download]=await Promise.all([page.waitForEvent('download'),activate()]);
+   assert.equal(download.suggestedFilename(),file);
+   assert.equal(download.url(),origin+'/api/v1/artifacts/'+encodeURIComponent(prefix+id));
+  }
+  await button.click({button:'right'});
+  assert.equal(await page.getByRole('menuitem',{name:'另存为…'}).count(),1);
+  assert.equal(await page.getByRole('menuitem',{name:/复制路径|在访达中显示|显示文件位置|复制内容/}).count(),0);
+  await page.keyboard.press('Escape');
  }else{
-  await button.press('Enter');
-  assert.deepEqual(await page.evaluate(()=>window.opened),[['OpenHTMLDocument',entry==='worker'?'task-file:prototype':'prototype']]);
+  const calls=()=>page.evaluate(()=>window.opened);
+  const expected=[];
+  for(const [label,action] of [[/在访达中显示|显示文件位置/,'RevealArtifact'],['复制路径','CopyArtifactPath'],['复制内容','CopyArtifactContent']]){
+   await button.locator('img').click({button:'right'});
+   const item=page.getByRole('menuitem',{name:label});
+   await item.waitFor();
+   if(action==='RevealArtifact')await page.screenshot({path:join(output,'menu-'+name+'.png')});
+   await item.click();
+   expected.push([action,prefix+'prototype']);
+   assert.deepEqual(await calls(),expected);
+  }
+  await button.click({position:{x:4,y:20}});
+  await cards.nth(1).getByRole('button').press('Enter');
+  await cards.last().getByRole('button').press('Space');
+  assert.deepEqual(await calls(),[...expected,...['prototype','schedule','summary'].map(id=>['OpenHTMLDocument',prefix+id])]);
  }
 }
 

@@ -12,14 +12,15 @@ export function previewRows(source: string) {
  const head = start.exec(source);
  if (!head) return '';
  const row = new RegExp(list, 'y');
+ const separator = /\s*,\s*/y;
  let offset = head[0].length, end = 0;
  for (let count = 0; count < 12; count++) {
   row.lastIndex = offset;
   if (!row.test(source)) break;
   end = row.lastIndex;
-  const separator = /^\s*,\s*/.exec(source.slice(end));
-  if (!separator) break;
-  offset = end + separator[0].length;
+  separator.lastIndex = end;
+  if (!separator.test(source)) break;
+  offset = separator.lastIndex;
  }
  return end ? source.slice('<a2ui>'.length, end).trimStart() : '';
 }

@@ -8,4 +8,4 @@ Deliver both files together in the Notebook or Worker workspace. Use a descripti
 
 `[![Explore mortgage payments](payments.png)](payments.html)`
 
-If no screenshot is available, use `[Explore mortgage payments](payments.html)`. The file card supplies a fallback cover. A desktop click opens the page in the system browser. Web offers a download. Never paste HTML, scripts or an iframe into chat.
+If no screenshot is available, use `[Explore mortgage payments](payments.html)`. The card shows a title and either the screenshot or a file icon. An empty title falls back to the filename. Selecting the card opens the system browser on desktop and downloads the file on Web. Never paste HTML, scripts or an iframe into chat.

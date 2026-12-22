@@ -4,6 +4,7 @@ package botskills
 import (
 	"embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -33,7 +34,7 @@ func InstallWithAuthoring(root string, authoring fs.FS) (string, error) {
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return "", fmt.Errorf("app-skills must be a real directory")
 	}
-	installed, err := installSkills(appRoot, "bot-core", authoring, false)
+	installed, err := installSkills(appRoot, "bot-core", authoring, false, os.Rename)
 	if err != nil {
 		return "", err
 	}
@@ -49,12 +50,13 @@ func InstallWithAuthoring(root string, authoring fs.FS) (string, error) {
 	return installed, nil
 }
 
-func installSkills(appRoot, directory string, authoring fs.FS, project bool) (string, error) {
+func installSkills(appRoot, directory string, authoring fs.FS, project bool, rename func(string, string) error) (_ string, err error) {
 	const marker = ".caelis-bot-bundled-skill"
 	// Check both destinations before publishing either guide. The private
 	// bot-core predates ownership markers. The new entry has no legacy path.
 	names := []string{"bot-core", visualSkill}
 	targets := []string{filepath.Join(appRoot, directory), filepath.Join(appRoot, visualSkill)}
+	existing := make([]bool, len(targets))
 	for i, target := range targets {
 		info, err := os.Lstat(target)
 		if os.IsNotExist(err) {
@@ -66,6 +68,7 @@ func installSkills(appRoot, directory string, authoring fs.FS, project bool) (st
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("Bot Skill destination must be a real directory")
 		}
+		existing[i] = true
 		if project || names[i] == visualSkill {
 			file, err := os.Lstat(filepath.Join(target, marker))
 			if err != nil || !file.Mode().IsRegular() {
@@ -77,7 +80,12 @@ func installSkills(appRoot, directory string, authoring fs.FS, project bool) (st
 	if err != nil {
 		return "", err
 	}
-	defer os.RemoveAll(stage)
+	keepStage := false
+	defer func() {
+		if !keepStage {
+			_ = os.RemoveAll(stage)
+		}
+	}()
 	err = fs.WalkDir(files, "skills", func(name string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -121,16 +129,39 @@ func installSkills(appRoot, directory string, authoring fs.FS, project bool) (st
 			return "", err
 		}
 	}
+	// Register each undo immediately after a successful move. Defers unwind in
+	// reverse order, before stage cleanup, including on a later backup failure.
 	for i, target := range targets {
+		source := filepath.Join(stage, names[i])
 		backup := filepath.Join(stage, ".previous-"+names[i])
-		err := os.Rename(target, backup)
-		if err != nil && !os.IsNotExist(err) {
+		if existing[i] {
+			if err := rename(target, backup); err != nil {
+				return "", err
+			}
+		}
+		published := false
+		defer func() {
+			if err == nil {
+				return
+			}
+			// Move the new tree back even when this target had no predecessor.
+			// Never overwrite it if that move fails. Preserve the recovery directory.
+			var rollback error
+			if published {
+				rollback = rename(target, source)
+			}
+			if rollback == nil && existing[i] {
+				rollback = rename(backup, target)
+			}
+			if rollback != nil {
+				keepStage = true
+				err = errors.Join(err, fmt.Errorf("restore %s (retained stage %s): %w", names[i], stage, rollback))
+			}
+		}()
+		if err := rename(source, target); err != nil {
 			return "", err
 		}
-		if err := os.Rename(filepath.Join(stage, names[i]), target); err != nil {
-			_ = os.Rename(backup, target)
-			return "", err
-		}
+		published = true
 	}
 	return filepath.Join(targets[0], "SKILL.md"), nil
 }
@@ -217,5 +248,5 @@ func InstallProject(notebook string, authoring fs.FS) (string, error) {
 			return "", fmt.Errorf("Notebook Skill directory must be a real directory")
 		}
 	}
-	return installSkills(dir, "caelis-bot-core", authoring, true)
+	return installSkills(dir, "caelis-bot-core", authoring, true, os.Rename)
 }

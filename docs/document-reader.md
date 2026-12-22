@@ -29,7 +29,9 @@ Use `[![Title](preview.png)](report.html)` in chat or Worker replies. Each
 citation must independently resolve to a handle in that message. The cover
 uses only the thumbnail of the linked image. Missing, unavailable and remote
 images fall back to a file icon. Plain links and standalone files work too.
-The title comes from the label or filename. No document read or browser
+The card shows one title from the label or filename. Click anywhere on the
+card or press Enter or Space to open it on desktop or download it on Web.
+Right-click on desktop for file actions. No document read or browser
 launch is needed to display it. The Web download route returns an attachment
 with an opaque ID. See [architecture](architecture.md) for desktop launch checks.
 

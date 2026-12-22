@@ -2,11 +2,13 @@ package botskills
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -406,5 +408,88 @@ func TestVisualizationCollisionPreservesBothSkills(t *testing.T) {
 		if body, err := os.ReadFile(path); err != nil || string(body) != "previous" {
 			t.Fatal("modified prior skill", err)
 		}
+	}
+}
+
+func TestInstallSkillsRollback(t *testing.T) {
+	const core = "caelis-bot-core"
+	for _, tc := range []struct {
+		name         string
+		previous     []string
+		fail         string
+		rollbackFail string
+	}{
+		{"first backup", []string{core, visualSkill}, core + "-backup", ""},
+		{"first publish", []string{core, visualSkill}, "bot-core", ""},
+		{"second backup", []string{core, visualSkill}, visualSkill + "-backup", ""},
+		{"second publish", []string{core, visualSkill}, visualSkill, ""},
+		{"first is new", []string{visualSkill}, visualSkill + "-backup", ""},
+		{"second is new", []string{core}, visualSkill, ""},
+		{"both new", nil, visualSkill, ""},
+		{"cannot restore second backup", []string{core, visualSkill}, visualSkill, ".previous-" + visualSkill},
+		{"cannot move new core back", []string{core, visualSkill}, visualSkill, core},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range tc.previous {
+				dir := filepath.Join(root, name)
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, ".caelis-bot-bundled-skill"), []byte("old "+name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failure, rollback := errors.New("publish failure"), errors.New("restore failure")
+			var failed bool
+			var undo []string
+			rename := func(from, to string) error {
+				name := filepath.Base(from)
+				if failed {
+					undo = append(undo, name)
+					if name == tc.rollbackFail {
+						return rollback
+					}
+				} else {
+					if strings.HasPrefix(filepath.Base(to), ".previous-") {
+						name += "-backup"
+					}
+					if name == tc.fail {
+						failed = true
+						return failure
+					}
+				}
+				return os.Rename(from, to)
+			}
+			_, err := installSkills(root, core, nil, true, rename)
+			if !errors.Is(err, failure) || errors.Is(err, rollback) != (tc.rollbackFail != "") {
+				t.Fatalf("wrong failure %v", err)
+			}
+			if tc.name == "second publish" && !reflect.DeepEqual(undo, []string{".previous-" + visualSkill, core, ".previous-bot-core"}) {
+				t.Fatal("wrong undo order", undo)
+			}
+			stages, _ := filepath.Glob(filepath.Join(root, ".bundle-*"))
+			if tc.rollbackFail == "" && len(stages) != 0 || tc.rollbackFail != "" && len(stages) != 1 {
+				t.Fatalf("unexpected stages %v", stages)
+			}
+			for _, name := range []string{core, visualSkill} {
+				dir := filepath.Join(root, name)
+				if !slices.Contains(tc.previous, name) {
+					if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+						t.Fatal("left new skill", name, err)
+					}
+					continue
+				}
+				if tc.rollbackFail == name || tc.rollbackFail == ".previous-"+name {
+					dir = filepath.Join(stages[0], ".previous-"+name)
+					if name == core {
+						dir = filepath.Join(stages[0], ".previous-bot-core")
+					}
+				}
+				if got, err := os.ReadFile(filepath.Join(dir, ".caelis-bot-bundled-skill")); err != nil || string(got) != "old "+name {
+					t.Fatal("lost original", name, err)
+				}
+			}
+		})
 	}
 }

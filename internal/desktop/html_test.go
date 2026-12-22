@@ -88,7 +88,10 @@ func TestHTMLAttachmentUsesRetainedBytes(t *testing.T) {
 	backend.ConfigureWorkerInputs(b, store)
 	b.ConfigureUploadArtifactCopies(workerfiles.OpenOutputs(filepath.Join(root, "copies")))
 	var calls int
+	var copied string
 	s := &Service{
+		copyText:            func(text string) bool { copied = text; return true },
+		resolveArtifact:     func(id string) (string, error) { return backend.ResolveRemoteArtifact(b, id) },
 		resolveArtifactCopy: func(id string) (api.TaskFileCopy, error) { return backend.ResolveRemoteArtifactCopy(b, id) },
 		openHTMLFile: func(p string) error {
 			calls++
@@ -98,6 +101,9 @@ func TestHTMLAttachmentUsesRetainedBytes(t *testing.T) {
 			}
 			return nil
 		},
+	}
+	if err := s.CopyArtifactContent(refs[0].ID); err != nil || copied != "<p>original</p>" || calls != 0 {
+		t.Fatal("copy HTML source without launching a browser", err)
 	}
 	if err := s.OpenHTMLDocument(refs[0].ID); err != nil || calls != 1 {
 		t.Fatal("attachment open", err)

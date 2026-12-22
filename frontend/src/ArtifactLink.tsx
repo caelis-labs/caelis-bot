@@ -1,6 +1,4 @@
 import {FileHtmlIcon} from '@phosphor-icons/react/dist/csr/FileHtml';
-import {ArrowUpRightIcon} from '@phosphor-icons/react/dist/csr/ArrowUpRight';
-import {DownloadSimpleIcon} from '@phosphor-icons/react/dist/csr/DownloadSimple';
 import {useImageURL} from './MediaMessage';
 import {isWebSurface} from './transport';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
@@ -40,12 +38,13 @@ export function ArtifactLink({ file, attachment = false, label, previewID }: { f
  const inline = label !== undefined;
  const html=isHTMLDocument(name);
  const card=html&&!attachment;
- const isText = !local && textFile(name) && !(html&&web);
+ // Desktop copies the bounded source directly. Web copy requires a Reader preview.
+ const canCopyContent = !local && textFile(name) && !(html&&web);
  const readable=html||canPreview(name)&&!(local&&/\.a2ui$/i.test(name));
  const external=canOpenExternally(name);
  const [excerpt,setExcerpt]=useState('');
  useEffect(()=>{
-  if(!attachment||html||!isText||!file.id||!trigger.current)return;
+  if(!attachment||html||!canCopyContent||!file.id||!trigger.current)return;
   let active=true;
   const observer=new IntersectionObserver(entries=>{
    if(!entries.some(entry=>entry.isIntersecting))return;
@@ -54,7 +53,7 @@ export function ArtifactLink({ file, attachment = false, label, previewID }: { f
   });
   observer.observe(trigger.current);
   return()=>{active=false;observer.disconnect();};
- },[attachment,file.id,isText,html]);
+ },[attachment,file.id,canCopyContent,html]);
  const attachmentLabel=<AttachmentPreview name={name} summary={excerpt}/>;
  const feedbackId=useId();
  const attempt=useRef(0);
@@ -88,17 +87,13 @@ export function ArtifactLink({ file, attachment = false, label, previewID }: { f
   if(attachment)return <span className="sent-file" role="img" aria-label={name}>{attachmentLabel}</span>;
   return <span>{name}</span>;
  }
- const ActionIcon=web?DownloadSimpleIcon:ArrowUpRightIcon;
  return <span className={card?'artifact-item html-file':inline?'artifact-inline':'artifact-item'}>
-  {card?<><PageCover key={previewID} id={previewID}/>
-   <span className="html-info">
-    <strong>{label||name}</strong>
-    {label&&label!==name&&<small>{name}</small>}
-    {available?<button type="button" className={inline?'message-link':'artifact-link'} ref={trigger}
-     aria-describedby={failure?feedbackId:undefined} onClick={view} {...menuTrigger}>
-     <ActionIcon size={14} aria-hidden="true"/>{t(web?'chat.htmlDownload':'chat.htmlOpen')}
-    </button>:<small>{t('chat.artifactUnavailable')}</small>}
-   </span></>:<button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'}
+  {card?<button type="button" className="html-card" ref={trigger} disabled={!available}
+   aria-description={available?t(web?'chat.htmlDownload':'chat.htmlOpen'):t('chat.artifactUnavailable')}
+   aria-describedby={failure?feedbackId:undefined} onClick={view} {...menuTrigger}>
+   <PageCover key={previewID} id={previewID}/>
+   <strong>{label||name}</strong>
+  </button>:<button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'}
    aria-describedby={failure?feedbackId:undefined}
    title={inline?name:undefined} aria-label={attachment?name:undefined} aria-description={attachment&&excerpt?excerpt:undefined}
    onClick={readable?view:external&&!web?open:save} {...menuTrigger}>
@@ -113,7 +108,7 @@ export function ArtifactLink({ file, attachment = false, label, previewID }: { f
    ...(!web?[{label:t(navigator.platform.startsWith('Mac')?'chat.revealInFinder':'chat.revealFile'),run:reveal},
     {label:t('chat.copyArtifactPath'),run:()=>action(local?'CopyLocalChatFilePath':'CopyArtifactPath')}]:[]),
    {label:t('chat.saveArtifactAs'),run:save},
-   ...(isText?[{label:t('chat.copyArtifactContent'),run:()=>action('CopyArtifactContent')}]:[]),
+   ...(canCopyContent?[{label:t('chat.copyArtifactContent'),run:()=>action('CopyArtifactContent')}]:[]),
    ...(file.id.startsWith('task-file:')&&!fetching?[{label:t('chat.workerFileRefresh'),run:refresh}]:[]),
   ]}/>}
  </span>;
