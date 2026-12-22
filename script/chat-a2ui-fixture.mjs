@@ -40,7 +40,7 @@ window.fixtureA2ui = async () => {
   const receiving = status === 'inProgress';
   const item = {id, turnKey:id, kind:'assistant', text, status, artifacts:[]};
   const user = {id:'a2ui-user-literal', turnKey:id, kind:'user', text:second, status:'completed', artifacts:[]};
-  const items = screenshot.startsWith('exam') ? [item] : [user,item];
+  const items = screenshot.startsWith('exam') || screenshot === 'everyday' ? [item] : [user,item];
   Object.assign(snapshot,{items, currentTurn:receiving?id:'', activity:null, phase:receiving?'working':'completed',canInterrupt:receiving,canSend:!receiving});
   revision++;
  };
@@ -60,6 +60,22 @@ window.fixtureA2ui = async () => {
   input.dispatchEvent(new Event('input', {bubbles:true, composed:true}));
  };
  try {
+  if (screenshot === 'everyday') {
+   const progress = wrap('root = Status([["done","单元测试"],["running","构建应用"],["pending","提交审核"]])');
+   write(progress.slice(0,progress.indexOf('["running"')), 'inProgress');
+   await wait('first complete row', () => row()?.querySelectorAll('.a2ui-status > div').length === 1);
+   checks.push('live Status row');
+   write([progress,wrap('root = Metrics([["通过率","100%"],["用时","42 秒"],["剩余额度","32%"]])'),
+    wrap('root = Table(["平台","版本"],[["macOS","1.2"],["Windows","1.1"]])'),
+    wrap('root = Details("测试范围","仅包含本地单元测试。")'),'[查看发布计划](plan.html)'].join('\n\n'),'completed');
+   snapshot.items[0].links=[{destination:'plan.html',file:{id:'plan',name:'plan.html'}}];
+   await wait('four cards and file',()=>cards().length===4 && row().querySelector('.html-file button'));
+   row().querySelector('.a2ui-disclosure button').click();
+   await wait('open Details',()=>row().innerText.includes('仅包含本地单元测试'));
+   if (row().scrollWidth > row().clientWidth+1 || sendCount !== callsBefore) throw Error('overflow or send');
+   window.fixtureExpected={ok:true,checks:[...checks,'four cards and HTML handoff'],viewport:innerWidth};
+   return;
+  }
   const scenes = ${JSON.stringify({comparison, collection, draft})};
   const samples = Object.fromEntries(Object.entries(scenes).map(([name, body]) => [name, wrap(body)]));
   if (!screenshot.startsWith('exam')) {

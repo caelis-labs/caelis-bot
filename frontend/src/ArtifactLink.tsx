@@ -1,7 +1,11 @@
+import {FileHtmlIcon} from '@phosphor-icons/react/dist/csr/FileHtml';
+import {ArrowUpRightIcon} from '@phosphor-icons/react/dist/csr/ArrowUpRight';
+import {DownloadSimpleIcon} from '@phosphor-icons/react/dist/csr/DownloadSimple';
+import {useImageURL} from './MediaMessage';
 import {isWebSurface} from './transport';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChatActionMenu, useChatMenu } from './ChatActionMenu';
-import {canPreview,canOpenExternally,documentAction} from './document-format';
+import {isHTMLDocument,canPreview,canOpenExternally,documentAction} from './document-format';
 import { isLocalChatFile } from './message-url';
 import { backend, desktop } from './desktop';
 import type { Artifact,TaskFileCopy } from './backend/contract';
@@ -14,8 +18,17 @@ const fileLabel = (value: string) => {
  return name.length > 255 || /[\u0000-\u001f\u007f]/.test(name) ? 'artifact' : name;
 };
 
+// Only use an explicitly paired, retained image. Painting the card must
+// never fetch the document, start a browser or resolve a sibling path.
+function PageCover({id}:{id?:string}){
+ const image=useImageURL('media',id??'',true,!!id);
+ return <span className="html-cover" aria-hidden="true">
+  {image.url?<img src={image.url} alt="" onError={image.fail}/>:<FileHtmlIcon size={36} weight="duotone"/>}
+ </span>;
+}
+
 // Callers may pass their shared reporter. File operations always give feedback here.
-export function ArtifactLink({ file, attachment = false, label }: { file: Artifact; report?: (message: string) => void; attachment?: boolean; label?: ReactNode }) {
+export function ArtifactLink({ file, attachment = false, label, previewID }: { file: Artifact; previewID?:string; report?: (message: string) => void; attachment?: boolean; label?: ReactNode }) {
  const { t } = useI18n();
  const trigger = useRef<HTMLButtonElement>(null);
  const {anchor,trigger:menuTrigger,close}=useChatMenu();
@@ -25,12 +38,14 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
  const [copyInfo,setCopyInfo]=useState<TaskFileCopy|null>(null),[fetching,setFetching]=useState(false);
  const name = fileLabel(file.name);
  const inline = label !== undefined;
- const isText = !local && textFile(name);
- const readable=canPreview(name)&&!(local&&/\.a2ui$/i.test(name));
+ const html=isHTMLDocument(name);
+ const card=html&&!attachment;
+ const isText = !local && textFile(name) && !(html&&web);
+ const readable=html||canPreview(name)&&!(local&&/\.a2ui$/i.test(name));
  const external=canOpenExternally(name);
  const [excerpt,setExcerpt]=useState('');
  useEffect(()=>{
-  if(!attachment||!isText||!file.id||!trigger.current)return;
+  if(!attachment||html||!isText||!file.id||!trigger.current)return;
   let active=true;
   const observer=new IntersectionObserver(entries=>{
    if(!entries.some(entry=>entry.isIntersecting))return;
@@ -39,7 +54,7 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
   });
   observer.observe(trigger.current);
   return()=>{active=false;observer.disconnect();};
- },[attachment,file.id,isText]);
+ },[attachment,file.id,isText,html]);
  const attachmentLabel=<AttachmentPreview name={name} summary={excerpt}/>;
  const feedbackId=useId();
  const attempt=useRef(0);
@@ -68,18 +83,27 @@ export function ArtifactLink({ file, attachment = false, label }: { file: Artifa
  const view=()=>action(documentAction(name,web),...(web?[name]:[]));
  const save=()=>local?action('SaveLocalChatFileAs'):action('SaveArtifactAs',name);
  const reveal=()=>local?action('RevealLocalChatFile'):void run(backend('RevealArtifact',file.id));
- if(!available){
+ if(!available&&!card){
   if(inline)return <span className="message-link-unavailable">{label} <small>({t('chat.artifactUnavailable')})</small></span>;
   if(attachment)return <span className="sent-file" role="img" aria-label={name}>{attachmentLabel}</span>;
   return <span>{name}</span>;
  }
- return <span className={inline?'artifact-inline':'artifact-item'}>
-  <button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'}
+ const ActionIcon=web?DownloadSimpleIcon:ArrowUpRightIcon;
+ return <span className={card?'artifact-item html-file':inline?'artifact-inline':'artifact-item'}>
+  {card?<><PageCover key={previewID} id={previewID}/>
+   <span className="html-info">
+    <strong>{label||name}</strong>
+    {label&&label!==name&&<small>{name}</small>}
+    {available?<button type="button" className={inline?'message-link':'artifact-link'} ref={trigger}
+     aria-describedby={failure?feedbackId:undefined} onClick={view} {...menuTrigger}>
+     <ActionIcon size={14} aria-hidden="true"/>{t(web?'chat.htmlDownload':'chat.htmlOpen')}
+    </button>:<small>{t('chat.artifactUnavailable')}</small>}
+   </span></>:<button ref={trigger} type="button" role={inline?'link':undefined} className={inline?'message-link':attachment?'sent-file':'artifact-link'}
    aria-describedby={failure?feedbackId:undefined}
    title={inline?name:undefined} aria-label={attachment?name:undefined} aria-description={attachment&&excerpt?excerpt:undefined}
    onClick={readable?view:external&&!web?open:save} {...menuTrigger}>
    {inline?label:attachment?attachmentLabel:<><span aria-hidden="true">↗</span>{name}</>}
-  </button>
+  </button>}
   {failure?<span className="artifact-feedback">
    <small id={feedbackId} role="status">{t(failure)}</small>
    <button type="button" className="text-action" aria-label={t('common.close')} onClick={dismiss}><XIcon size={14} aria-hidden="true"/></button>

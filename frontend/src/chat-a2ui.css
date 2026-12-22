@@ -914,3 +914,47 @@ button.chat-a2ui-submit:disabled {
 .chat-a2ui-failure { margin-block: .65em; overflow-wrap: anywhere; }
 .chat-a2ui-failure summary { cursor: pointer; }
 .chat-a2ui-failure pre { white-space: pre-wrap; }
+
+/* Everyday cards use the same surface and spacing as the comparison table. */
+.markdown-body .chat-a2ui-surface :is(.a2ui-status, .a2ui-metrics, .a2ui-disclosure[data-compact], .chat-a2ui-table) {
+ box-sizing: border-box;
+ min-width: 0;
+ max-width: 100%;
+ margin: 0;
+ border: 1px solid var(--line);
+ border-radius: var(--radius-sm, 8px);
+ background: var(--caelis-raised);
+ font-size: .94em;
+ line-height: 1.45;
+}
+.a2ui-status > div {
+ display: grid;
+ grid-template-columns: minmax(0, 6.4em) 1fr;
+ align-items: baseline;
+ gap: 8px;
+ padding: 7px 11px;
+}
+.a2ui-status > div + div { border-top: 1px solid var(--line); }
+.a2ui-status [data-state] {
+ justify-self: start;
+ color: var(--muted);
+ font-size: .9em;
+ font-weight: 600;
+ padding: 1px 7px;
+ border-radius: 6px;
+ background: color-mix(in oklab, currentColor 10%, transparent);
+}
+.a2ui-status [data-state=done] { color: var(--caelis-success); }
+.a2ui-status [data-state=running] { color: var(--a2ui-chart-1); }
+.a2ui-status [data-state=blocked] { color: var(--caelis-warning); }
+.a2ui-status [data-state=failed] { color: var(--caelis-error); }
+.a2ui-metrics {
+ display: grid;
+ grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5em), 1fr));
+ gap: 8px 16px;
+ padding: 9px 11px;
+}
+.a2ui-metrics dt { color: var(--muted); font-size: .92em; }
+.a2ui-metrics dd { margin: 0; font-size: 1.24em; font-weight: 600; font-variant-numeric: tabular-nums; }
+.a2ui-disclosure[data-compact] > button { outline-offset: -2px; padding: 8px 11px; color: var(--ink); font-weight: 550; }
+.a2ui-disclosure[data-compact] > div { border: none; padding: 0 11px 9px; white-space: pre-wrap; }

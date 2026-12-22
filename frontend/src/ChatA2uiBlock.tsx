@@ -3,12 +3,14 @@ import {Component, createContext, lazy, Suspense, useContext, useLayoutEffect, u
 import type {ChatA2uiDiagnostic} from './chat-a2ui-compile';
 import {useI18n} from './i18n';
 import {canRenderChatA2ui} from './chat-a2ui-capabilities';
+import {previewRows} from './chat-a2ui-stream';
 import {CardSlot} from './ChatA2uiViewport';
 
 // Native window visibility is independent of a card's position in history.
 export const ChatA2uiMount = createContext(true);
 
 const ExpressSurface = lazy(() => import('./ExpressChatSurface'));
+const StreamingRows = lazy(async () => ({default: (await import('./ExpressChatSurface')).StreamingRows}));
 const Recover = lazy(async () => {
  const {recoverChatText} = await import('./chat-a2ui-recovery');
  return {default: ({body}: {body: string}) => <StaticCard text={recoverChatText(body)}/>};
@@ -67,7 +69,13 @@ class BlockBoundary extends Component<{fallback: ReactNode; children: ReactNode}
 type ContentProps = {source: string; body: string; receiving: boolean; replyKey?: string; authoring?: boolean};
 
 export function ChatA2uiBlock({closed, permitted, ...props}: ContentProps & {closed: boolean; permitted: boolean}) {
- if (!permitted || !closed && props.receiving) return null;
+ if (!permitted) return null;
+ if (!closed && props.receiving) {
+  const prefix = previewRows(props.source);
+  return prefix && canRenderChatA2ui(globalThis) ? <BlockBoundary fallback={null}>
+   <Suspense fallback={null}><StreamingRows prefix={prefix}/></Suspense>
+  </BlockBoundary> : null;
+ }
  if (!closed) return props.authoring ? <A2uiFailure authoring source={props.source}/> : null;
  return <ChatA2uiSlot key={props.source}><ChatA2uiContent {...props}/></ChatA2uiSlot>;
 }

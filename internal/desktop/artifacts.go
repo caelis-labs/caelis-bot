@@ -161,10 +161,7 @@ func readArtifactFile(f *os.File, limit int64, partial bool) (ArtifactPreview, e
 	if partial && limit == artifactPreviewLimit {
 		switch kind := documentKind(f.Name()); kind {
 		case "html":
-			if info.Size() > documentLimit {
-				return ArtifactPreview{Kind: kind, Size: info.Size(), Truncated: true}, nil
-			}
-			limit = documentLimit
+			return ArtifactPreview{}, errLocalChatFile
 		case "image", "pdf":
 			return previewMedia(f, kind, info.Size())
 		case "docx", "xlsx", "pptx":
@@ -182,9 +179,6 @@ func readArtifactFile(f *os.File, limit int64, partial bool) (ArtifactPreview, e
 	if truncated {
 		if !partial {
 			return ArtifactPreview{}, errors.New("文件过大，无法复制全文")
-		}
-		if limit == documentLimit {
-			return ArtifactPreview{Kind: "html", Size: info.Size(), Truncated: true}, nil
 		}
 		data = data[:limit]
 	}

@@ -22,6 +22,9 @@ import (
 
 const CitationPrefix = "chat-citation-"
 
+// A linked screenshot is a single delivery in the text-only projection.
+// Keep its title instead of leaking the outer document path.
+var linkedImage = regexp.MustCompile(`\[!\[([^\]\n]*)\]\((?:<[^>\n]+>|[^)\n]+)\)\]\((<[^>\n]+>|[^)\n]+)\)`)
 var artifactLink = regexp.MustCompile(`\[([^\]\n]+)\]\(([^)\n]+)\)`)
 
 // The adapter owns the durable handle map. Only Codex also binds temporary
@@ -107,6 +110,13 @@ func (s Projector) Project(view *api.Item) {
 	view.ChatText = view.Text
 	// Keep the established text-only projection for the channels. Only the
 	// parsed links admitted above participate in this compatibility path.
+	view.Text = linkedImage.ReplaceAllStringFunc(view.Text, func(match string) string {
+		parts := linkedImage.FindStringSubmatch(match)
+		if destinations[strings.Trim(parts[2], "<>")] {
+			return parts[1]
+		}
+		return match
+	})
 	view.Text = artifactLink.ReplaceAllStringFunc(view.Text, func(match string) string {
 		parts := artifactLink.FindStringSubmatch(match)
 		if destinations[strings.Trim(parts[2], "<>")] {

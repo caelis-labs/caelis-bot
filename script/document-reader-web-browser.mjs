@@ -18,25 +18,16 @@ async (page,code)=>{
   await page.keyboard.press('Escape');
   await page.locator('dialog[open]').waitFor({state:'detached'});
  };
- await open('REPORT.html');
- const report=dialog.frameLocator('iframe');
- await report.locator('footer').waitFor();
- check((await report.locator('footer').textContent()).includes('366'),'missing tail');
- for(const width of [1280,480]){
-  await page.setViewportSize({width,height:860});
-  check(await dialog.evaluate(el=>el.scrollWidth<=el.clientWidth+1),'dialog overflow');
-  await page.screenshot({path:out+'/web-'+width+'.png',animations:'disabled'});
+ for (const name of ['REPORT.html','interactive.htm']) {
+  const download = page.waitForEvent('download');
+  await page.locator('.html-file').filter({hasText:name}).getByRole('button').click();
+  const file=await download;
+  check(file.suggestedFilename()===name&&await file.failure()===null,'wrong download');
+  const chunks=[];
+  for await(const chunk of await file.createReadStream())chunks.push(chunk);
+  check(Buffer.concat(chunks).toString().includes('window.executed=true'),'wrong document bytes');
+  check(!await dialog.count()&&!await page.locator('iframe').count(),'embedded HTML');
  }
- check(!await dialog.locator('.reader-bar,.reader-source').count(),'HTML toolbar');
- await close();
- await open('interactive.htm');
- await report.getByText('Bravo',{exact:true}).click();
- await report.locator('dialog[open]').waitFor();
- check(await report.locator('dialog p').textContent()==='Bravo','inline handler');
- await report.getByText('Close',{exact:true}).click();
- await report.locator('dialog[open]').waitFor({state:'hidden'});
- await dialog.getByRole('heading').first().click();
- await close();
  await open('rows.csv');
  check(await dialog.locator('tbody tr').count()===3,'table rows');
  await close();
@@ -46,6 +37,6 @@ async (page,code)=>{
  await open('trend.png');
  await dialog.locator('img').evaluate(el=>el.decode());
  await close();
- check(!errors.length&&reads.length===5&&reads.every(code=>code===200),JSON.stringify({errors,reads}));
+ check(!errors.length&&reads.length===3&&reads.every(code=>code===200),JSON.stringify({errors,reads}));
  return {engine,reads,errors};
 }

@@ -182,6 +182,19 @@ literal text or table rows from unconditional layouts. Otherwise they drop the
 slot. Only the authoring preview exposes source and validation diagnostics.
 Text channels display a short unavailable-card label.
 
+The Notebook rules carry four everyday Express examples. During a reply, a
+standalone literal Status, Metrics or Table can show up to 12 complete rows
+from a prefix of up to 16,384 UTF-16 units. Each preview uses a disposable SDK
+stream with synthetic closing delimiters, without modifying the transcript.
+Details and richer expressions wait for the closed block. The final source is
+compiled independently. An interrupted open block loses its preview.
+After the build, set `A2UI_PLAYWRIGHT_MODULE` to a local Playwright entry file
+and run `node script/chat-a2ui-everyday-browser.mjs` with Chromium and WebKit
+installed. It exercises the compiled chat surfaces, Worker file links and
+thumbnail fallback with a synthetic bridge. See [document reader](document-reader.md)
+for authenticated Web downloads. For the native fixture run
+`BOT_PREVIEW_FIXTURE=a2ui BOT_PREVIEW_A2UI_CASE=everyday BOT_PREVIEW_AUTO_CAPTURE=1 BOT_PREVIEW_WIDTH=390 BOT_PREVIEW_HEIGHT=740 bash script/build_and_run.sh --chat-preview`.
+
 The desktop chat fusion browser fixture uses the built React frontend and an
 isolated loopback transport to the Go chat service. Build with
 `GOWORK=off go build -tags webfixture ./cmd/web-fixture` and run the fixture with
@@ -208,7 +221,7 @@ and desktop restore. It holds original reads and follow-up receipts across
 tab changes and saves synthetic dense-strip and menu screenshots to `output/playwright/worker-tabs`. To check a native macOS window,
 run `BOT_PREVIEW_FIXTURE=worker-tabs BOT_PREVIEW_SURFACE=context BOT_PREVIEW_WIDTH=1150 BOT_PREVIEW_AUTO_CAPTURE=1 bash script/build_and_run.sh --chat-preview`.
 
-For file authoring, open the installed `app-skills/bot-core/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. The UTF-8 source limit is 256 KiB, including inline image data. The browser loads author-specified HTTP(S) images and resolves relative paths against the page when hosted. For `file:` previews, use **Choose companion images** for relative filenames. When the network is unavailable and the browser has no cached copy, remote images show their description or the unavailable placeholder. Chat resolves retained image attachments and generated media through their existing host handles. A filesystem path on its own grants no access. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
+For file authoring, open the installed `app-skills/caelis-visualization/assets/a2ui-preview.html` locally and choose a UTF-8 `.a2ui` draft. Inspect diagnostics or exercise the controls, edit the draft and select it again. The page uses the production chat compiler and catalog, runs offline without Node.js or Python, and keeps preview actions local. The UTF-8 source limit is 256 KiB, including inline image data. The browser loads author-specified HTTP(S) images and resolves relative paths against the page when hosted. For `file:` previews, use **Choose companion images** for relative filenames. When the network is unavailable and the browser has no cached copy, remote images show their description or the unavailable placeholder. Chat resolves retained image attachments and generated media through their existing host handles. A filesystem path on its own grants no access. For automated JSON diagnostics, use the optional Node.js 24+ checker: `node frontend/dist/a2ui-authoring/a2ui-check.mjs FILE.a2ui [--preview NEW.html]` after the frontend build. The packaged desktop installs this checker alongside the preview.
 
 The checker uses the same pinned Express parser and strict v1.0 processor as chat.
 The Bot catalog defines `compare` (required `op`, optional operands) and
@@ -268,7 +281,7 @@ Jump timing includes the wait for a rendered target and one animation frame.
 Timing depends on host load. Synthetic wheel events and scroll offsets exercise
 the production layout. Native gestures and WKWebView need separate verification.
 
-The catalog drives compilation, rendering and the bundled bot-core reference.
+The catalog drives compilation, rendering and the bundled `caelis-visualization` references.
 After updating it, run `node script/generate-chat-a2ui-reference.mjs` using the
 pinned Node toolchain. `make check` verifies the generated reference and tests
 the A2UI Markdown and interaction contract. For native Mac panel coverage, run

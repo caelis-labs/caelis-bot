@@ -279,7 +279,27 @@ export function parseChatSurface(body: string): Result {
 export function inspectChatSurface(body: string, visit?: (message: CreateSurfaceMessage, surface: SurfaceModel) => void): Result {
  const parsed = parseChatSurface(body);
  if (!parsed.message) return parsed;
- const create = parsed.message;
+ return inspectMessage(body, parsed.message, visit);
+}
+
+export function streamChatRows(prefix: string) {
+ if (!prefix) return;
+ const body = prefix + '])';
+ if (sourceIssue(body)) return;
+ try {
+  const stream = parser.openStream({wrapped: false});
+  const parts = [...stream.feed(prefix), ...stream.feed('])'), ...stream.close()];
+  const [part] = parts;
+  if (parts.length !== 1 || part.type !== 'a2ui' || part.a2ui.length !== 1) return;
+  const [message] = part.a2ui;
+  if (message.version !== '1.0' || !('createSurface' in message)) return;
+  const {components, dataModel} = message.createSurface;
+  if (dataModel || components?.length !== 1 || !['Table','Status','Metrics'].includes(components[0].component)) return;
+  return inspectMessage(body, message).message;
+ } catch { return; }
+}
+
+function inspectMessage(body: string, create: CreateSurfaceMessage, visit?: (message: CreateSurfaceMessage, surface: SurfaceModel) => void): Result {
  const opening = create.createSurface;
  const components = opening.components!;
  const initial = dataIssue(opening.dataModel, 'dataModel') ?? valueIssue(opening.dataModel, 'dataModel');

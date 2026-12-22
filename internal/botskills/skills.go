@@ -16,7 +16,9 @@ import (
 //go:embed skills
 var files embed.FS
 
-// Install replaces the host-managed core skill directory. Other entries
+const visualSkill = "caelis-visualization"
+
+// Install replaces the host-managed skills. Other entries
 // under app-skills, Notebook, plugin packages, and custom skills are untouched.
 func Install(root string) (string, error) {
 	return InstallWithAuthoring(root, nil)
@@ -31,7 +33,7 @@ func InstallWithAuthoring(root string, authoring fs.FS) (string, error) {
 	if err != nil || !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 		return "", fmt.Errorf("app-skills must be a real directory")
 	}
-	installed, err := installCoreSkill(appRoot, "bot-core", authoring, false)
+	installed, err := installSkills(appRoot, "bot-core", authoring, false)
 	if err != nil {
 		return "", err
 	}
@@ -47,20 +49,28 @@ func InstallWithAuthoring(root string, authoring fs.FS) (string, error) {
 	return installed, nil
 }
 
-func installCoreSkill(appRoot, directory string, authoring fs.FS, project bool) (string, error) {
-	target := filepath.Join(appRoot, directory)
+func installSkills(appRoot, directory string, authoring fs.FS, project bool) (string, error) {
 	const marker = ".caelis-bot-bundled-skill"
-	info, err := os.Lstat(target)
-	if err != nil && !os.IsNotExist(err) {
-		return "", err
-	}
-	if info != nil && project {
+	// Check both destinations before publishing either guide. The private
+	// bot-core predates ownership markers. The new entry has no legacy path.
+	names := []string{"bot-core", visualSkill}
+	targets := []string{filepath.Join(appRoot, directory), filepath.Join(appRoot, visualSkill)}
+	for i, target := range targets {
+		info, err := os.Lstat(target)
+		if os.IsNotExist(err) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
 		if !info.IsDir() || info.Mode()&os.ModeSymlink != 0 {
 			return "", fmt.Errorf("Bot Skill destination must be a real directory")
 		}
-		file, err := os.Lstat(filepath.Join(target, marker))
-		if err != nil || !file.Mode().IsRegular() {
-			return "", fmt.Errorf("Bot Skill destination contains a user-managed Skill")
+		if project || names[i] == visualSkill {
+			file, err := os.Lstat(filepath.Join(target, marker))
+			if err != nil || !file.Mode().IsRegular() {
+				return "", fmt.Errorf("Bot Skill destination contains a user-managed Skill")
+			}
 		}
 	}
 	stage, err := os.MkdirTemp(appRoot, ".bundle-*")
@@ -90,7 +100,7 @@ func installCoreSkill(appRoot, directory string, authoring fs.FS, project bool) 
 			if err != nil {
 				return "", err
 			}
-			if err := installFile(filepath.Join(stage, "bot-core", "assets", name), body); err != nil {
+			if err := installFile(filepath.Join(stage, visualSkill, "assets", name), body); err != nil {
 				return "", err
 			}
 		}
@@ -106,25 +116,23 @@ func installCoreSkill(appRoot, directory string, authoring fs.FS, project bool) 
 	if err := installFile(filepath.Join(stage, "bot-core", "assets", "plugin-catalog.json"), body); err != nil {
 		return "", err
 	}
-	bundled := filepath.Join(stage, "bot-core")
-	if project {
-		if err := installFile(filepath.Join(bundled, marker), []byte("Caelis Bot bundled skill\n")); err != nil {
+	for _, name := range names {
+		if err := installFile(filepath.Join(stage, name, marker), []byte("Caelis Bot bundled skill\n")); err != nil {
 			return "", err
 		}
 	}
-	backup := filepath.Join(stage, ".previous-bot-core")
-	if info != nil {
-		if err := os.Rename(target, backup); err != nil {
+	for i, target := range targets {
+		backup := filepath.Join(stage, ".previous-"+names[i])
+		err := os.Rename(target, backup)
+		if err != nil && !os.IsNotExist(err) {
 			return "", err
 		}
-	}
-	if err := os.Rename(bundled, target); err != nil {
-		if info != nil {
+		if err := os.Rename(filepath.Join(stage, names[i]), target); err != nil {
 			_ = os.Rename(backup, target)
+			return "", err
 		}
-		return "", err
 	}
-	return filepath.Join(target, "SKILL.md"), nil
+	return filepath.Join(targets[0], "SKILL.md"), nil
 }
 
 func installFile(path string, body []byte) error {
@@ -153,16 +161,25 @@ func installFile(path string, body []byte) error {
 	return nil
 }
 
-// Instructions exposes bot-core metadata to clients without native discovery.
+// Instructions exposes bundled metadata to clients without native discovery.
 // skillFile is the installed SKILL.md returned by the installer. Its parent
 // directory may have a different name from the Skill's frontmatter identity.
 func Instructions(skillFile string) string {
-	body, err := files.ReadFile("skills/bot-core/SKILL.md")
-	if err != nil {
-		panic(err)
+	var guide strings.Builder
+	guide.WriteString("\n## Skills\n\nSkills provide instructions in SKILL.md files. Read a skill's file when its description applies, then follow linked references only as needed. Resolve relative references from that skill's directory.\n\n")
+	for _, id := range []string{"bot-core", visualSkill} {
+		body, err := files.ReadFile("skills/" + id + "/SKILL.md")
+		if err != nil {
+			panic(err)
+		}
+		name, description := metadata(string(body))
+		path := skillFile
+		if id == visualSkill {
+			path = filepath.Join(filepath.Dir(filepath.Dir(skillFile)), id, "SKILL.md")
+		}
+		fmt.Fprintf(&guide, "- %s: %s (file: %s)\n", name, description, path)
 	}
-	name, description := metadata(string(body))
-	return fmt.Sprintf("\n## Skills\n\nSkills provide instructions in SKILL.md files. Read a skill's file when its description applies, then follow linked references only as needed. Resolve relative references from that skill's directory.\n\n- %s: %s (file: %s)\n", name, description, skillFile)
+	return guide.String()
 }
 
 // The bundled frontmatter deliberately uses simple single-line scalar values.
@@ -200,5 +217,5 @@ func InstallProject(notebook string, authoring fs.FS) (string, error) {
 			return "", fmt.Errorf("Notebook Skill directory must be a real directory")
 		}
 	}
-	return installCoreSkill(dir, "caelis-bot-core", authoring, true)
+	return installSkills(dir, "caelis-bot-core", authoring, true)
 }

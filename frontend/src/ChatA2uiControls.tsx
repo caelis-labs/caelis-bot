@@ -5,7 +5,7 @@ import {type ResolvedChildRef} from '@a2ui/web_core';
 import {CheckBoxApi, ChoicePickerApi, DividerApi, SliderApi, TabsApi, TextFieldApi} from '@a2ui/web_core/catalogs/basic/v1';
 import {chatQuiz, chatFlashcard, correct} from './chat-a2ui-study';
 import './chat-a2ui-prototype.css';
-import {chatToolbar, chatSetting, chatDisclosure, chatCodeBlock} from './chat-a2ui-catalog';
+import {type StatusState, chatStatus, chatMetrics, chatDetails, chatToolbar, chatSetting, chatDisclosure, chatCodeBlock} from './chat-a2ui-catalog';
 import {chatBarChart, chatButton, chatCard, chatCell, chatColumn, chatFlowChart, chatForm, chatGrid, chatLineChart, chatList, chatPieChart, chatRow, chatShow, chatTable, chatText, chatTimeline} from './chat-a2ui-catalog';
 import {ChatBarChartView, ChatLineChartView, ChatPieChartView} from './ChatA2uiCharts';
 import {ChatA2uiFlow} from './ChatA2uiFlow';
@@ -197,14 +197,36 @@ const setting = createComponentImplementation(chatSetting, ({props, buildChild})
   {buildChild(props.child)}
  </div>);
 
-const disclosure = createComponentImplementation(chatDisclosure, ({props, context, buildChild}) => {
- const [open, setOpen] = useControlValue<number>(context, props.open ? 1 : 0);
- const id = useId();
- return <div className="a2ui-disclosure">
-  <button type="button" aria-expanded={!!open} aria-controls={id} onClick={() => setOpen(open ? 0 : 1)}>{props.title}</button>
-  <div hidden={!open} id={id}>{buildChild(props.child)}</div>
+const status = createComponentImplementation(chatStatus, ({props}) => {
+ const {t} = useI18n();
+ return <div className="a2ui-status" role="list">
+  {props.rows.map(([state, label], i) => <div key={i} role="listitem">
+   <span data-state={state}>{t(`chat.a2uiStatus.${state as StatusState}`)}</span>
+   <span>{label}</span>
+  </div>)}
  </div>;
 });
+
+const metrics = createComponentImplementation(chatMetrics, ({props}) =>
+ <dl className="a2ui-metrics">
+  {props.rows.map(([label, value], i) => <div key={i}><dt>{label}</dt><dd>{value}</dd></div>)}
+ </dl>);
+
+function Disclosure({title, context, initial, children, compact}: {
+ title: string; context: Parameters<typeof useControlValue>[0]; initial?: boolean; children: ReactNode; compact?: boolean;
+}) {
+ const [open, setOpen] = useControlValue<number>(context, initial ? 1 : 0);
+ const id = useId();
+ return <div className="a2ui-disclosure" data-compact={compact || undefined}>
+  <button type="button" aria-expanded={!!open} aria-controls={id} onClick={() => setOpen(open ? 0 : 1)}>{title}</button>
+  <div hidden={!open} id={id}>{children}</div>
+ </div>;
+}
+
+const disclosure = createComponentImplementation(chatDisclosure, ({props, context, buildChild}) =>
+ <Disclosure title={props.title} context={context} initial={props.open}>{buildChild(props.child)}</Disclosure>);
+const details = createComponentImplementation(chatDetails, ({props, context}) =>
+ <Disclosure title={props.title} context={context} compact>{props.body}</Disclosure>);
 
 const codeBlock = createComponentImplementation(chatCodeBlock, ({props}) =>
  <pre className="a2ui-code"><code>{props.code}</code></pre>);
@@ -334,4 +356,4 @@ const slider = createComponentImplementation(SliderApi, ({props}) => {
  </div>;
 });
 
-export const chatControls = [quiz, flashcard, toolbar, setting, disclosure, codeBlock, chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, table, timeline, flowChart, lineChart, barChart, pieChart];
+export const chatControls = [quiz, flashcard, toolbar, setting, disclosure, codeBlock, chatImageView, chatIconView, text, row, column, list, card, divider, tabs, textField, checkBox, choice, slider, form, button, grid, cell, show, status, metrics, details, table, timeline, flowChart, lineChart, barChart, pieChart];

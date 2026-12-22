@@ -4,6 +4,7 @@ import Markdown, {type ExtraProps, type Options} from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { CheckIcon } from './SettingsIcons';
 import { backend, desktop } from './desktop';
+import {isHTMLDocument} from './document-format';
 import { cleanMediaLabel, messageURL } from './message-url';
 import { useI18n } from './i18n';
 import { useStreamingText } from './use-streaming-text';
@@ -121,7 +122,17 @@ function MarkdownParagraph({node,children}: React.ComponentProps<'p'> & ExtraPro
  return <p>{children}</p>;
 }
 
-function MarkdownAnchor({href,children}:React.ComponentProps<'a'>) {
+function MarkdownAnchor({href,children,node}:React.ComponentProps<'a'> & ExtraProps) {
+ const {links}=useContext(MarkdownChunkContext);
+ const target=linkTargetOf(href,links);
+ if(target&&isHTMLDocument(target.file.name)){
+  // [![Title](screenshot.png)](prototype.html) binds two existing citations.
+  const child=node?.children.length===1?node.children[0]:undefined;
+  const img=child?.type==='element'&&child.tagName==='img'?child.properties:undefined;
+  const preview=linkTargetOf(img?.src,links)?.image;
+  const title=cleanMediaLabel(typeof img?.alt==='string'?img.alt:plain(children),target.file.name);
+  return <ArtifactLink key={target.file.id} file={target.file} label={title} previewID={preview?.unavailable?undefined:preview?.id}/>;
+ }
  return <MarkdownLink href={href} label={children}/>;
 }
 

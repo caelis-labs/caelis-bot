@@ -36,11 +36,11 @@ func TestHTMLDocumentClicks(t *testing.T) {
 		t.Fatal("missing handle")
 	}
 	local := item.Links[0].File.ID
-	if _, err := s.PreviewLocalDocument(local); err != nil {
-		t.Fatal(err)
+	if _, err := s.PreviewLocalDocument(local); err == nil {
+		t.Fatal("local HTML remains previewable")
 	}
-	if _, err := s.PreviewWorkerRead(read.ID); err != nil {
-		t.Fatal(err)
+	if _, err := s.PreviewWorkerRead(read.ID); err == nil {
+		t.Fatal("Worker HTML remains previewable")
 	}
 	if len(opened) != 0 {
 		t.Fatal("passive open")

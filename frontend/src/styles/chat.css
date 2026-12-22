@@ -2361,3 +2361,51 @@ dialog.chat-image-viewer[open] {
   color: var(--muted);
   font-size: 12px;
 }
+
+.artifact-item.html-file {
+  display: inline-grid;
+  grid-template-columns: min(38%, 144px) minmax(0, 1fr);
+  align-items: center;
+  gap: 9px 13px;
+  width: 392px;
+  box-sizing: border-box;
+  vertical-align: middle;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--caelis-raised);
+  text-align: start;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.html-cover {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 3 / 2;
+  width: 100%;
+  border-radius: 7px;
+  overflow: hidden;
+  color: var(--caelis-link);
+  background: color-mix(in oklab, currentColor 8%, transparent);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+.html-file .html-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+.html-info { display: grid; justify-items: start; gap: 3px; min-width: 0; color: var(--ink); font-size: 14px; }
+.html-info small { color: var(--muted); font-size: 12px; }
+.html-file .html-info button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 3px;
+  padding: 6px 9px;
+  border-radius: 7px;
+  color: var(--caelis-link);
+  background: color-mix(in oklab, currentColor 9%, transparent);
+  text-decoration: none;
+  font-size: 12px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.html-info button svg { flex: none; }
+.html-file .html-info button:hover { background: color-mix(in oklab, currentColor 16%, transparent); }
+.html-file > :is(.artifact-feedback, .settings-note) { grid-column: 1 / -1; }

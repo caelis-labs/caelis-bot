@@ -12,7 +12,8 @@ import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {readableChatReply, remarkChatA2ui} from '../frontend/src/chat-a2ui-markdown.ts';
 import {recoverChatText} from '../frontend/src/chat-a2ui-recovery.ts';
-import {chatValidation, compileChatSurface, inspectChatSurface} from '../frontend/src/chat-a2ui-compile.ts';
+import {previewRows} from '../frontend/src/chat-a2ui-stream.ts';
+import {streamChatRows, chatValidation, compileChatSurface, inspectChatSurface} from '../frontend/src/chat-a2ui-compile.ts';
 import {chatTurnImages, mediaReference, resolveMediaURL, retainedChatImage, selectedPreviewImage} from '../frontend/src/chat-a2ui-media.ts';
 import {chatCatalog} from '../frontend/src/chat-a2ui-catalog.ts';
 import {projectChannelCard} from '../frontend/src/chat-a2ui-channel.ts';
@@ -89,8 +90,10 @@ test('the examples compile to one v1.0 surface each and are accepted by the pinn
  }
 });
 
-test('bot-core inline and file examples compile and retain useful text on static channels', async () => {
- const guide = readFileSync(new URL('../internal/botskills/skills/bot-core/references/a2ui-chat.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n');
+test('caelis-visualization inline and file examples compile and retain useful text on static channels', async () => {
+ const guide = ['a2ui-chat', 'charts', 'flows', 'interactions'].map(name =>
+  readFileSync(new URL(`../internal/botskills/skills/caelis-visualization/references/${name}.md`, import.meta.url), 'utf8')
+ ).join('\n').replaceAll('\r\n', '\n');
  const examples = [...guide.matchAll(/^```text\n([\s\S]*?)\n```$/gm)];
  const cards = new Map();
  for (const [, example] of examples) {
@@ -1066,4 +1069,47 @@ test('recovery never promotes source, action arguments, unsafe paths or damaged 
   'root = Text("'+ 'x'.repeat(262144) +'")', 'root = Text("'+ 'x'.repeat(1025) +'")',
   '$/__proto__/unsafe = 1\nroot = Text("x")',
  ]) assert.equal(recoverChatText(body), '', body.slice(0, 60));
+});
+
+test('Notebook everyday examples work verbatim in chat and static delivery', () => {
+ const rules = readFileSync(new URL('../internal/botworkspace/personal-agent.md', import.meta.url), 'utf8');
+ const examples = [...rules.matchAll(/^<a2ui>\r?\n.*\r?\n<\/a2ui>\r?$/gm)];
+ assert.deepEqual(examples.map(([example]) => {
+  const [{body}] = render(example).blocks;
+  for (const chinese of [true, false]) assert.ok(projectChannelCard(body, chinese));
+  return compileChatSurface(body).createSurface.components[0].component;
+ }), ['Table', 'Status', 'Metrics', 'Details']);
+ const mixed = 'root = Column([Status([["done","测试"],["running","构建"]]),Metrics([["额度","32%"]]),Details("说明","公开文本 *x* /Users/private")])';
+ assert.match(projectChannelCard(mixed, true), /已完成.*测试[\s\S]+进行中.*构建[\s\S]+额度.*32%[\s\S]+说明[\s\S]+公开文本 \\\*x\\\* …/);
+ assert.match(projectChannelCard(mixed, false), /Done.*测试[\s\S]+In progress.*构建/);
+ for (const invalid of ['Metrics([["x"]])','Metrics([["x",""]])','Status([["fake","x"]])','Status([["done","x","y"]])','Details("x","")']) {
+  assert.equal(compileChatSurface('root = '+invalid), undefined);
+ }
+});
+
+test('only complete literal rows preview at every split, matching the strict final message', () => {
+ for (const [head, rows] of [
+  ['Table(["A","B"],[', ['["a]",12]', '["😀",3]']],
+  ['Table(headers=["A","B"],rows=[', ['["a",1]', '["b",2]']],
+  ['Status([', ['["done","测\\\"试"]', '["running","构建"]']],
+  ['Metrics([', ['["配额","32%"]', '["标签","</a2ui>"]']],
+ ]) {
+  const prefix = '<a2ui>\r\nroot = '+head;
+  const first = prefix+rows[0], last = prefix+rows.join(',\r\n');
+  const source = last+'])\r\n</a2ui>';
+  const final = compileChatSurface(render(source).blocks[0].body);
+  assert.ok(final);
+  const interim = compileChatSurface(first.slice(8)+'])');
+  assert.ok(interim);
+  for (let i = 3; i < source.length; i++) {
+   const part = source.slice(0,i);
+   const [live] = render(part,true).blocks;
+   assert.equal(live.closed, false);
+   assert.deepEqual(streamChatRows(previewRows(live.source)), i < first.length ? undefined : i < last.length ? interim : final, part);
+   assert.equal(render(part,false).blocks[0].body, '');
+  }
+ }
+ for (const body of ['Details("a","b")','Button(Text("send"))','Table(["a"],[[$/value]]','Status([["bad","x"]]','Metrics([["x","a"]'.padEnd(17000)]) {
+  assert.equal(streamChatRows(previewRows('<a2ui>\nroot = '+body)), undefined);
+ }
 });

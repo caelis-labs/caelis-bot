@@ -244,6 +244,8 @@ func TestA2UICardsSerializeOriginalTelegramReply(t *testing.T) {
 		html := f.requests[3].Text
 		if f.publishedReads != 1 || f.requests[3].ParseMode != "HTML" || !strings.Contains(rich, "| 方案 | 路程 | 费用 |") ||
 			!strings.Contains(html, "<b>Card</b>") || !strings.Contains(html, "<pre>方案 | 路程 | 费用") ||
+			!strings.Contains(rich, "**Done** · 报名") || !strings.Contains(rich, "**In progress** · 准备") ||
+			!strings.Contains(html, "32%") || !strings.Contains(html, "自带水杯") ||
 			!strings.Contains(html, "✓ 地铁") || !strings.Contains(html, "<b>Button label</b>") {
 			t.Fatalf("unexpected published card: reads=%d rich=%q html=%q", f.publishedReads, rich, html)
 		}

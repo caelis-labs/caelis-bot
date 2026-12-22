@@ -16,7 +16,7 @@ const checkFeedback=async()=>{
   const method=name.split('.').at(-1);
   if(method==='OpenMessageLink')throw Error('synthetic link failure');
   if(method==='WorkerFileCopy')return {cached:true,fetchedAt:1};
-  if(method==='ArtifactExcerpt')return '<button>test</button>';
+  if(method==='ArtifactExcerpt')pending.push({method});
   if(['OpenHTMLDocument','OpenArtifact','ShowArtifactPreview','RevealArtifact'].includes(method)){
    return new Promise((resolve,reject)=>pending.push({method,args,id:args[0],resolve,reject}));
   }
@@ -30,7 +30,7 @@ const checkFeedback=async()=>{
   return read();
  };
  const row=id=>document.querySelector('[data-message-id="'+id+'"]');
- const feedback=button=>button.parentElement.querySelector('.artifact-feedback');
+ const feedback=button=>(button.closest('.html-file')??button.parentElement).querySelector('.artifact-feedback');
  const click=async(button,method,id)=>{
   button.click();
   await wait(()=>pending.length,'missing '+method);
