@@ -803,7 +803,7 @@ func TestA2UICardsUseOriginalWeixinTextAndQuota(t *testing.T) {
 	// of the real compiler's wall-clock watchdog.
 	assets := fstest.MapFS{"a2ui-channel.js": {Data: []byte(`var A2uiChannel = {projectChannelCard: source => {
  if (source.includes('推荐静音工坊')) return '**推荐静音工坊**';
- if (source.includes('周末工作坊')) return '**周末工作坊**\n\n| 方案 | 路程 | 费用 |\n\n120.50\n\n**时间** · 周六\n\n✓ 地铁\n\n**按钮标签** · 重置路线';
+ if (source.includes('周末工作坊')) return '**周末工作坊**\n\n| 方案 | 路程 | 费用 |\n\n120.50\n\n**时间** · 周六\n\n✓ 地铁\n\n**按钮标签** · 重置路线\n\n**已完成** · 报名\n**进行中** · 准备\n**剩余** · 32%\n**须知**\n\n自带水杯';
  return '';
 }};`)}}
 	testA2UICardsUseOriginalWeixinTextAndQuota(t, textchannel.NewCardProjector(assets))
@@ -848,7 +848,7 @@ func testA2UICardsUseOriginalWeixinTextAndQuota(t *testing.T, projector *textcha
 		t.Fatalf("wanted one text delivery, one read and last slot, got %v uses=%d reads=%d", bodies, f.used(), reads)
 	}
 	body := bodies[0]
-	ordered := []string{head, "**卡片**", "**推荐静音工坊**", middle, "**卡片**", "**周末工作坊**", "| 方案 | 路程 | 费用 |", "120.50", "**时间** · 周六", "✓ 地铁", "**按钮标签** · 重置路线", tail}
+	ordered := []string{head, "**卡片**", "**推荐静音工坊**", middle, "**卡片**", "**周末工作坊**", "| 方案 | 路程 | 费用 |", "120.50", "**时间** · 周六", "✓ 地铁", "**按钮标签** · 重置路线", "**已完成** · 报名", "**进行中** · 准备", "**剩余** · 32%", "**须知**", "自带水杯", tail}
 	for _, part := range ordered {
 		_, after, ok := strings.Cut(body, part)
 		if !ok {

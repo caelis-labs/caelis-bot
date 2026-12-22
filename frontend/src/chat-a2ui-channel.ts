@@ -6,9 +6,9 @@ import {fieldText} from './chat-a2ui-functions.ts';
 import {formatChartPercent, formatChartValue, normalizeCartesianChart, normalizePieChart} from './chat-a2ui-chart-data.ts';
 
 const labels = {
- en: {button: 'Button label', options: 'Options', value: 'Value', yes: 'Yes', no: 'No', category: 'Category', item: 'Item', share: 'Share',
+ en: {status: {done:'Done', running:'In progress', pending:'Pending', blocked:'Blocked', failed:'Failed'}, button: 'Button label', options: 'Options', value: 'Value', yes: 'Yes', no: 'No', category: 'Category', item: 'Item', share: 'Share',
   chartUnavailable: 'Chart data is missing or invalid.'},
- zh: {button: '按钮标签', options: '选项', value: '数值', yes: '是', no: '否', category: '项目', item: '项目', share: '占比',
+ zh: {status: {done:'已完成', running:'进行中', pending:'待开始', blocked:'受阻', failed:'失败'}, button: '按钮标签', options: '选项', value: '数值', yes: '是', no: '否', category: '项目', item: '项目', share: '占比',
   chartUnavailable: '图表数据不完整或有误，无法显示。'},
 };
 
@@ -72,6 +72,11 @@ export function projectChannelCard(source: string, chinese: boolean): string {
     case 'Show': return resolve(node.when) === true ? render(node.child, context) : '';
     case 'Tabs': return join((node.tabs as {title: unknown; child: string}[]).map(tab =>
      join([bold(display(tab.title)), render(tab.child, context)])));
+    case 'Status': return join((node.rows as [keyof typeof copy.status, string][]).map(([state, label]) =>
+     '- ' + field(copy.status[state], literal(label))), '\n');
+    case 'Metrics': return join((node.rows as string[][]).map(([label, value]) =>
+     '- ' + field(literal(label), literal(value))), '\n');
+    case 'Details': return join([bold(literal(node.title)), literal(node.body)]);
     case 'Table': {
      const headers = (node.headers as string[]).map(literal);
      const rows = resolve(node.rows);

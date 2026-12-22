@@ -3,8 +3,8 @@ import {ChatCardDraft} from './ChatA2uiViewport';
 import {A2uiSurface, type ReactCatalogComponent} from '@a2ui/react';
 import {MessageProcessor, type SurfaceModel} from '@a2ui/web_core';
 import {chatCatalog, formComponents} from './chat-a2ui-catalog';
-import {chatValidation, inspectChatSurface} from './chat-a2ui-compile';
-import {A2uiFailure, ChatA2uiMount} from './ChatA2uiBlock';
+import {chatValidation, inspectChatSurface, streamChatRows} from './chat-a2ui-compile';
+import {A2uiFailure, ChatA2uiMount, ChatA2uiSlot} from './ChatA2uiBlock';
 import {ChatA2uiFormOrigin} from './ChatA2uiForm';
 import {ChatA2uiActions} from './ChatA2uiActions';
 import {chatControls} from './ChatA2uiControls';
@@ -26,6 +26,11 @@ export default function ExpressChatSurface({body, source, fallback, replyKey, re
  const hasActions = components.some(component => component.component === 'Button');
  return <ResolvedSurface message={message} fallback={fallback} replyKey={replyKey} receiving={receiving} submitForm={submitForm}
   localForm={!hasActions && !submitForm && components.some(component => formComponents.includes(component.component))}/>;
+}
+
+export function StreamingRows({prefix}: {prefix: string}) {
+ const message = useMemo(() => streamChatRows(prefix), [prefix]);
+ return message ? <ChatA2uiSlot><ResolvedSurface message={message} fallback={null} receiving submitForm={false} localForm={false}/></ChatA2uiSlot> : null;
 }
 
 function ResolvedSurface({message, fallback, replyKey, receiving, submitForm, localForm}: {

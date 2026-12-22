@@ -2,7 +2,7 @@
 
 Lead with the takeaway. Add a card where it reveals a pattern or lets the user
 try a frontend prototype in chat. Use plain text when one sentence suffices.
-Check unfamiliar [components](#catalog-signatures) and [interactions](#interaction-and-fallback).
+Check unfamiliar [components](#catalog-signatures) and [interactions](interactions.md).
 Desktop and Web display cards as the user scrolls. On Telegram and Weixin,
 stay within 12 cards including files and summarize the rest.
 
@@ -27,27 +27,6 @@ In Caelis and Codex, put the link in its own paragraph. Replace
 
 The pin allows recovery of that version if the snapshot is missing. Desktop-only
 absolute paths outside Notebook require a pin and the unchanged file.
-
-## Local practice
-
-Use Quiz([{prompt:"Prime numbers?",options:["2","3","4"],multiple:true,answer:["2","3"],explanation:"4 is divisible by 2."}]).
-Give 1–12 questions. Omit multiple for single choice, including true/false.
-Use exact option labels. Omit options for a typed answer, listing accepted
-spellings in answer (trimmed, case sensitive). Keys are visible in source.
-Use Flashcard("Front","Back") for recall. For free responses pair a separate
-TextField with an explicit submit Button asking for feedback on that question.
-Never submit local scores or imply grading has happened. In text channels
-include the question in prose when asking for a reply.
-
-## Compact prototypes
-
-Use Toolbar("Review",actions) with a Row of labelled buttons. Switch designs
-with Tabs. Pair Setting("Alerts",toggle,"After 6 pm") with a bound CheckBox.
-Nest Disclosure("Output",CodeBlock("42"),open=true) for literal details.
-Show status with Text("Done","caption",tone="success"). Simulate actions
-locally with set. Keep examples clearly separate from real execution.
-For a plan use a Column of CheckBoxes, for comparisons use Table, and for
-preferences use ChoicePicker plus an explicit submit only when requested.
 
 ## Everyday examples
 
@@ -75,105 +54,6 @@ The train is fastest. The bus costs least.
 root = Table(headers=["Route","Time","Fare"],rows=[["Train","25 min","$8"],["Bus","45 min","$3"],["Taxi","35 min","$22"]])
 </a2ui>
 ```
-
-### Explain a decision
-
-For this chat catalog, number up to 12 nodes from 1. Omit `edges` for a
-sequence. For branches, supply all links (up to 12) with `from < to`.
-Connect every node after the first. Give each branch from the same node
-a distinct label and destination. End retries at “Correct and resubmit”.
-
-File body for a branching flow:
-
-```a2ui
-root = FlowChart(nodes=["Check weather","Cycle","Take the train"],edges=[{from:1,to:2,label:"Dry"},{from:1,to:3,label:"Rain"}])
-```
-
-### Prototype a local control
-
-Chat `compare` takes `op` first or by name (`eq`, `ne`, `lt`, `le`, `gt`, `ge`).
-A Button already displays its Text child. List that child separately only
-to show it again. File body:
-
-```a2ui
-$/selected = "train"
-root = Column([pick,Show(compare("eq",$/selected,"bike"),Text("Bring a helmet"))])
-pick = Button(Text("Cycle"),action=Event("set",{"/selected":"bike"}))
-```
-
-### Show dated milestones
-
-Use up to 12 events in display order. Use literal text in Timeline and FlowChart.
-
-```text
-Please confirm by May 1 so we can plan the route.
-
-<a2ui>
-root = Timeline(title="Market trip",events=[{date:"May 1",title:"Confirm riders"},{date:"May 8",title:"Check weather",detail:"Share the route by 8 pm."},{date:"May 9",title:"Meet at the market"}])
-</a2ui>
-```
-
-### Plot numbers
-
-Use LineChart for trends, BarChart for amounts and PieChart for shares.
-Use `values` for a single line or bar series, or `series` for up to six named
-series. Match each numeric array to `categories` in length and order. For
-13–60 points, put the labels and numbers directly in the chart. Keep units
-in `unit`, outside the numbers. Use non-negative pie slices with a positive total.
-
-```text
-Daily rides doubled from Monday to Wednesday.
-
-<a2ui>
-root = LineChart(title="Rides",categories=["Mon","Tue","Wed"],values=[4,6,8])
-</a2ui>
-```
-
-```text
-The morning route is shorter on both days.
-
-<a2ui>
-root = BarChart(categories=["Sat","Sun"],series=[{name:"Morning",values:[4,5]},{name:"Evening",values:[6,8]}],unit="km")
-</a2ui>
-```
-
-```text
-Three of the four riders prefer the lake.
-
-<a2ui>
-root = PieChart(slices=[{label:"Lake",value:3},{label:"Park",value:1}],donut=true)
-</a2ui>
-```
-
-### Ask for a preference
-
-```text
-Choose below or reply with “walking” or “cycling”.
-
-<a2ui>
-$/mode = []
-root = Card(Column([mode,clear,send]))
-mode = ChoicePicker(label="Travel mode",variant="mutuallyExclusive",options=[{label:"Walking",value:"walking"},{label:"Cycling",value:"cycling"}],value=$/mode)
-clear = Button(Text("Clear"),action=Event("set",{"/mode":[]}))
-send = Button(Text("Suggest a route"),enabled=present($/mode),action=Event("submit",{mode:$/mode},userMessage="Suggest a {mode} route to the park."))
-</a2ui>
-```
-
-## Interaction and fallback
-
-- Keep essential facts and options visible initially. Desktop and Web support
-  local controls. `set` changes existing absolute paths together using pre-click
-  values. Reopening history restores initial values and sends nothing.
-- Only an explicit desktop `submit` click sends the filled template as ordinary
-  user text to the original Session. Label the action clearly and include only
-  the necessary fields. Keep secrets out. Web cannot submit. Offer a text reply
-  for preferences when controls are unavailable.
-- Keep approvals and pending questions on their original requests with their
-  exact choices. A card cannot grant permission, run tools or prove success.
-  If an outcome is unknown, check the original receipt without repeating the action.
-- Telegram and Weixin show the initial card as static Markdown, including
-  data, fields and button labels. Keep essential results in prose so the reply
-  still makes sense if chat shows only static text or omits a broken card.
 
 ## Compose the card
 
@@ -212,6 +92,7 @@ for an HTTP(S) link the user can open on click.
 • ChoicePicker(label?, variant? (static), options (static), value, displayStyle? (static), filterable? (static), weight? (static), checks? (static))
 • CodeBlock(code (static))
 • Column(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static))
+• Details(title (static), body (static))
 • Disclosure(title (static), child (static), open? (static))
 • Divider(axis? (static), weight? (static))
 • Flashcard(front (static), back (static))
@@ -221,12 +102,14 @@ for an HTTP(S) link the user can open on click.
 • Image(url, description?, fit? (static), variant? (static), weight? (static))
 • LineChart(title? (static), categories, series?, unit? (static), yMin? (static), yMax? (static), showValues? (static), weight? (static), values?)
 • List(children, direction? (static), align? (static), weight? (static), gap? (static))
+• Metrics(rows (static))
 • PieChart(title? (static), slices, unit? (static), donut? (static), showPercent? (static), weight? (static))
 • Quiz(questions (static))
 • Row(children, justify? (static), align? (static), weight? (static), gap? (static), width? (static), narrow? (static))
 • Setting(label (static), child (static), description? (static))
 • Show(when, child (static))
 • Slider(label?, min? (static), max (static), value, steps? (static), weight? (static), checks? (static))
+• Status(rows (static))
 • Table(headers (static), rows)
 • Tabs(tabs (static), weight? (static))
 • Text(text, variant? (static), weight? (static), align? (static), tone? (static), digits? (static))

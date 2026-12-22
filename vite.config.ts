@@ -1,6 +1,5 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import {htmlReader} from './frontend/reader-build.ts';
 import { cpSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
@@ -9,7 +8,7 @@ const runtimeFiles = pack.files.filter(f => f.path.startsWith('frontend/public/m
 
 export default defineConfig({
   root: 'frontend',
-  plugins: [react(), htmlReader(), {
+  plugins: [react(), {
     name: 'current-character-resources',
     apply: 'build',
     closeBundle() {

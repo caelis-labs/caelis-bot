@@ -2,11 +2,13 @@ package botskills
 
 import (
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -14,7 +16,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
 
-func TestCaelisNotebookInstallsOnlyItsOwnProjectSkill(t *testing.T) {
+func TestCaelisNotebookInstallsOnlyItsOwnProjectSkills(t *testing.T) {
 	notebook := t.TempDir()
 	path, err := InstallProject(notebook, nil)
 	if err != nil {
@@ -164,12 +166,12 @@ func TestInstallIncludesDesktopA2uiAuthoringAssets(t *testing.T) {
 		"a2ui-check.mjs":    {Data: []byte("console.log('packaged checker')")},
 		"a2ui-preview.html": {Data: []byte("<main>packaged preview</main>")},
 	}
-	skill, err := InstallWithAuthoring(root, wanted)
+	_, err := InstallWithAuthoring(root, wanted)
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, file := range wanted {
-		body, err := os.ReadFile(filepath.Join(filepath.Dir(skill), "assets", name))
+		body, err := os.ReadFile(filepath.Join(root, "app-skills", visualSkill, "assets", name))
 		if err != nil || !reflect.DeepEqual(body, file.Data) {
 			t.Fatalf("installed authoring asset %s differs: %v", name, err)
 		}
@@ -178,7 +180,7 @@ func TestInstallIncludesDesktopA2uiAuthoringAssets(t *testing.T) {
 	if _, err := InstallWithAuthoring(root, wanted); err == nil {
 		t.Fatal("accepted an incomplete authoring bundle")
 	}
-	if _, err := os.Stat(filepath.Join(filepath.Dir(skill), "assets", "a2ui-preview.html")); err != nil {
+	if _, err := os.Stat(filepath.Join(root, "app-skills", visualSkill, "assets", "a2ui-preview.html")); err != nil {
 		t.Fatalf("failed asset staging disturbed the installed skill: %v", err)
 	}
 }
@@ -218,7 +220,8 @@ func TestBundleInstallsReferencesAndExposesOnlyMetadata(t *testing.T) {
 		t.Fatal("invalid bundled metadata")
 	}
 	catalog := Instructions(p)
-	if !strings.Contains(description, "A2UI") || !strings.Contains(string(body), "(references/a2ui-chat.md)") || strings.Contains(catalog, "references/") {
+	if strings.Contains(string(body), "A2UI") || !strings.Contains(catalog, "- caelis-visualization:") ||
+		!strings.Contains(catalog, "A2UI Express") || !strings.Contains(catalog, filepath.Join(root, "app-skills", visualSkill, "SKILL.md")) || strings.Contains(catalog, "references/") {
 		t.Fatal("discover A2UI through metadata and load its reference only through the manual")
 	}
 	_, skillBody, hasBody := strings.Cut(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n---\n")
@@ -354,20 +357,139 @@ func TestInstalledA2uiReference(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	body, err := os.ReadFile(filepath.Join(filepath.Dir(path), "references", "a2ui-chat.md"))
+	dir := filepath.Join(filepath.Dir(filepath.Dir(path)), visualSkill)
+	manual, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	text := strings.Join(strings.Fields(string(body)), " ")
+	var text string
+	for _, name := range []string{"a2ui-chat.md", "charts.md", "flows.md", "interactions.md", "browser.md"} {
+		if !strings.Contains(string(manual), "(references/"+name+")") {
+			t.Errorf("missing route for %s", name)
+		}
+		body, err := os.ReadFile(filepath.Join(dir, "references", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text += " " + strings.Join(strings.Fields(string(body)), " ")
+	}
 	for _, required := range []string{
 		"• BarChart(", "• LineChart(", "• PieChart(", "donut", "grouped",
 		"• FlowChart(", "• Timeline(", "Desktop and Web display cards as the user scrolls", "12 cards including files", "60", "values=", "edges=", "events=",
 		"a2ui-check.mjs", "After it passes", "in its own paragraph", "trip.a2ui#sha256=", "frontend prototype",
-		"from < to", "Correct and resubmit", "plain text", "original Session", "Web cannot submit", "static Markdown",
+		"[![Explore mortgage payments](payments.png)](payments.html)", "from < to", "Correct and resubmit", "plain text", "original Session", "Web cannot submit", "static Markdown",
 		"cannot grant permission", "original receipt", "Keep secrets out",
 	} {
 		if !strings.Contains(text, required) {
 			t.Errorf("installed a2ui-chat.md missing %q", required)
 		}
+	}
+}
+
+func TestVisualizationCollisionPreservesBothSkills(t *testing.T) {
+	root := t.TempDir()
+	core, err := InstallProject(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(filepath.Dir(filepath.Dir(core)), visualSkill)
+	if err := os.Remove(filepath.Join(dir, ".caelis-bot-bundled-skill")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{core, filepath.Join(dir, "SKILL.md")} {
+		if err := os.WriteFile(path, []byte("previous"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := InstallProject(root, nil); err == nil {
+		t.Fatal("overwrote user skill")
+	}
+	for _, path := range []string{core, filepath.Join(dir, "SKILL.md")} {
+		if body, err := os.ReadFile(path); err != nil || string(body) != "previous" {
+			t.Fatal("modified prior skill", err)
+		}
+	}
+}
+
+func TestInstallSkillsRollback(t *testing.T) {
+	const core = "caelis-bot-core"
+	for _, tc := range []struct {
+		name         string
+		previous     []string
+		fail         string
+		rollbackFail string
+	}{
+		{"first backup", []string{core, visualSkill}, core + "-backup", ""},
+		{"first publish", []string{core, visualSkill}, "bot-core", ""},
+		{"second backup", []string{core, visualSkill}, visualSkill + "-backup", ""},
+		{"second publish", []string{core, visualSkill}, visualSkill, ""},
+		{"first is new", []string{visualSkill}, visualSkill + "-backup", ""},
+		{"second is new", []string{core}, visualSkill, ""},
+		{"both new", nil, visualSkill, ""},
+		{"cannot restore second backup", []string{core, visualSkill}, visualSkill, ".previous-" + visualSkill},
+		{"cannot move new core back", []string{core, visualSkill}, visualSkill, core},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range tc.previous {
+				dir := filepath.Join(root, name)
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, ".caelis-bot-bundled-skill"), []byte("old "+name), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			failure, rollback := errors.New("publish failure"), errors.New("restore failure")
+			var failed bool
+			var undo []string
+			rename := func(from, to string) error {
+				name := filepath.Base(from)
+				if failed {
+					undo = append(undo, name)
+					if name == tc.rollbackFail {
+						return rollback
+					}
+				} else {
+					if strings.HasPrefix(filepath.Base(to), ".previous-") {
+						name += "-backup"
+					}
+					if name == tc.fail {
+						failed = true
+						return failure
+					}
+				}
+				return os.Rename(from, to)
+			}
+			_, err := installSkills(root, core, nil, true, rename)
+			if !errors.Is(err, failure) || errors.Is(err, rollback) != (tc.rollbackFail != "") {
+				t.Fatalf("wrong failure %v", err)
+			}
+			if tc.name == "second publish" && !reflect.DeepEqual(undo, []string{".previous-" + visualSkill, core, ".previous-bot-core"}) {
+				t.Fatal("wrong undo order", undo)
+			}
+			stages, _ := filepath.Glob(filepath.Join(root, ".bundle-*"))
+			if tc.rollbackFail == "" && len(stages) != 0 || tc.rollbackFail != "" && len(stages) != 1 {
+				t.Fatalf("unexpected stages %v", stages)
+			}
+			for _, name := range []string{core, visualSkill} {
+				dir := filepath.Join(root, name)
+				if !slices.Contains(tc.previous, name) {
+					if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+						t.Fatal("left new skill", name, err)
+					}
+					continue
+				}
+				if tc.rollbackFail == name || tc.rollbackFail == ".previous-"+name {
+					dir = filepath.Join(stages[0], ".previous-"+name)
+					if name == core {
+						dir = filepath.Join(stages[0], ".previous-bot-core")
+					}
+				}
+				if got, err := os.ReadFile(filepath.Join(dir, ".caelis-bot-bundled-skill")); err != nil || string(got) != "old "+name {
+					t.Fatal("lost original", name, err)
+				}
+			}
+		})
 	}
 }

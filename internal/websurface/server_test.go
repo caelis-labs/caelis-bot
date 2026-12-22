@@ -60,7 +60,7 @@ func testServerConfig(t *testing.T, configure func(*Config), engines ...api.Engi
 	if configure != nil {
 		configure(&config)
 	}
-	s, err := New(config, Services{Backend: backend.NewService(engine, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil), Surface: surface}, fstest.MapFS{"web.html": {Data: []byte("CaelisBot")}, "reader.html": {Data: []byte("reader")}})
+	s, err := New(config, Services{Backend: backend.NewService(engine, func([]string) ([]api.InputFile, error) { return nil, nil }, nil, nil, nil), Surface: surface}, fstest.MapFS{"web.html": {Data: []byte("CaelisBot")}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -168,22 +168,18 @@ func TestAuthenticationAndNetworkBoundary(t *testing.T) {
 		t.Fatal("revoked session survived")
 	}
 }
-func TestOnlyReaderShellCanBeFramed(t *testing.T) {
+func TestWebPagesCannotBeFramed(t *testing.T) {
 	s := testServer(t)
 	for _, path := range []string{"/reader.html", "/", "/web.html", "/api/v1/artifacts/reader.html"} {
 		w := httptest.NewRecorder()
 		s.ServeHTTP(w, httptest.NewRequest("GET", testOrigin+path, nil))
 		xfo := w.Header().Get("X-Frame-Options")
 		csp := w.Header().Get("Content-Security-Policy")
-		if path != "/reader.html" {
-			if xfo != "DENY" || !strings.Contains(csp, "frame-ancestors 'none'") || strings.Contains(csp, "wasm-unsafe-eval") {
-				t.Fatalf("unexpected framing policy at %s: %s %s", path, xfo, csp)
-			}
-			continue
+		if xfo != "DENY" || !strings.Contains(csp, "frame-ancestors 'none'") || !strings.Contains(csp, "frame-src 'none'") || strings.Contains(csp, "wasm-unsafe-eval") {
+			t.Fatalf("unexpected framing policy at %s: %s %s", path, xfo, csp)
 		}
-		if w.Code != 200 || w.Body.String() != "reader" || xfo != "SAMEORIGIN" ||
-			!strings.Contains(csp, "frame-ancestors 'self'; sandbox allow-scripts; connect-src 'none'") {
-			t.Fatalf("reader response: %d %s %s", w.Code, xfo, csp)
+		if path == "/reader.html" && w.Code != 404 {
+			t.Fatal("retired reader is still served")
 		}
 	}
 }

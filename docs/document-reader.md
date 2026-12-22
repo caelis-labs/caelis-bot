@@ -10,7 +10,7 @@ of a deleted, unavailable or replaced local file fails in place.
 
 | Format | Built-in behavior and limits |
 | --- | --- |
-| UTF-8 HTML, HTM | Opens directly as an offline document. Supports local interactions described below. No partial page over 16 MiB. Above 80,000 elements the reader shows only escaped text in 128 Ki code-unit chunks. |
+| HTML, HTM | Desktop opens the system browser on explicit click. Web downloads the file. |
 | Markdown, MD | GFM and source. Inline HTML is skipped, links render as text, images as descriptions. |
 | UTF-8 text, source, configuration | Selectable plain text including JSON, YAML, TOML, INI, XML, logs, Makefile, Dockerfile, TS, Go and Python. No evaluation. |
 | CSV, TSV | Header and scrollable rows or source. Quoted separators, doubled quotes and embedded line breaks are supported. The grid stops at 500 rows, 100 columns or 5,000 cells. |
@@ -23,31 +23,17 @@ Text, Markdown, tabular and extracted Office output use the bounded 256 KiB
 preview with an inline notice for partial content. Copying a whole text file
 has a separate 1 MiB limit. Existing A2UI previews retain their own policy.
 
-### Offline HTML
+### HTML delivery
 
-Static pages retain an opaque, script-disabled frame. An inline classic script
-or supported handler selects a separate opaque frame. Its only browser script
-is the bundled reader, pinned by a CSP hash. Only this asset permits
-same-origin framing on the Web server. The main application keeps
-its existing CSP and framing restrictions. A fresh message port receives the
-selected text once, after the parent matches the sending window, opaque
-origin and per-document token. No application operation is accepted.
-
-The reader runs document code inside a fresh QuickJS WebAssembly context.
-A small DOM adapter passes strings and element numbers. It supports lookup,
-text and sanitized HTML updates, classes, inputs, keyboard and click handlers,
-and basic dialogs. Storage is in memory and disappears when the preview
-closes or changes. The VM has a 32 MiB heap limit and a 512 KiB stack limit.
-Initialization and each event have a 250 ms interrupt deadline and a bounded
-DOM transfer budget. Unsupported APIs and script failures can leave only
-the static parts of a report visible.
-
-Both initial and generated markup pass through the same inert template
-filter. It retains inline raster data and simple SVG shapes. The guest has
-no native bridge, browser window, file picker, network, navigation, external
-scripts, module loader or persistent browser storage. Forms cannot submit.
-A dialog form becomes an inert group whose button can close the dialog.
-The reader does not implement a full browser DOM or asynchronous web APIs.
+Use `[![Title](preview.png)](report.html)` in chat or Worker replies. Each
+citation must independently resolve to a handle in that message. The cover
+uses only the thumbnail of the linked image. Missing, unavailable and remote
+images fall back to a file icon. Plain links and standalone files work too.
+The card shows one title from the label or filename. Click anywhere on the
+card or press Enter or Space to open it on desktop or download it on Web.
+Right-click on desktop for file actions. No document read or browser
+launch is needed to display it. The Web download route returns an attachment
+with an opaque ID. See [architecture](architecture.md) for desktop launch checks.
 
 The Office path avoids launching a document handler or resolving external
 references during preview. Full fidelity requires the user to choose an
@@ -80,7 +66,7 @@ For the authenticated Web path, run
 `go run -tags webfixture ./cmd/web-fixture -reader -data-dir "$profile" -listen 127.0.0.1:49763 -origin http://127.0.0.1:49763`.
 Pass the page and the generated profile pairing code to the function in
 `script/document-reader-web-browser.mjs`. Do not print or archive the code.
-The test uses the Web file route for static and interactive HTML, PDF, PNG and CSV.
+The test checks HTML and HTM downloads and previews PDF, PNG and CSV.
 The browser tests exercise the built UI. Only the Web test uses an authenticated
 HTTP file route. The macOS preview is a WKWebView fixture with a synthetic
 transport, separate from the installed Wails application.

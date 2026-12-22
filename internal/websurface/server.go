@@ -177,12 +177,6 @@ func New(config Config, services Services, assets fs.FS) (*Server, error) {
 			_, _ = w.Write(body)
 			return
 		}
-		if r.URL.Path == "/reader.html" {
-			// Only the bundled, hash-pinned reader may be embedded by our UI.
-			// Its own CSP denies network access. Keep the main app CSP intact.
-			w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-			w.Header().Set("Content-Security-Policy", "frame-ancestors 'self'; sandbox allow-scripts; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
-		}
 		files.ServeHTTP(w, r)
 	})
 	s.workers.Add(2)
@@ -247,7 +241,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Frame-Options", "DENY")
-	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http: https: data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'self'")
+	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' http: https: data: blob:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; frame-src 'none'; object-src 'none'; base-uri 'self'")
 	if !s.hosts[strings.ToLower(r.Host)] {
 		fail(w, http.StatusForbidden, "origin_denied")
 		return

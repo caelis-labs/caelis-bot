@@ -114,6 +114,24 @@ export const chatShow = {
   child: ChildSchema.describe('REF:#/$defs/Child'),
  }).strict(),
 };
+const state = z.enum(['done', 'running', 'pending', 'blocked', 'failed']);
+export type StatusState = z.infer<typeof state>;
+export const chatStatus = {
+ name: 'Status',
+ schema: z.object({
+  rows: z.array(z.tuple([state, protoLabel])).min(1).max(12),
+ }).strict(),
+};
+export const chatMetrics = {
+ name: 'Metrics',
+ schema: z.object({
+  rows: z.array(z.tuple([protoLabel, protoLabel])).min(1).max(12),
+ }).strict(),
+};
+export const chatDetails = {
+ name: 'Details',
+ schema: z.object({title: protoLabel, body: z.string().trim().min(1).max(8192)}).strict(),
+};
 export const chatTable = {
  name: 'Table',
  schema: z.object({
@@ -178,6 +196,6 @@ const openUrlDefinition = createFunctionImplementation(OpenUrlApi, () => undefin
 export const formComponents = ['TextField', 'CheckBox', 'ChoicePicker', 'Slider'];
 export const chatCatalog = basicCatalog.derive({
  catalogId: 'https://caelis.dev/catalogs/chat-preview',
- components: [chatQuiz, chatFlashcard, chatToolbar, chatSetting, chatDisclosure, chatCodeBlock, chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatTable, chatFlowChart, chatTimeline, chatLineChart, chatBarChart, chatPieChart],
+ components: [chatQuiz, chatFlashcard, chatToolbar, chatSetting, chatDisclosure, chatCodeBlock, chatText, chatRow, chatColumn, chatList, chatCard, 'Tabs', 'Divider', chatIcon, 'Image', ...formComponents, chatForm, chatButton, chatGrid, chatCell, chatShow, chatStatus, chatMetrics, chatDetails, chatTable, chatFlowChart, chatTimeline, chatLineChart, chatBarChart, chatPieChart],
  functions: ['required', 'length', 'numeric', 'email', 'regex', 'formatString', 'formatNumber', 'formatCurrency', 'formatDate', 'pluralize', 'and', 'or', 'not', openUrlDefinition, ...chatFunctions],
 });

@@ -71,7 +71,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	// Instrument only this temporary installed bundle. Assert staged native reads
 	// without coupling the contract to the guide's editorial headings.
 	skillMarkers := map[string]string{}
-	for _, relative := range []string{"SKILL.md", "references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md", "references/a2ui-chat.md"} {
+	for _, relative := range []string{"SKILL.md", "references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md", "../caelis-visualization/SKILL.md", "../caelis-visualization/references/charts.md"} {
 		path := filepath.Join(filepath.Dir(skillPath), relative)
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -105,7 +105,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		if n == 2 {
 			var items []any
 			references := filepath.Join(filepath.Dir(skillPath), "references")
-			for index, path := range []string{filepath.Join(references, "tasks.md"), filepath.Join(references, "interactions.md"), filepath.Join(references, "telegram-setup.md"), filepath.Join(references, "a2ui-chat.md"), historyRelative} {
+			for index, path := range []string{filepath.Join(references, "tasks.md"), filepath.Join(references, "interactions.md"), filepath.Join(references, "telegram-setup.md"), filepath.Join(filepath.Dir(skillPath), "../caelis-visualization/references/charts.md"), historyRelative} {
 				args, _ := json.Marshal(map[string]any{"cmd": "cat '" + strings.ReplaceAll(path, "'", "'\"'\"'") + "'", "max_output_tokens": 8000})
 				item := map[string]any{"id": fmt.Sprintf("%s-%d", id, index), "type": "function_call", "name": "exec_command", "call_id": fmt.Sprintf("%s-%d", id, index), "arguments": string(args)}
 				items = append(items, item)
@@ -116,7 +116,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 		}
 		if n == 1 {
 			p := skillPath
-			command := "cat '" + strings.ReplaceAll(p, "'", "'\"'\"'") + "'"
+			command := "cat '" + strings.ReplaceAll(p, "'", "'\"'\"'") + "' '" + strings.ReplaceAll(filepath.Join(filepath.Dir(p), "../caelis-visualization/SKILL.md"), "'", "'\"'\"'") + "'"
 			args, _ := json.Marshal(map[string]any{"cmd": command, "max_output_tokens": 8000})
 			item = map[string]any{"id": id, "type": "function_call", "name": "exec_command", "call_id": id, "arguments": string(args)}
 		} else {
@@ -211,18 +211,23 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if err := callDecode(ctx, s.client, "skills/list", map[string]any{"cwds": []string{vault.Path()}}, &catalog); err != nil {
 		t.Fatal(err)
 	}
-	discovered := false
+	discovered, visual := false, false
 	for _, group := range catalog.Data {
 		for _, skill := range group.Skills {
-			if skill.Enabled && skill.Path == canonicalSkillPath && skill.Name == "bot-core" && strings.Contains(skill.Description, "A2UI") {
+			if skill.Enabled && skill.Path == canonicalSkillPath && skill.Name == "bot-core" && !strings.Contains(skill.Description, "A2UI") {
 				discovered = true
+			}
+			if skill.Enabled && skill.Name == "caelis-visualization" && strings.Contains(skill.Description, "A2UI") && skill.Path == filepath.Join(filepath.Dir(canonicalSkillPath), "../caelis-visualization/SKILL.md") {
+				visual = true
 			}
 		}
 	}
-	if !discovered {
-		t.Fatal("native catalog missing enabled bot-core metadata for this Notebook")
+	if !discovered || !visual {
+		t.Fatal("native catalog missing enabled bundled metadata for this Notebook")
 	}
-	if !strings.Contains(initial[0], "- bot-core:") || !strings.Contains(initial[0], "caelis-bot-core/SKILL.md") ||
+	if !strings.Contains(initial[0], "- caelis-visualization:") || strings.Contains(initial[0], skillMarkers["../caelis-visualization/SKILL.md"]) ||
+		!strings.Contains(initial[1], skillMarkers["../caelis-visualization/SKILL.md"]) ||
+		!strings.Contains(initial[0], "- bot-core:") || !strings.Contains(initial[0], "caelis-bot-core/SKILL.md") ||
 		strings.Contains(initial[0], skillMarkers["SKILL.md"]) {
 		t.Fatal("native skill name or path absent, or body eagerly loaded")
 	}
@@ -232,7 +237,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	if strings.Contains(initial[1], skillMarkers["references/interactions.md"]) || !strings.Contains(initial[2], skillMarkers["references/interactions.md"]) {
 		t.Fatal("interaction policy reference was not progressively loaded")
 	}
-	for _, marker := range []string{skillMarkers["references/telegram-setup.md"], skillMarkers["references/a2ui-chat.md"]} {
+	for _, marker := range []string{skillMarkers["references/telegram-setup.md"], skillMarkers["../caelis-visualization/references/charts.md"]} {
 		if strings.Contains(initial[0], marker) || strings.Contains(initial[1], marker) || !strings.Contains(initial[2], marker) {
 			t.Fatal("conditional guide did not load", marker)
 		}
@@ -305,7 +310,7 @@ func TestNativeProgressiveSkill(t *testing.T) {
 	mu.Lock()
 	workerRequest := requests[4]
 	mu.Unlock()
-	if strings.Contains(workerRequest, canonicalSkillPath) || strings.Contains(workerRequest, "caelis-bot-core/SKILL.md") ||
+	if strings.Contains(workerRequest, "caelis-visualization") || strings.Contains(workerRequest, canonicalSkillPath) || strings.Contains(workerRequest, "caelis-bot-core/SKILL.md") ||
 		strings.Contains(workerRequest, skillMarkers["SKILL.md"]) ||
 		strings.Contains(workerRequest, "# Personal Agent") || strings.Contains(workerRequest, userRules) {
 		t.Fatal("resident skill leaked into native worker")

@@ -260,7 +260,7 @@ activity. An unanswered prompt without exact insertion evidence remains
 unknown even when its session resumes.
 
 The resident starts in the Notebook with Bot's scoped stdio MCP and native
-workspace discovery for `Notebook/AGENTS.md`, `caelis-bot-core`, and projected
+workspace discovery for `Notebook/AGENTS.md`, `caelis-bot-core`, `caelis-visualization`, and projected
 plugin Skill links in `Notebook/.agents/skills`. Non-native ACP peers without
 workspace discovery fall back to host-provided rules and selected Skill paths.
 Worker Sessions use their own workspace and the Agent's native configuration
@@ -673,8 +673,10 @@ websites in the platform browser on request. Desktop-only absolute links
 outside this scope use the current local file identity and need an exact
 pin for interactive cards. Their handles stay out of shared IM, Web routes
 and Worker transfers. On desktop, a click on an HTML file uses the verified
-local document path and the system HTTPS handler. File associations and the
-Web reader are unchanged. Fetching an excerpt or preview never launches an app.
+local document path and the system HTTPS handler. Web offers an authenticated
+download. HTML stays out of the document reader. Chat and Worker cards use
+only an explicitly linked, retained image as the page cover. Displaying a
+message never executes the document or launches an app.
 
 For a published Caelis resource outside the loaded view, the host checks the
 completed tool result in private IM under the original Store, principal and

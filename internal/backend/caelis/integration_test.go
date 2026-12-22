@@ -330,7 +330,7 @@ func TestNativeHostIntegration(t *testing.T) {
 	// Instrument only this temporary installed bundle. Assert staged native reads
 	// without coupling the contract to the guide's editorial headings.
 	skillMarkers := map[string]string{}
-	for _, relative := range []string{"SKILL.md", "references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md", "references/a2ui-chat.md"} {
+	for _, relative := range []string{"SKILL.md", "references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md", "../caelis-visualization/SKILL.md", "../caelis-visualization/references/charts.md"} {
 		path := filepath.Join(filepath.Dir(skillPath), relative)
 		body, err := os.ReadFile(path)
 		if err != nil {
@@ -680,11 +680,15 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		s := openResident()
 		steps := []modelStep{{Name: "Skill", Args: map[string]string{"name": "bot-core"}}}
-		refs := []string{"tasks.md", "interactions.md", "screen-input.md", "recovery.md", "telegram-setup.md", "a2ui-chat.md"}
+		refs := []string{"references/tasks.md", "references/interactions.md", "references/screen-input.md", "references/recovery.md", "references/telegram-setup.md", "../caelis-visualization/SKILL.md", "../caelis-visualization/references/charts.md"}
 		for _, ref := range refs {
+			if ref == "../caelis-visualization/SKILL.md" {
+				steps = append(steps, modelStep{Name: "Skill", Args: map[string]string{"name": "caelis-visualization"}})
+				continue
+			}
 			steps = append(steps, modelStep{Name: "Read", Args: map[string]any{
-				"path":  filepath.Join(filepath.Dir(projectSkillPath), "references", ref),
-				"limit": lines["references/"+ref],
+				"path":  filepath.Join(filepath.Dir(projectSkillPath), ref),
+				"limit": lines[ref],
 			}})
 		}
 		model.set("CASE_SKILL", steps...)
@@ -710,14 +714,14 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if strings.Contains(string(first), "Workspace rules from Notebook/AGENTS.md") {
 			t.Fatal("Caelis injected manual Notebook/AGENTS.md prefix into the first user prompt")
 		}
-		if !strings.Contains(string(first), "- bot-core:") || strings.Contains(string(first), skillMarkers["SKILL.md"]) {
+		if !strings.Contains(string(first), "- caelis-visualization:") || !strings.Contains(string(first), "- bot-core:") || strings.Contains(string(first), skillMarkers["SKILL.md"]) {
 			t.Fatal("skill metadata absent or body eagerly injected")
 		}
 		if !strings.Contains(string(second), skillMarkers["SKILL.md"]) {
 			t.Fatal("native Skill did not expose the guide body")
 		}
 		for i, ref := range refs {
-			marker := skillMarkers["references/"+ref]
+			marker := skillMarkers[ref]
 			before, _ := json.Marshal(requests[i+1])
 			after, _ := json.Marshal(requests[i+2])
 			if strings.Contains(string(before), marker) || !strings.Contains(string(after), marker) {
@@ -762,7 +766,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		waitAcceptance(t, ctx, func() bool { return len(model.seen("CASE_SKILL_ORDINARY")) > 0 })
 		payload, _ := json.Marshal(model.seen("CASE_SKILL_ORDINARY")[0])
-		if strings.Contains(string(payload), skillPath) || strings.Contains(string(payload), "- bot-core:") || strings.Contains(string(payload), skillMarkers["SKILL.md"]) {
+		if strings.Contains(string(payload), "caelis-visualization") || strings.Contains(string(payload), skillPath) || strings.Contains(string(payload), "- bot-core:") || strings.Contains(string(payload), skillMarkers["SKILL.md"]) {
 			t.Fatal("resident skill leaked into an ordinary session")
 		}
 	}) {
@@ -1063,7 +1067,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 				t.Fatalf("Worker did not use %s", wantModel)
 			}
 			payload, _ := json.Marshal(requests[0])
-			if strings.Contains(string(payload), skillPath) || strings.Contains(string(payload), "- bot-core:") || strings.Contains(string(payload), skillMarkers["SKILL.md"]) || strings.Contains(string(payload), "Native identity sentinel") {
+			if strings.Contains(string(payload), "caelis-visualization") || strings.Contains(string(payload), skillPath) || strings.Contains(string(payload), "- bot-core:") || strings.Contains(string(payload), skillMarkers["SKILL.md"]) || strings.Contains(string(payload), "Native identity sentinel") {
 				t.Fatal("resident skill/memory leaked into worker")
 			}
 		}

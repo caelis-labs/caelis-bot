@@ -2,8 +2,9 @@
 // ownership, type and launch checks are repeated on the resolved host file.
 export const documentText=(name:string)=>/\.(a2ui|txt|md|markdown|json|jsonl|sql|log|csv|tsv|ya?ml|xml|toml|ini|sh|py|go|swift|js|ts|tsx|css|html?|mdx|rst|conf|cfg|properties|env|lock|rs|c|cpp|h|hpp|m|mm|java|kt|rb|php|cs|lua|r|vue|svelte|jsx|mjs|cjs|scss|less|zsh|bash|bat|ps1|jsonc|json5|mod|sum|graphql|proto|gradle|dockerfile|gitignore|editorconfig)$/i.test(name)
  ||/^(makefile|dockerfile|license|readme|gemfile|procfile|justfile)$/i.test(name);
-export const documentAction=(name:string,web:boolean)=>!web&&/\.html?$/i.test(name)?'OpenHTMLDocument':'ShowArtifactPreview';
-export const canPreview=(name:string)=>documentText(name)||/\.(docx|xlsx|pptx|pdf|png|jpe?g|gif|webp)$/i.test(name);
+export const isHTMLDocument=(name:string)=>/\.html?$/i.test(name);
+export const documentAction=(name:string,web:boolean)=>isHTMLDocument(name)?(web?'SaveArtifactAs':'OpenHTMLDocument'):'ShowArtifactPreview';
+export const canPreview=(name:string)=>documentText(name)&&!isHTMLDocument(name)||/\.(docx|xlsx|pptx|pdf|png|jpe?g|gif|webp)$/i.test(name);
 export const canOpenExternally=(name:string)=>/\.(md|markdown|txt|log|json|csv|tsv|ya?ml|toml|pdf|rtf|docx?|xlsx?|pptx?|odt|ods|odp|pages|numbers|key|epub|png|gif|jpe?g|webp|heic|bmp|tiff?|mp4|mov|m4v|wav|mp3|m4a|ogg|flac)$/i.test(name);
 
 export type DocumentPreview={text:string;truncated:boolean;kind?:string;data?:string;size?:number};

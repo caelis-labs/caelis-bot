@@ -14,8 +14,7 @@
 .document-reader .reader-bar button:is(:hover,[aria-pressed="true"]){background:var(--caelis-hover);color:var(--ink)}
 .reader-bar button:disabled {opacity:.4;cursor:default}
 .reader-note{margin:0;color:var(--muted);padding:10px 16px;font-size:13px}
-.reader-html,.reader-scroll,.reader-media,.reader-source {flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
-.reader-html{border:0;width:100%;background:white;color-scheme:light}
+.reader-scroll,.reader-media,.reader-source {flex:1;min-height:0;min-width:0;overflow:auto;overscroll-behavior:contain}
 .reader-source{margin:0;padding:18px 20px;font:13px/1.65 var(--font-mono,monospace);white-space:pre;tab-size:4}
 .reader-media{background:var(--caelis-hover);display:flex;padding:12px}
 .reader-media :is(img,canvas){margin:auto;flex:none;max-width:none;height:auto;object-fit:contain}

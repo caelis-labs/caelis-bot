@@ -11,12 +11,12 @@ const checkFeedback=async()=>{
   links:[{destination:'notes.txt',file:{id:'notes',name:'notes.txt'}}]};
  Object.assign(snapshot,{phase:'completed',activity:null,canInterrupt:false,currentTurn:'',
   items:[upload,html,old,reply('new','Later reply',[file])]});
- const original=Call.ByName,pending=[];
+ const original=Call.ByName,pending=[],excerpts=[];
  Call.ByName=async(name,...args)=>{
   const method=name.split('.').at(-1);
   if(method==='OpenMessageLink')throw Error('synthetic link failure');
   if(method==='WorkerFileCopy')return {cached:true,fetchedAt:1};
-  if(method==='ArtifactExcerpt')return '<button>test</button>';
+  if(method==='ArtifactExcerpt'){excerpts.push(args[0]);return '';}
   if(['OpenHTMLDocument','OpenArtifact','ShowArtifactPreview','RevealArtifact'].includes(method)){
    return new Promise((resolve,reject)=>pending.push({method,args,id:args[0],resolve,reject}));
   }
@@ -30,7 +30,7 @@ const checkFeedback=async()=>{
   return read();
  };
  const row=id=>document.querySelector('[data-message-id="'+id+'"]');
- const feedback=button=>button.parentElement.querySelector('.artifact-feedback');
+ const feedback=button=>(button.closest('.html-file')??button.parentElement).querySelector('.artifact-feedback');
  const click=async(button,method,id)=>{
   button.click();
   await wait(()=>pending.length,'missing '+method);
@@ -43,14 +43,14 @@ const checkFeedback=async()=>{
  };
  await wait(()=>row('new')&&row('old')?.querySelector('.artifact-link'),'history');
  check(!pending.length,'file opened without a click');
- const prototype=row('html').querySelector('.message-link');
+ const [prototype,worker]=row('html').querySelectorAll('.html-card');
  await (await click(prototype,'OpenHTMLDocument','local-chat-file:prototype'))(false);
  await wait(()=>feedback(prototype),'browser failure at link');
  check(/browser|浏览器/.test(feedback(prototype).textContent),'missing browser failure');
  await (await click(prototype,'OpenHTMLDocument','local-chat-file:prototype'))(true);
  check(!feedback(prototype),'browser failure persisted');
  await (await click(row('upload').querySelector('.sent-file'),'OpenHTMLDocument','upload-html'))(true);
- await (await click(row('html').querySelector('.artifact-link'),'OpenHTMLDocument','task-file:result'))(true);
+ await (await click(worker,'OpenHTMLDocument','task-file:result'))(true);
  const [first,second]=row('old').querySelectorAll('.artifact-link');
  const [notes,website]=row('old').querySelectorAll('.message-link');
  const open=()=>click(first,'ShowArtifactPreview',file.id);
@@ -87,6 +87,7 @@ const checkFeedback=async()=>{
  await (await click(reveal,'RevealArtifact','other-file'))(true);
  check(!feedback(second)&&feedback(notes),'menu action did not clear its own feedback');
  check(panel.isConnected&&panel.textContent===panelText&&document.querySelectorAll('.chat-feedback').length===1,'panel error changed');
+ check(!excerpts.length,'HTML requested an excerpt');
  check(!document.body.textContent.includes('private-file-detail')&&!pending.length,'raw failure or duplicate action');
  check(document.querySelectorAll('[data-message-id]').length===5&&snapshot.items.length===5,'history changed');
 };

@@ -36,11 +36,11 @@ func TestHTMLDocumentClicks(t *testing.T) {
 		t.Fatal("missing handle")
 	}
 	local := item.Links[0].File.ID
-	if _, err := s.PreviewLocalDocument(local); err != nil {
-		t.Fatal(err)
+	if _, err := s.PreviewLocalDocument(local); err == nil {
+		t.Fatal("local HTML remains previewable")
 	}
-	if _, err := s.PreviewWorkerRead(read.ID); err != nil {
-		t.Fatal(err)
+	if _, err := s.PreviewWorkerRead(read.ID); err == nil {
+		t.Fatal("Worker HTML remains previewable")
 	}
 	if len(opened) != 0 {
 		t.Fatal("passive open")
@@ -88,7 +88,10 @@ func TestHTMLAttachmentUsesRetainedBytes(t *testing.T) {
 	backend.ConfigureWorkerInputs(b, store)
 	b.ConfigureUploadArtifactCopies(workerfiles.OpenOutputs(filepath.Join(root, "copies")))
 	var calls int
+	var copied string
 	s := &Service{
+		copyText:            func(text string) bool { copied = text; return true },
+		resolveArtifact:     func(id string) (string, error) { return backend.ResolveRemoteArtifact(b, id) },
 		resolveArtifactCopy: func(id string) (api.TaskFileCopy, error) { return backend.ResolveRemoteArtifactCopy(b, id) },
 		openHTMLFile: func(p string) error {
 			calls++
@@ -98,6 +101,9 @@ func TestHTMLAttachmentUsesRetainedBytes(t *testing.T) {
 			}
 			return nil
 		},
+	}
+	if err := s.CopyArtifactContent(refs[0].ID); err != nil || copied != "<p>original</p>" || calls != 0 {
+		t.Fatal("copy HTML source without launching a browser", err)
 	}
 	if err := s.OpenHTMLDocument(refs[0].ID); err != nil || calls != 1 {
 		t.Fatal("attachment open", err)

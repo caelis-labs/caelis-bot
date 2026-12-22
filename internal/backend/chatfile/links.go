@@ -22,7 +22,12 @@ import (
 
 const CitationPrefix = "chat-citation-"
 
-var artifactLink = regexp.MustCompile(`\[([^\]\n]+)\]\(([^)\n]+)\)`)
+// A linked screenshot is a single delivery in the text-only projection.
+// Keep its title instead of leaking the outer document path.
+// Match the whole linked image first, even if only its inner image is local.
+const linkPath = `(?:<[^>\n]+>|[^)\n]+)`
+
+var artifactLink = regexp.MustCompile(`\[(?:!\[([^\]\n]*)\]\(` + linkPath + `\)|([^\]\n]+))\]\((` + linkPath + `)\)`)
 
 // The adapter owns the durable handle map. Only Codex also binds temporary
 // results from native activity outside the Notebook.
@@ -65,8 +70,8 @@ func (s Projector) Project(view *api.Item) {
 		return
 	}
 	document := goldmark.DefaultParser().Parse(text.NewReader([]byte(view.Text)))
-	seen := make(map[string]bool)
-	destinations := make(map[string]bool)
+	seen := make(map[string]string)
+	destinations := make(map[string]string)
 	artifacts := make(map[string]bool)
 	_ = ast.Walk(document, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
 		if !entering {
@@ -83,21 +88,21 @@ func (s Projector) Project(view *api.Item) {
 		}
 		destination, name := markdownfile.LinkTarget(target)
 		value := markdownfile.Decode(destination)
-		admitted, visited := seen[value]
+		filename, visited := seen[value]
 		if !visited {
 			link, ok := s.chatLink(view.ID, destination, name)
-			admitted = ok
-			seen[value] = ok
-			if admitted {
+			if ok {
+				filename = link.File.Name
 				view.Links = append(view.Links, link)
 				if link.File.ID != "" && !artifacts[link.File.ID] {
 					view.Artifacts = append(view.Artifacts, link.File)
 					artifacts[link.File.ID] = true
 				}
 			}
+			seen[value] = filename
 		}
-		if admitted {
-			destinations[string(target)] = true
+		if filename != "" {
+			destinations[string(target)] = filename
 		}
 		return ast.WalkContinue, nil
 	})
@@ -109,10 +114,15 @@ func (s Projector) Project(view *api.Item) {
 	// parsed links admitted above participate in this compatibility path.
 	view.Text = artifactLink.ReplaceAllStringFunc(view.Text, func(match string) string {
 		parts := artifactLink.FindStringSubmatch(match)
-		if destinations[strings.Trim(parts[2], "<>")] {
-			return parts[1]
+		filename := destinations[strings.Trim(parts[3], "<>")]
+		if filename == "" {
+			return match
 		}
-		return match
+		label := parts[1] + parts[2] // image alt or ordinary link text
+		if strings.TrimSpace(label) == "" {
+			return filename
+		}
+		return label
 	})
 }
 

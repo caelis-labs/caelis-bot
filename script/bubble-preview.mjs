@@ -935,7 +935,7 @@ export const Call={ByName:async(name,...args)=>{
  }
  if(previewParams.get('fixture')==='document-reader'){
   if(method==='CurrentArtifactPreview'){
-   const name=window.fixtureFile||'REPORT.html';
+   const name=window.fixtureFile||'notes.md';
    return {id:name,name};
   }
   if(method==='PreviewArtifact'){
