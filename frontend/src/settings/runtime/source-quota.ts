@@ -33,6 +33,21 @@ export function quotaCredits(quota:ModelSourceQuota|null|undefined):string|undef
  if(typeof balance==='string'&&balance.length<=32&&/^[0-9]+([.][0-9]+)?$/.test(balance))return balance;
 }
 
+export function formatQuotaCredits(balance:string):string{
+ const match=/^([0-9]+)(?:\.([0-9]+))?$/.exec(balance);
+ if(!match)return balance;
+ const [,whole,fraction='']=match;
+ if(fraction.length<=2){
+  const trimmed=fraction.replace(/0+$/,'');
+  return trimmed?`${BigInt(whole)}.${trimmed}`:BigInt(whole).toString();
+ }
+ const scaled=BigInt(whole+fraction.slice(0,2));
+ const rounded=fraction[2]>='5'?scaled+1n:scaled;
+ const intPart=rounded/100n;
+ const fracPart=(rounded%100n).toString().padStart(2,'0').replace(/0+$/,'');
+ return fracPart?`${intPart}.${fracPart}`:intPart.toString();
+}
+
 export function quotaLevel(percent:number):'high'|'medium'|'low'{
  if(percent<=10)return 'low';
  if(percent<=30)return 'medium';

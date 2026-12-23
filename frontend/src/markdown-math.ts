@@ -66,6 +66,8 @@ function mathEnd(source: string, start: number, block: boolean): number {
    // A price can also precede a real formula without a space in Chinese prose.
    if (dollar && (/\s/.test(source[i - 1]) || /[\w$]/.test(source[i + 1] ?? '') ||
     /^\d[\d,.]*[，。！？、；：]/.test(value))) return -1;
+   // Keep shell command and parameter expansions literal (e.g. $HOME ... "$(mktemp -d)" or "${VAR}").
+   if (dollar && (source[i + 1] === '(' || source[i + 1] === '{')) return -1;
    // Leave links to Markdown, including a dollar before the label closes.
    if (dollar && hasAutolink(value)) return -1;
    if (dollar && /^\d/.test(value) && value.lastIndexOf('[') > value.lastIndexOf(']')) return -1;
