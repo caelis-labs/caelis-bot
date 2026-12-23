@@ -178,6 +178,7 @@ func (s *Session) connectResident(ctx context.Context, selection ...api.WorkExec
 	s.mu.Lock()
 	s.connected = true
 	s.issue = ""
+	s.requestRefreshLocked()
 	s.bumpLocked()
 	s.mu.Unlock()
 	return nil
@@ -396,6 +397,9 @@ func (s *Session) connect(ctx context.Context, selection ...api.WorkExecutionSet
 	}
 	s.mu.Lock()
 	s.observationBudgets = nil // Only a successful new owner grants new observation attempts.
+	if !s.retainedWorkers && s.state.Session.SessionId != "" {
+		s.ensureStreamLocked(s.state.Session.SessionId)
+	}
 	s.mu.Unlock()
 	connected = true
 	return nil

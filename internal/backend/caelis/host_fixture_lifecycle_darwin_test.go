@@ -133,7 +133,7 @@ func TestNativePrivateHostLifecycle(t *testing.T) {
 				if err = s.Connect(ctx); err != nil {
 					t.Fatal(err)
 				}
-				waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend })
+				waitAcceptance(t, ctx, func() bool { return s.ConversationState().Observed && s.Snapshot().CanSend })
 				submitAcceptance(t, ctx, s, "CASE_LIFECYCLE_FOREGROUND")
 				session := s.ConversationState().Session
 				waitFixtureDTW(t, ctx, s.client, session)
@@ -149,7 +149,7 @@ func TestNativePrivateHostLifecycle(t *testing.T) {
 					if err != nil || d.InstanceID == value(info.InstanceId) || s.ConversationState().Session != session {
 						t.Fatal("managed replacement lost original Store/session identity", err)
 					}
-					waitAcceptance(t, ctx, func() bool { return s.Snapshot().CanSend })
+					waitAcceptance(t, ctx, func() bool { return s.ConversationState().Observed && s.Snapshot().CanSend })
 					submitAcceptance(t, ctx, s, "CASE_LIFECYCLE_MANAGED")
 					waitFixtureDTW(t, ctx, s.client, session)
 					reportFixtureProcesses(t, ctx, fixture, foreground, true)
