@@ -12,7 +12,7 @@ import tempfile
 import zipfile
 
 MODULE = "github.com/wailsapp/wails/v3"
-VERSION = "v3.2.0-nightly.20261205"
+VERSION = "v3.2.0-nightly.20261216"
 ROOT = Path(__file__).resolve().parents[1]
 
 
