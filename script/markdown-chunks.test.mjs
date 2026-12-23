@@ -71,6 +71,17 @@ test('math reaches the renderer verbatim before escapes, emphasis and GFM proces
 test('amounts, literal paths, links, code and card payloads do not become formulas', () => {
  const literal = String.raw`金额 $5 到 $10，$12.99–$20，\$x\$。C:\Data\[x\]\file D:\资料\(foo\) C:\(tmp\) /a/$HOME/$name`;
  assert.deepEqual(richMarkdown(String.raw`仅 $5，再看$\frac{1}{2}$`).formulas, [String.raw`$\frac{1}{2}$`]);
+ const shell = 'PLAYWRIGHT_MODULE=$HOME/WorkDir/caelis-labs/tiny-magpie/node_modules/playwright/index.mjs /opt/homebrew/opt/node@24/bin/node script/night-rest-browser.mjs settings "$(mktemp -d)" chrome';
+ const shellBraces = 'DIR=$HOME/work "${TMPDIR}"';
+ for (const live of [true, false]) {
+  const view = richMarkdown(`已验证可用命令 ${shell} 。公式 $x+1$`, live);
+  assert.deepEqual(view.formulas, ['$x+1$']);
+  assert.ok(view.html.includes(shell.replaceAll('"', '&quot;')), view.html);
+  assert.doesNotMatch(view.html, /<em>|<sub>/);
+  const bracesView = richMarkdown(`${shellBraces} 公式 $(a+b)$`, live);
+  assert.deepEqual(bracesView.formulas, ['$(a+b)$']);
+  assert.ok(bracesView.html.includes(shellBraces.replaceAll('"', '&quot;')), bracesView.html);
+ }
  const card = 'root = Text("$inside$")';
  const input = [literal, '`$x$ and \\(x\\)`', '```go\nvalue := "$x$"\n```',
   '    $$literal$$', '[report](https://example.com/$key$)', `<a2ui>\n${card}\n</a2ui>`,

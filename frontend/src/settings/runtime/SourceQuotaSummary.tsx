@@ -1,7 +1,7 @@
 import type {CSSProperties} from 'react';
 import type {ModelSourceQuota} from '../../backend/contract';
 import {useI18n} from '../../i18n';
-import {activeQuotaGroups,formatQuotaResetTime,formatQuotaWindowLabel,quotaCredits,quotaLevel} from './source-quota';
+import {activeQuotaGroups,formatQuotaCredits,formatQuotaResetTime,formatQuotaWindowLabel,quotaCredits,quotaLevel} from './source-quota';
 
 export function SourceQuotaSummary({quota,now,hint}:{quota:ModelSourceQuota|null|undefined;now?:Date;hint?:string}){
  const {t,locale}=useI18n();
@@ -11,7 +11,7 @@ export function SourceQuotaSummary({quota,now,hint}:{quota:ModelSourceQuota|null
  if(!group&&credits===undefined)return hint?<small>{hint}</small>:null;
  return <span className="model-source-quota">
   {group&&quota?.source==='antigravity'&&<span className="model-source-quota-detail">{group.name}</span>}
-  {credits!==undefined&&<span className="model-source-quota-detail">{t('settings.quotaCredits',{balance:credits==='unlimited'?t('settings.quotaUnlimited'):credits})}</span>}
+  {credits!==undefined&&<span className="model-source-quota-detail">{t('settings.quotaCredits',{balance:credits==='unlimited'?t('settings.quotaUnlimited'):formatQuotaCredits(credits)})}</span>}
   {group&&<span className="model-source-quota-windows">
     {group.windows.map(win=>{
      const label=formatQuotaWindowLabel(win,t);

@@ -1162,9 +1162,9 @@ Context records source, freshness and unknown fields. Foreground is not task bin
 Local idle/attention and independent bounded pass-through props use no idle model.
 User input and pending decisions preempt decoration; hide/Space/disposal reclaims props.
 
-The native appearance registry saves an explicit costume or the optional
-local-time choice. Each active surface derives its outfit and follow portrait
-at local minute boundaries and on resume. Clock changes never write preferences.
+The native appearance registry saves an explicit costume or character selection
+and resolves retired built-in selections (including the former local-time auto
+outfit) to the fixed default outfit without rewriting existing manual choices.
 The renderer measures visible quiet time with a monotonic clock. Only a late-night
 idle Caelis pose can drift off. The host combines resident activity with confirmed
 Worker activity from the existing watchlist, even for unpinned work. New message

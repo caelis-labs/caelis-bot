@@ -8,8 +8,8 @@ import {parseGLB} from './parse-glb.mjs';
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
 after(()=>server.close());
 const load=name=>server.ssrLoadModule('/src/character/'+name+'.ts');
-const {characterSource,defaultCharacterKey:sage,localTimeKey:auto,starWitchKey:witch}=await load('assets');
-const {outfitAt}=await load('local-time');
+const {characterSource,defaultCharacterKey:sage,starWitchKey:witch}=await load('assets');
+const {lateNight}=await load('local-time');
 const {exchangeCostume,fitSageSleeves}=await load('costume');
 const {NightRest}=await load('night-rest');
 const {FacialAnimation}=await load('face');
@@ -22,19 +22,10 @@ const model=async key=>{
  return prepareCharacter(await parseGLB('frontend/public'+source.url),source);
 };
 
-test('local costume changes across midnight, travel and dawn never replace a stored choice',()=>{
- const selected=preference(auto);
- for(const [hour,key] of [[19,sage],[20,witch],[23,witch],[0,witch],[5,witch],[6,sage],[1,witch],[12,sage]]){
-  const shown=outfitAt(selected,hour);
-  assert.equal(shown.key,key);
-  assert.equal(shown.model,key===witch?'/models/caelis-star-witch-v1.glb':'');
-  assert.equal(shown.selection,selected.selection);
-  assert.equal(shown.revision,selected.revision);
-  for(const manual of [sage,witch,'builtin:whale-girl/maid','example@1/character/id/outfit'].map(preference)){
-   assert.equal(outfitAt(manual,hour),manual);
-  }
+test('late-night sleep window still follows local civil time',()=>{
+ for(const [hour,expected] of [[19,false],[20,false],[22,false],[23,true],[0,true],[5,true],[6,false],[12,false]]){
+  assert.equal(lateNight(hour),expected,`hour ${hour}`);
  }
- assert.deepEqual(selected,preference(auto));
 });
 
 test('visible quiet time gates drowsiness, waking resets it, reduced motion goes straight to a still pose',()=>{

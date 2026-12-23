@@ -5,9 +5,11 @@ import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {
  activeQuotaGroups,
+ formatQuotaCredits,
  formatQuotaResetTime,
  formatQuotaWindowLabel,
  nextQuotaExpiryDelayMs,
+ quotaCredits,
  quotaLevel,
  readSourceQuotas,
 } from '../frontend/src/settings/runtime/source-quota.ts';
@@ -156,7 +158,7 @@ test('SourceQuotaSummary renders group, window, remaining percent, and optional 
    ],
   },
  }));
- assert.match(codexHtml, /Credits 12\.50</);
+ assert.match(codexHtml, /Credits 12\.5</);
  assert.doesNotMatch(codexHtml, /GPT-5\.3-Codex-Spark/);
  assert.match(codexHtml, /data-level="high"/);
  assert.doesNotMatch(codexHtml, /data-level="low"/);
@@ -165,6 +167,32 @@ test('SourceQuotaSummary renders group, window, remaining percent, and optional 
  // Empty or expired quota renders nothing (no warning flash or fallback text).
  assert.equal(renderToStaticMarkup(React.createElement(SourceQuotaSummary, {now, quota: null})), '');
  assert.equal(renderToStaticMarkup(React.createElement(SourceQuotaSummary, {now, quota: {source: 'codex', groups: []}})), '');
+});
+
+test('credits format to at most two trimmed decimals while preserving the raw balance',async()=>{
+ const cases = [
+  ['4949.7996827500', '4949.8'],
+  ['12.50', '12.5'],
+  ['12.00', '12'],
+  ['0', '0'],
+  ['0.00', '0'],
+  ['0.004', '0'],
+  ['0.005', '0.01'],
+  ['12.34', '12.34'],
+  ['12.344', '12.34'],
+  ['12.345', '12.35'],
+  ['99.999', '100'],
+  ['999999999999999999.999', '1000000000000000000'],
+ ];
+ for (const [raw, expected] of cases) {
+  assert.equal(formatQuotaCredits(raw), expected, raw);
+ }
+ const rawQuota = {source: 'codex', credits: {balance: '4949.7996827500', unlimited: false}, groups: []};
+ assert.equal(quotaCredits(rawQuota), '4949.7996827500');
+ const html = renderToStaticMarkup(React.createElement(SourceQuotaSummary, {quota: rawQuota}));
+ assert.match(html, /Credits 4949\.8</);
+ assert.doesNotMatch(html, /4949\.7996827500/);
+ assert.equal(rawQuota.credits.balance, '4949.7996827500');
 });
 
 test('credits stay independent with no windows, weekly only, and unknown balance',async()=>{

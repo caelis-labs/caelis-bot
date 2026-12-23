@@ -39,7 +39,6 @@ func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 	defaultKey := "builtin:" + pack.DefaultCharacter
 	var figures []builtinFigure
 	for _, character := range pack.Characters {
-		var sage, witch bool
 		for _, variant := range character.Variants {
 			name := character.Name
 			if name == "" { // Built-in contracts v1–v3 have only a character ID.
@@ -50,14 +49,6 @@ func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 				name += " · " + variant.ID
 			}
 			id := "builtin:" + character.ID + "/" + variant.ID
-			if character.ID == "caelis" && variant.Model != "" {
-				switch variant.ID {
-				case "sage-dress":
-					sage = true
-				case "star-witch":
-					witch = true
-				}
-			}
 			model := publicURL(variant.Model)
 			if character.ID == pack.DefaultCharacter && variant.ID == pack.DefaultVariant {
 				id = defaultKey
@@ -65,14 +56,13 @@ func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 			}
 			figures = append(figures, builtinFigure{Choice{id, name, "", "内置"}, figure{model, publicURL(variant.Avatar)}, character.Hidden})
 		}
-		// Persist the user's choice, never a clock-driven change. Each surface
-		// resolves the two bundled models using its current local time.
-		if sage && witch && !character.Hidden && defaultKey == "builtin:caelis" && pack.DefaultVariant == "sage-dress" {
-			figures = append(figures, builtinFigure{choice: Choice{"builtin:caelis/local-time", "Caelis · Day & night", "", "内置"}})
-		}
 	}
-	// Recognize the former recovery-model choice on profile upgrade.
-	return append(figures, builtinFigure{Choice{"builtin:stick", "Stick", "", "内置"}, figure{model: publicURL(pack.FallbackModel)}, true}), defaultKey
+	// Recognize retired built-in selections on profile upgrade.
+	return append(
+		figures,
+		builtinFigure{Choice{"builtin:caelis/local-time", "", "", "内置"}, figure{}, true},
+		builtinFigure{Choice{"builtin:stick", "Stick", "", "内置"}, figure{model: publicURL(pack.FallbackModel)}, true},
+	), defaultKey
 }
 
 // Resolve retired selections at both admission and startup. Keep the original
