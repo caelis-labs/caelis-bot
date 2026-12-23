@@ -1,6 +1,8 @@
 package contentpack
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -23,9 +25,12 @@ func TestCaelisCostumePreference(t *testing.T) {
 	r := open()
 	state := r.BotState()
 	if state.Appearance.Selection.Character != sage {
-		t.Fatalf("unexpected opt-in: %+v", state.Appearance)
+		t.Fatalf("unexpected default: %+v", state.Appearance)
 	}
-	for _, id := range []string{auto, witch, sage, auto, "builtin:whale-girl/maid"} {
+	if slices.ContainsFunc(state.Characters, func(c Choice) bool { return c.ID == auto }) {
+		t.Fatalf("local-time choice must be removed: %+v", state.Characters)
+	}
+	for _, id := range []string{witch, sage, "builtin:whale-girl/maid"} {
 		if !slices.ContainsFunc(state.Characters, func(c Choice) bool { return c.ID == id }) {
 			t.Fatalf("missing choice %s", id)
 		}
@@ -38,17 +43,30 @@ func TestCaelisCostumePreference(t *testing.T) {
 		if got.Selection != wanted || got.Key != id {
 			t.Fatalf("restore %s: %+v", id, got)
 		}
-		if (id == sage || id == auto) && (got.Model != "" || got.Avatar != "") {
+		if id == sage && (got.Model != "" || got.Avatar != "") {
 			t.Fatal(got)
 		}
 		if id == witch && (got.Model != "/models/caelis-star-witch-v1.glb" || got.Avatar != "") {
 			t.Fatal(got)
 		}
 	}
-	for _, id := range []string{"sage-dress", "star-witch"} {
-		old, _ := readBuiltinFigures(`{"defaultCharacter":"caelis","defaultVariant":"sage-dress","characters":[{"id":"caelis","variants":[{"id":"` + id + `","model":"only.glb"}]}]}`)
-		if slices.ContainsFunc(old, func(f builtinFigure) bool { return f.choice.ID == auto }) {
-			t.Fatal("no day/night mode with only " + id)
-		}
+
+	// Legacy automatic preference resolves to the fixed default outfit on restart.
+	if err := os.WriteFile(filepath.Join(root, "selection.json"), []byte(`{"character":"builtin:caelis/local-time","avatar":"follow"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	r = open()
+	restored := r.BotState()
+	if restored.Appearance.Selection != (Selection{Character: sage, Avatar: "follow"}) || restored.Appearance.Key != sage || restored.Appearance.Model != "" || restored.Appearance.Avatar != "" {
+		t.Fatalf("legacy local-time did not resolve to default outfit: %+v", restored.Appearance)
+	}
+	if restored.Notice != "" {
+		t.Fatalf("unexpected notice for retired local-time choice: %q", restored.Notice)
+	}
+	if _, err := r.Select(Selection{Character: auto, Avatar: "follow"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := open().BotState().Appearance; got.Selection.Character != sage || got.Key != sage {
+		t.Fatalf("selecting retired local-time must persist default outfit: %+v", got)
 	}
 }

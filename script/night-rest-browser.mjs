@@ -21,7 +21,7 @@ const zone=delta===0?'UTC':delta<=12?'Etc/GMT-'+delta:'Etc/GMT+'+(24-delta);
 const page=await browser.newPage({viewport:mode==='settings'?{width:660,height:808}:{width:180,height:240},deviceScaleFactor:2,timezoneId:travel?undefined:measured?zone:'Asia/Shanghai',reducedMotion:mode.endsWith('quiet')?'reduce':'no-preference'});
 const csp='default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' http: https: data: blob:; font-src \'self\'; connect-src \'self\'; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'';
 const errors=[],events=[],requests=[];
-const day='builtin:caelis',night=day+'/star-witch',auto=day+'/local-time';
+const day='builtin:caelis',night=day+'/star-witch';
 const choose=(key,revision)=>page.evaluate(([key,r])=>window.choose(key,r),[key,revision]);
 const forward=(ms,count=1)=>page.evaluate(([ms,count])=>window.step(ms,count),[ms,count]);
 const wall=(hour,minute=0,event='focus')=>page.evaluate(args=>window.wall(...args),[hour,minute,event]);
@@ -72,7 +72,7 @@ await page.route('**/*',async route=>{
  return route.fulfill({body,contentType:path.endsWith('glb')?'model/gltf-binary':path.endsWith('png')?'image/png':'image/webp'});
 });
 try{
- const starting=mode==='settings'?day:auto;
+ const starting=['quiet','rest','masks','masks-quiet','cold'].includes(mode)?night:day;
  const session=travel?await page.context().newCDPSession(page):null;
  if(session)await session.send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Shanghai'});
  if(mode==='cold')fail=true;
@@ -124,86 +124,87 @@ try{
    await page.locator('.character-preview figcaption').waitFor({state:'hidden'});
   };
   await label.waitFor();
+  assert.equal((await label.textContent()).trim(),'鼠尾草裙');
+  await label.click();
+  const options=await page.getByRole('menuitemradio').allTextContents();
+  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','鲸鱼娘']);
+  await page.keyboard.press('Escape');
   const canvas=page.locator('.character-preview canvas');
   await canvas.waitFor();
   const original=await canvas.elementHandle();
   const loading=page.waitForRequest('**/caelis-star-witch-v1.glb');
   delay=true;
-  const switched=select(/星空小魔女/);
+  const switched=select(/^星空小魔女$/);
   await loading;
   assert.ok(await original.evaluate(el=>el.isConnected),'Retain the last complete preview');
   delay=false;hold.resolve();await switched;
   assert.equal(await original.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
+  assert.equal((await label.textContent()).trim(),'星空小魔女');
   await page.locator('.portrait-avatar img[src*="witch"]').waitFor();
   await shot('settings-night');
   await page.evaluate(()=>{window.loseReply=true;});
-  await select(/日夜自动换装/);
-  await label.locator('.settings-select-value > .settings-select-option-copy').filter({hasText:/日夜自动换装/}).waitFor({timeout:4000});
+  await select(/^鼠尾草裙$/);
+  await label.locator('.settings-select-value > .settings-select-option-copy').filter({hasText:/^鼠尾草裙$/}).waitFor({timeout:4000});
   assert.equal(await page.locator('.operation-error').count(),0);
-  await page.getByText(/晚上 8 点/).waitFor();
-  await shot('settings-auto');
+  assert.equal(await page.getByText(/日夜自动换装|晚上 8 点|Caelis ·/).count(),0);
   await label.click();await shot('settings-menu');
   await page.keyboard.press('Escape');
-  await select(/鼠尾草裙/);
   await page.locator('.portrait-avatar img[src*="sage"]').waitFor();
-  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,3);
+  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,2);
   const sage=await canvas.elementHandle(),baseline=latest();
-  fail=true;await label.click();await page.getByRole('menuitemradio',{name:/星空小魔女/}).click();
+  fail=true;await label.click();await page.getByRole('menuitemradio',{name:/^星空小魔女$/}).click();
   await page.getByText(/仍显示上一次的预览/).waitFor({timeout:12000});
   assert.equal(latest()-baseline,3);
   assert.ok(await sage.evaluate(el=>el.isConnected&&el.clientHeight>0));
   assert.equal(await canvas.count(),1);
   await shot('settings-unavailable');
   fail=false;
-  await select(/鼠尾草裙/);await select(/星空小魔女/);
+  await select(/^鼠尾草裙$/);await select(/^星空小魔女$/);
   assert.equal(await sage.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
-  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,6);
+  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,5);
  }else{
   const expected=['quiet','rest','masks','masks-quiet'].includes(mode)?night:day;
   await see(expected);const initial=await stats('initial');
   assert.equal(initial.maskBytes,5400);
   if(mode!=='cold')await forward(34,2);await shot('initial');
   if(session){
-   // The epoch stays fixed. Only the page's actual time zone changes.
+   // The epoch stays fixed. Crossing time zones must never change the chosen outfit.
    const stamp=await page.evaluate(()=>Date.now());
-   for(const [timezoneId,hour,key,event] of [
-    ['Pacific/Auckland',0,night,'pet-visibility'],
-    ['America/New_York',6,day,'focus'],
-    ['Pacific/Honolulu',1,night,'pageshow'],
+   for(const [timezoneId,hour,event] of [
+    ['Pacific/Auckland',0,'pet-visibility'],
+    ['America/New_York',6,'focus'],
+    ['Pacific/Honolulu',1,'pageshow'],
    ]){
     await session.send('Emulation.setTimezoneOverride',{timezoneId});
     const clock=await page.evaluate(()=>[Date.now(),new Date().getHours(),new Intl.DateTimeFormat().resolvedOptions().timeZone]);
     assert.deepEqual(clock,[stamp,hour,timezoneId]);
-    await emit(event,true);await see(key);
+    await emit(event,true);await forward(1000,2);
     const snapshot=await stats(timezoneId);
-    assert.equal(snapshot.revision,initial.revision);assert.equal(snapshot.presentation,key);
+    assert.equal(snapshot.active,day);
+    assert.equal(snapshot.revision,initial.revision);assert.equal(snapshot.presentation,day);
    }
-   // A visible application may have received no wake or focus event.
    await session.send('Emulation.setTimezoneOverride',{timezoneId:'Europe/Paris'});
-   await forward(1000,2);await see(day);
+   await forward(1000,2);
    const result=await stats('Paris at minute boundary');
-   assert.deepEqual(result.changes,[day,night,day,night,day]);
+   assert.deepEqual(result.changes,[day]);
    await session.detach();
   }else if(mode==='clock'){
    await forward(1000,2);
-   await see(night);await forward(34,2);await shot('night');
-   const dressed=await stats('20:00');
-   assert.equal(dressed.revision,initial.revision);
-   assert.deepEqual(dressed.changes,[day,night]);
-   assert.equal(dressed.calls.filter(x=>x==='Appearance').length,1);
-   assert.equal(dressed.calls.filter(x=>x==='Placement').length,1);
-   assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
+   assert.equal((await stats('20:00 stays day')).active,day);
    await wall(23,59,'pageshow');await forward(1000,60);
-   assert.equal((await stats('midnight')).active,night);
-   await wall(6,0,'pageshow');await see(day);await forward(34);await shot('dawn');
-   await wall(2,0,'focus');await see(night);
-   await choose(day);await see(day);await wall(23);await forward(1000,2);
-   assert.equal((await stats('fixed day')).active,day);
-   await choose(night);await see(night);await wall(12);
+   assert.equal((await stats('midnight stays day')).active,day);
+   await choose(night);await see(night);await forward(34,2);await shot('night');
+   assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
+   await wall(6,0,'pageshow');await forward(1000,2);
+   assert.equal((await stats('dawn stays night')).active,night);
+   await wall(12,0,'focus');await forward(1000,2);
+   assert.equal((await stats('noon stays night')).active,night);
    await choose(day,1);await forward(1000,2);
    assert.equal((await stats('manual and stale revision')).active,night);
+   await choose(day);await see(day);
+   assert.equal((await stats('manual day')).active,day);
    assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
   }else if(mode==='cycles'){
    const counts={};
@@ -220,7 +221,7 @@ try{
   }else if(mode==='stale'){
    delay=true;
    const load=page.waitForRequest('**/caelis-star-witch-v1.glb');
-   await wall(20);await load;await forward(40,3);await shot('delayed');
+   await choose(night);await load;await forward(40,3);await shot('delayed');
    assert.equal((await stats('held')).active,day);
    await choose(day);delay=false;
    const done=page.waitForEvent('requestfinished',r=>r.url().endsWith('witch-v1.glb'));
@@ -232,7 +233,7 @@ try{
    assert.deepEqual((await stats('late parse')).changes,[day,night]);
   }else if(mode==='failure'||mode==='corrupt'||mode==='cold'){
    fail=mode!=='corrupt';corrupt=mode==='corrupt';
-   if(mode!=='cold')await wall(21);
+   if(mode!=='cold')await choose(night);
    for(const ms of [800,3200]){
     await until(ms=>{window.step(0);return window.info.next.includes(ms);},ms);
     assert.equal((await stats('held until '+ms)).active,day);
@@ -333,8 +334,8 @@ try{
    await wall(5,55);await forward(1000,202);
    assert.equal((await stats('last night')).depth,1);
    await wall(6,0,'');await forward(1000,60);
-   await see(day);await forward(50,12);
    assert.equal((await stats('6am')).depth,0);
+   assert.equal((await stats('6am')).active,night);
    await shot('day');
   }
   const result=await stats('final');

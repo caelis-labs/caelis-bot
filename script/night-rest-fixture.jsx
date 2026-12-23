@@ -8,14 +8,14 @@ import {CharacterMotion} from '../frontend/src/character/character-motion';
 import {AppearanceSettings} from '../frontend/src/AppearanceSettings';
 import {I18nProvider} from '../frontend/src/i18n';
 import {BotAvatar} from '../frontend/src/BotAvatar';
-import {defaultCharacterKey,starWitchKey,localTimeKey,characterSource} from '../frontend/src/character/assets';
+import {defaultCharacterKey,starWitchKey,characterSource} from '../frontend/src/character/assets';
 import {observeAppearance} from '../frontend/src/appearance';
 import '../frontend/src/application.css';
 
 const config=new URL(location.href).searchParams;
 const raw=key=>({key,model:key===starWitchKey?characterSource(key,'').url:'',selection:{character:key,avatar:'follow'},avatar:'',revision:1});
-let choice=raw(config.get('key')||localTimeKey);
-const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,localTimeKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'Whale Girl':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
+let choice=raw(config.get('key')||defaultCharacterKey);
+const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'鲸鱼娘':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
 const info=window.info={masks:0,frames:0,changes:[],calls:[],depth:0,errors:0,active:'',presentation:'',snapshots:[],now:0,settled:0};
 const emit=window.send=(name,detail)=>window.dispatchEvent(new CustomEvent(name,{detail}));
 const choose=window.choose=(key,revision=choice.revision+1)=>{
