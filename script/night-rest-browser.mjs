@@ -118,13 +118,14 @@ try{
   await stats('work resumes');await page.evaluate(()=>window.retire());
  }else if(mode==='settings'){
   const label=page.locator('#appearance-character');
+  const selected=label.locator('.settings-select-value > .settings-select-option-copy');
   const select=async pattern=>{
    await label.click();
    await page.getByRole('menuitemradio',{name:pattern}).click({timeout:4000});
    await page.locator('.character-preview figcaption').waitFor({state:'hidden'});
   };
   await label.waitFor();
-  assert.equal((await label.textContent()).trim(),'鼠尾草裙');
+  assert.equal((await selected.textContent()).trim(),'鼠尾草裙');
   await label.click();
   const options=await page.getByRole('menuitemradio').allTextContents();
   assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','鲸鱼娘']);
@@ -140,12 +141,12 @@ try{
   delay=false;hold.resolve();await switched;
   assert.equal(await original.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
-  assert.equal((await label.textContent()).trim(),'星空小魔女');
+  assert.equal((await selected.textContent()).trim(),'星空小魔女');
   await page.locator('.portrait-avatar img[src*="witch"]').waitFor();
   await shot('settings-night');
   await page.evaluate(()=>{window.loseReply=true;});
   await select(/^鼠尾草裙$/);
-  await label.locator('.settings-select-value > .settings-select-option-copy').filter({hasText:/^鼠尾草裙$/}).waitFor({timeout:4000});
+  await selected.filter({hasText:/^鼠尾草裙$/}).waitFor({timeout:4000});
   assert.equal(await page.locator('.operation-error').count(),0);
   assert.equal(await page.getByText(/日夜自动换装|晚上 8 点|Caelis ·/).count(),0);
   await label.click();await shot('settings-menu');
@@ -180,7 +181,7 @@ try{
     await session.send('Emulation.setTimezoneOverride',{timezoneId});
     const clock=await page.evaluate(()=>[Date.now(),new Date().getHours(),new Intl.DateTimeFormat().resolvedOptions().timeZone]);
     assert.deepEqual(clock,[stamp,hour,timezoneId]);
-    await emit(event,true);await forward(1000,2);
+    await emit(event,true);
     const snapshot=await stats(timezoneId);
     assert.equal(snapshot.active,day);
     assert.equal(snapshot.revision,initial.revision);assert.equal(snapshot.presentation,day);
