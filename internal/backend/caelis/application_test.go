@@ -287,3 +287,96 @@ func TestResidentCreateAndReconnectOmitRetiredInstructions(t *testing.T) {
 		t.Fatalf("reconnect implicitly rebound capability configuration: creates=%d rebinds=%d", creates, rebinds)
 	}
 }
+
+func TestLegacyCallbackCatalogSessionRetiresAndMigratesOnce(t *testing.T) {
+	const sid = "legacy-resident"
+	root := t.TempDir()
+	revision := wire.Uint64Decimal("1")
+	active := true
+	legacyTools := []wire.SessionToolDefinition{{
+		Name: "bot_schedule", Description: "legacy",
+		InputSchema: wire.JSONObject{"type": "object", "properties": map[string]any{}},
+	}}
+	saved := wire.SessionProfile{Execution: "workspace-write", Model: "fixture-model", Tools: legacyTools}
+	cancels, rebinds := 0, 0
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/api/control/v1") {
+		case "/sessions/" + sid + "/profile":
+			writeFixture(w, wire.SessionBinding{SessionId: sid, PrincipalId: "owner", Profile: saved})
+		case "/sessions/" + sid + "/reviewer-state":
+			writeFixture(w, wire.SessionReviewerState{SessionId: sid, ApprovalMode: "manual", Status: "manual"})
+		case "/sessions/" + sid + "/state":
+			writeFixture(w, wire.SessionState{
+				SessionId: sid,
+				Run:       wire.RunState{Active: pointer(active), HandleId: pointer("h1"), RunId: pointer("r1"), TurnId: pointer("t1")},
+			})
+		case "/sessions/" + sid + "/cancel":
+			cancels++
+			var req wire.CancelRequest
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			if req.Target.TurnId != "t1" {
+				t.Errorf("cancelled unexpected turn: %+v", req.Target)
+			}
+			active = false
+			writeFixture(w, wire.CommandResult{OperationId: value(req.OperationId), Outcome: "committed"})
+		case "/sessions/" + sid + "/configuration":
+			if r.Method == http.MethodGet {
+				writeFixture(w, wire.SessionConfiguration{SessionId: sid, Revision: revision, Profile: &saved})
+				return
+			}
+			rebinds++
+			var req struct {
+				OperationID string                     `json:"operation_id"`
+				Patch       map[string]json.RawMessage `json:"patch"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			if string(req.Patch["tools"]) != "[]" {
+				t.Errorf("legacy migration did not clear tools: %s", req.Patch["tools"])
+			}
+			if err := json.Unmarshal(req.Patch["mcp_servers"], &saved.McpServers); err != nil {
+				t.Error(err)
+			}
+			if raw, ok := req.Patch["tool_sets"]; ok {
+				if err := json.Unmarshal(raw, &saved.ToolSets); err != nil {
+					t.Error(err)
+				}
+			}
+			saved.Tools = nil
+			revision = "2"
+			writeFixture(w, wire.CommandResult{
+				OperationId:   req.OperationID,
+				Outcome:       "committed",
+				Configuration: &wire.SessionConfiguration{SessionId: sid, Revision: revision, Profile: &saved},
+			})
+		default:
+			t.Errorf("unexpected request %s %s", r.Method, r.URL.Path)
+			http.NotFound(w, r)
+		}
+	})
+	s.state.Session = wire.SessionBinding{SessionId: sid, PrincipalId: "owner", Profile: saved}
+	s.execution.Model = "fixture-model"
+	tools := &api.ToolConnection{
+		NotebookDirectory: root,
+		Command:           "bot-fixture",
+		Args:              []string{"--bot-tools"},
+		PublishCaelisMCP:  func(dir string) (string, error) { return filepath.Join(dir, "resident-mcp-v2.json"), nil },
+	}
+	if err := s.ConfigureBotTools(tools); err != nil {
+		t.Fatal(err)
+	}
+	if s.profile.Inherit == nil || !value(s.profile.Inherit.CwdInstructions) {
+		t.Fatalf("expected inherit.cwd_instructions=true on current Bot profile: %+v", s.profile.Inherit)
+	}
+	for range 2 {
+		if err := s.ensureSession(t.Context(), s.client); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if cancels != 1 || rebinds != 1 || len(saved.Tools) != 0 || !hasNativeTaskMCP(&saved) {
+		t.Fatalf("unexpected legacy migration result: cancels=%d rebinds=%d tools=%d mcp=%+v", cancels, rebinds, len(saved.Tools), saved.McpServers)
+	}
+}

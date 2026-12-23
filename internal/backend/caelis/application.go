@@ -261,6 +261,39 @@ func (s *Session) ensureSession(ctx context.Context, host *client, selection ...
 		if err := s.recoverConfigurations(ctx); err != nil {
 			return err
 		}
+		desired, e = s.configuration(ctx, b.SessionId)
+		if e != nil {
+			return e
+		}
+	}
+	// Legacy callback-catalog Sessions still require retiring the active Turn
+	// and replacing the stored catalog with the native Bot MCP profile when
+	// reopened. Ordinary reconnects and model switches never implicitly rebind
+	// modern Sessions.
+	if len(desired.Profile.Tools) != 0 && s.tools != nil && s.tools.PublishCaelisMCP != nil {
+		if err := checkResidentMCP(desired.Profile.McpServers, s.profile.McpServers); err != nil {
+			return err
+		}
+		if err := s.retireCallbackTurn(ctx, b.SessionId, c); err != nil {
+			return err
+		}
+		profile := s.profile
+		patch := map[string]any{"mcp_servers": profile.McpServers, "skill_roots": profile.SkillRoots, "skill_dirs": profile.SkillDirs}
+		clearLegacyCatalog(patch, desired.Profile)
+		s.applyResidentToolSets(patch)
+		// Operation IDs share the Host principal namespace. Include the Session
+		// and the exact structured intent; never rewrite retained receipt IDs.
+		intent, err := json.Marshal(struct {
+			SessionID string         `json:"session_id"`
+			Revision  string         `json:"revision"`
+			Patch     map[string]any `json:"patch"`
+		}{b.SessionId, string(desired.Revision), patch})
+		if err != nil {
+			return err
+		}
+		if _, err := s.updateConfiguration(ctx, b.SessionId, "rebind-"+digest(intent), string(desired.Revision), patch); err != nil {
+			return err
+		}
 	}
 	return nil
 }

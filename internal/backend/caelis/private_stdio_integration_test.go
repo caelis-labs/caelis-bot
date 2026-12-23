@@ -146,9 +146,12 @@ func TestLegacyCallbackUpgrade(t *testing.T) {
 	profile := old.profile
 	profile.Model = opts.Execution.Model
 	profile.ToolsVersion = pointer(digest([]byte("[]")))
+	// v0.85.0 predates native workspace instruction inheritance (#630) and rejects
+	// inherit.cwd_instructions=true; clear it only when seeding the legacy Store.
+	profile.Inherit = nil
 	created, err := old.createResident(ctx, old.state.CreateID, profile)
 	if err != nil || !succeeded(created.Outcome) {
-		t.Fatal("create callback writer resident", created.Outcome, err)
+		t.Fatal("create callback writer resident", created.Outcome, created.ErrorCode, value(created.Detail), err)
 	}
 	oldID := value(created.SessionId)
 	if oldID == "" && created.Resource != nil {
@@ -232,6 +235,9 @@ func TestLegacyCallbackUpgrade(t *testing.T) {
 	connection.NotebookDirectory = root
 	if err := s.ConfigureBotTools(connection); err != nil {
 		t.Fatal(err)
+	}
+	if s.profile.Inherit == nil || !value(s.profile.Inherit.CwdInstructions) {
+		t.Fatal("upgraded Bot profile must retain inherit.cwd_instructions=true")
 	}
 	if err := s.Connect(ctx); err != nil {
 		t.Fatal(err)
