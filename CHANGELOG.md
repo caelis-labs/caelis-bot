@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.39.0](https://github.com/caelis-labs/caelis-bot/compare/v0.38.4...v0.39.0) (2026-12-23)
+
+
+### Features
+
+* **chat:** stream everyday A2UI cards and deliver HTML prototypes as files ([#651](https://github.com/caelis-labs/caelis-bot/issues/651)) ([db46336](https://github.com/caelis-labs/caelis-bot/commit/db46336b964dbdf2c8c1cb70b04001a5cbf55dc2))
+
+
+### Bug Fixes
+
+* **appearance:** remove day/night auto outfit and shorten outfit names ([#658](https://github.com/caelis-labs/caelis-bot/issues/658)) ([067f628](https://github.com/caelis-labs/caelis-bot/commit/067f628eb7a27f4228b43e5caa4c7df10f5dd5c3))
+* **caelis:** restart resident stream on reconnect and track detached macOS hosts ([#657](https://github.com/caelis-labs/caelis-bot/issues/657)) ([2b42abc](https://github.com/caelis-labs/caelis-bot/commit/2b42abcc1807de19c18af6bd4290e6490b45df06))
+* **caelis:** restore legacy callback upgrade from v0.85.0 to v0.97.3 ([#656](https://github.com/caelis-labs/caelis-bot/issues/656)) ([c00d597](https://github.com/caelis-labs/caelis-bot/commit/c00d5973ab735a283a70833abf28d63463610b01))
+* **deps:** integrate [#653](https://github.com/caelis-labs/caelis-bot/issues/653) Dependabot updates and [#654](https://github.com/caelis-labs/caelis-bot/issues/654) Caelis v0.97.3 pin ([#655](https://github.com/caelis-labs/caelis-bot/issues/655)) ([474dd3c](https://github.com/caelis-labs/caelis-bot/commit/474dd3cf2d0a822903d5297bfb23faaa6184a285))
+
 ## [0.38.4](https://github.com/caelis-labs/caelis-bot/compare/v0.38.3...v0.38.4) (2026-12-21)
 
 
