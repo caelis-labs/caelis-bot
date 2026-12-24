@@ -75,6 +75,7 @@ func newDeliveryFixture(t *testing.T) *deliveryFixture {
 		s.Items = append([]api.Item(nil), s.Items...)
 		s.Approvals = append([]api.Approval(nil), s.Approvals...)
 		s.ReportSources = append([]api.ReportSource(nil), s.ReportSources...)
+		s.ScheduledSources = append([]api.ScheduledSource(nil), s.ScheduledSources...)
 		return s
 	}, WorkStates: func() []api.WorkState {
 		f.mu.Lock()

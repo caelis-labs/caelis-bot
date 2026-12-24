@@ -19,6 +19,7 @@ const (
 )
 const ordinaryDelay = 30 * time.Second
 const progressDivider = "\n\n——\n\n"
+const turnReplyDivider = "\n\n────────\n\n"
 
 // This is a delivery spool, not conversation or execution state. Original IM
 // IDs, native interaction handles and the existing Outputs receipts remain the
@@ -49,6 +50,7 @@ type queuedDelivery struct {
 	WaitForQuestion bool                `json:"waitForQuestion,omitempty"`
 	Artifact        *api.Artifact       `json:"artifact,omitempty"`
 	TurnKey         string              `json:"turnKey,omitempty"`
+	TaskCard        bool                `json:"taskCard,omitempty"`
 }
 type deliveryObservation struct {
 	Digest   string `json:"digest"`
@@ -95,6 +97,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 	b.mu.Lock()
 	urgent := b.deliverySignalsLocked(snapshot, workers)
 	b.rotateDeliveriesLocked()
+	b.coalesceSameTurnLocked()
 	b.retireStaleRepliesLocked()
 	blocked := b.closed || b.updating || b.issue == "auth_expired" || b.issue == "storage" || b.state.PauseUntil > b.now().UnixMilli()
 	err := b.saveLocked()
@@ -111,6 +114,7 @@ func (b *Bridge) output(ctx context.Context, p *protocol) {
 		b.observeInteractions(current)
 		b.mu.Lock()
 		b.rotateDeliveriesLocked()
+		b.coalesceSameTurnLocked()
 		b.retireStaleRepliesLocked()
 		index := b.nextDeliveryLocked()
 		if index < 0 || b.remainingLocked(true) == 0 {
@@ -425,8 +429,131 @@ func (b *Bridge) projectDeliveryBodyLocked(ctx context.Context, index int) bool 
 }
 
 func sameDeliveryBatch(first, next queuedDelivery) bool {
+	if (first.TaskCard || next.TaskCard) && !isControlDelivery(first) && !isControlDelivery(next) {
+		return false
+	}
 	return !next.Held && first.Route == next.Route && first.PromptAt == next.PromptAt &&
 		next.Priority == first.Priority && next.Artifact == nil && !next.BodyExcerpt && len(next.Parts) == 0
+}
+
+type sameTurnGroupKey struct {
+	route    replyroute.Token
+	turnKey  string
+	promptAt int64
+}
+
+func (b *Bridge) canMergeSameTurnLocked(q queuedDelivery) bool {
+	if q.TurnKey == "" || q.TaskCard || q.Artifact != nil || q.Projection != nil || q.needsProjection() ||
+		q.BodyExcerpt || len(q.Parts) > 0 || q.ApprovalID != "" || q.QuestionID != "" ||
+		isControlDelivery(q) || strings.HasSuffix(q.Key, ":files") {
+		return false
+	}
+	if q.Priority != progressPriority && q.Priority != resultPriority {
+		return false
+	}
+	if !b.replyCurrentLocked(q) || b.deliveryAttemptedLocked(q.Key) {
+		return false
+	}
+	for _, member := range q.Members {
+		if b.deliveryAttemptedLocked(member) {
+			return false
+		}
+	}
+	return true
+}
+
+// Merge unattempted plain-text progress and final replies from the same route
+// and Turn in original queue order before priority selection can invert them.
+func (b *Bridge) coalesceSameTurnLocked() {
+	queue := b.state.Delivery.Queue
+	type group struct {
+		indices     []int
+		hasProgress bool
+		resultIndex int
+	}
+	groups := make(map[sameTurnGroupKey]*group)
+	for i, q := range queue {
+		if !b.canMergeSameTurnLocked(q) {
+			continue
+		}
+		key := sameTurnGroupKey{route: q.Route, turnKey: q.TurnKey, promptAt: q.PromptAt}
+		g := groups[key]
+		if g == nil {
+			g = &group{resultIndex: -1}
+			groups[key] = g
+		}
+		g.indices = append(g.indices, i)
+		if q.Priority == progressPriority {
+			g.hasProgress = true
+		} else if q.Priority == resultPriority {
+			g.resultIndex = i
+		}
+	}
+	mergedAt := make(map[int]queuedDelivery)
+	remove := make(map[int]bool)
+	for _, g := range groups {
+		if !g.hasProgress || g.resultIndex < 0 {
+			continue
+		}
+		target := queue[g.resultIndex]
+		var bodies []string
+		var members []string
+		var desktopFiles []string
+		mergedCount := 0
+		publishedAt := target.PublishedAt
+		for _, idx := range g.indices {
+			item := queue[idx]
+			if item.Held && !target.Held {
+				continue
+			}
+			mergedCount++
+			bodies = append(bodies, item.Body)
+			if len(item.Members) > 0 {
+				members = append(members, item.Members...)
+			} else {
+				members = append(members, item.Key)
+			}
+			desktopFiles = append(desktopFiles, item.DesktopFiles...)
+			publishedAt = max(publishedAt, item.PublishedAt)
+		}
+		if mergedCount <= 1 {
+			continue
+		}
+		batchKey := "batch:" + textDigest(strings.Join(members, "\x00"))
+		if b.deliveryAttemptedLocked(batchKey) {
+			continue
+		}
+		for _, idx := range g.indices {
+			item := queue[idx]
+			if item.Held && !target.Held {
+				continue
+			}
+			if idx != g.resultIndex {
+				remove[idx] = true
+			}
+		}
+		target.Key = batchKey
+		target.Members = members
+		target.Body = strings.Join(bodies, turnReplyDivider)
+		target.DesktopFiles = desktopFiles
+		target.PublishedAt = publishedAt
+		target.Priority = resultPriority
+		mergedAt[g.resultIndex] = target
+	}
+	if len(mergedAt) == 0 {
+		return
+	}
+	next := make([]queuedDelivery, 0, len(queue)-len(remove))
+	for i, q := range queue {
+		if remove[i] {
+			continue
+		}
+		if merged, ok := mergedAt[i]; ok {
+			q = merged
+		}
+		next = append(next, q)
+	}
+	b.state.Delivery.Queue = next
 }
 
 func mergeableDelivery(first, next queuedDelivery) bool {
@@ -438,7 +565,9 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 	if q.Artifact != nil || len(q.Parts) > 0 {
 		return q
 	}
-	q.Members = []string{q.Key}
+	if len(q.Members) == 0 {
+		q.Members = []string{q.Key}
+	}
 	if q.Priority >= resultPriority && !q.BodyExcerpt {
 		keep := b.state.Delivery.Queue[:index+1]
 		barrier := false
@@ -447,7 +576,11 @@ func (b *Bridge) freezeDeliveryLocked(index int) queuedDelivery {
 			// or held recovery results. Preserve FIFO within each priority.
 			if !barrier && mergeableDelivery(q, other) && fitsText(q.Body+progressDivider+other.Body) {
 				q.Body += progressDivider + other.Body
-				q.Members = append(q.Members, other.Key)
+				if len(other.Members) > 0 {
+					q.Members = append(q.Members, other.Members...)
+				} else {
+					q.Members = append(q.Members, other.Key)
+				}
 				q.DesktopFiles = append(q.DesktopFiles, other.DesktopFiles...)
 			} else {
 				if other.Priority == q.Priority && !other.Held {
