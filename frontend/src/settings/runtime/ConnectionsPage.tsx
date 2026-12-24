@@ -38,22 +38,6 @@ function connectionModels(runtime:string,options:RuntimeView['models']){
  return options.filter(m=>m.model.trim()).map(m=>({...m,name:m.name||m.model,model:encode(runtime,m.model),runtime,selector:m.model}));
 }
 
-// A label read must never supply picker options or change the saved selection.
-function useSavedModelName(runtime:ID|undefined,model:string,refreshKey:number){
- const [result,setResult]=useState<{runtime:ID;model:string;name:string}>();
- useEffect(()=>{
-  if(!runtime||!model)return;
-  const controller=new AbortController(),{signal}=controller;
-  void backendRead<RuntimeView['models']|null>(signal,'SetupModels',runtime)
-   .then(options=>pickerModelNames(connectionModels(runtime,options??[])).find(m=>m.selector===model)?.name.trim())
-   .catch(()=>undefined)
-   .then(name=>{if(!signal.aborted)setResult({runtime,model,name:name||model})});
-  return()=>controller.abort();
- },[runtime,model,refreshKey]);
- if(!runtime||!model)return model;
- return result?.runtime===runtime&&result.model===model?result.name:undefined;
-}
-
 export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refreshKey?:number}){
  const {t}=useI18n();
  const [route,setRoute]=useState<Route>({page:'home'}),[views,setViews]=useState<Partial<Record<ID,RuntimeView>>>({}),[failures,setFailures]=useState<Partial<Record<ID,boolean>>>({});
@@ -110,19 +94,13 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    prior?.controller.abort();
    const controller=new AbortController(),{signal}=controller;
    setRefreshingIDs(ids=>ids.includes(runtime)?ids:[...ids,runtime]);
-   const pending=refreshConnection((method,...args)=>backendRead(signal,method,...args),runtime,signal,force).then(result=>{
+   const pending=refreshConnection((method,...args)=>backendRead(signal,method,...args),runtime,signal,force,result=>{
+    if(!signal.aborted)setViews(v=>({...v,[runtime]:result}));
+   }).then(result=>{
     if(signal.aborted)return;
-    if(result.state.state==='unavailable'){
-     setViews(v=>{
-      const previous=v[runtime];
-      const sameProfile=previous?.profile.cliPath===result.profile.cliPath&&previous?.profile.caelisStore===result.profile.caelisStore;
-      return {...v,[runtime]:{...result,models:sameProfile?previous?.models??[]:[]}};
-     });
-     setFailures(v=>({...v,[runtime]:true}));
-    }else{
-     setViews(v=>({...v,[runtime]:result}));
-     setFailures(v=>({...v,[runtime]:!!result.state.catalogStale}));
-    }
+    // Only the source owner can establish continuity across account changes.
+    setViews(v=>({...v,[runtime]:result}));
+    setFailures(v=>({...v,[runtime]:result.state.state==='unavailable'||!!result.state.catalogStale}));
    },()=>{
     if(!signal.aborted)setFailures(v=>({...v,[runtime]:true}));
    }).finally(()=>{
@@ -135,13 +113,13 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   })]);
  };
  useEffect(()=>{
-  const discard=()=>setEditor(null);
+  const discard=()=>{cancelReads();setEditor(null);setViews({});setRefreshingIDs([])};
   window.addEventListener('settings-close',discard);
   return()=>{window.removeEventListener('settings-close',discard);cancelReads()};
  },[]);
  useEffect(()=>{
   if(!active){
-   cancelReads();setRefreshingIDs([]);setEditor(null);
+   cancelReads();setRefreshingIDs([]);setViews({});setEditor(null);
    return;
   }
   let live=true;
@@ -250,8 +228,13 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   }
  });};
  const models=Object.entries(views).flatMap(([runtime,v])=>connectionModels(runtime,v?.models??[]));
- const summarySource=active&&route.page==='home'?runtimeIDs.find(runtime=>runtime===botID&&!views[runtime]):undefined;
- const savedName=useSavedModelName(summarySource,bot.model,refreshKey);
+ // Resolve only the saved sources, independently. A shared Bot/Worker
+ // source needs just one read, including while its snapshot is warming.
+ useEffect(()=>{
+  if(!active||route.page!=='home')return;
+  const saved=runtimeIDs.filter(runtime=>runtime===botID&&bot.model||runtime===workerID&&worker.model);
+  void refresh(false,saved,false);
+ },[active,route.page,refreshKey,botID,bot.model,workerID,worker.model]);
  const botModels=pickerModelNames(models.filter(m=>residentModelAvailable(m.runtime,m.selector,views.caelis?.state)));
  const workerModels=workerPickerModels(models);
  const pickerModels=editing==='work'?workerModels:botModels;
@@ -260,15 +243,6 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   if(runtimeIDs.includes(preferred as ID))return preferred as ID;
   return runtimeIDs.includes(botID as ID)?botID as ID:'caelis';
  };
- const observedSource=editor&&(detailSource||pickerSource(editor.scope));
- const observingCatalog=observedSource&&views[observedSource]?.state.catalogRefreshing;
- useEffect(()=>{
-  if(!active||!observedSource||!observingCatalog)return;
-  const timer=window.setInterval(()=>{
-   if(!document.hidden&&!action.current&&!probes.current.has(observedSource))void refreshSource(observedSource);
-  },1000);
-  return()=>window.clearInterval(timer);
- },[active,observedSource,observingCatalog]);
  const modelValue=(scope:'conversation'|'work')=>{
   if(scope==='work')return workerPickerValue(workerID,worker);
   const model=bot.model||views[botID as ID]?.state.selectedModel;
@@ -283,15 +257,15 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const required=scope==='conversation'?[0,1]:[2];
   const loaded=required.every(i=>selectionFields.includes(i)),failed=required.some(i=>selectionErrors.includes(i));
   const runtime=scope==='conversation'?botID:workerID;
-  const value=modelValue(scope), found=(scope==='work'?workerModels:botModels).find(m=>m.model===value.model);
+  const value=modelValue(scope), found=scope==='work'?workerModels.find(m=>m.runtime===runtime&&m.selector===worker.model):botModels.find(m=>m.model===value.model);
   const explicitModel=scope==='conversation'?value.model:worker.model;
   const sourceModel=scope==='work'?worker.model:value.model?decode(value.model)[1]:'';
-  const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||(scope==='conversation'?savedName:worker.model)||t(runtime?'runtime.default':'runtime.selectModel');
+  const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||sourceModel||t(runtime?'runtime.default':'runtime.selectModel');
   const source=runtime&&runtime!=='conversation'?runtime:'';
   const provider=source==='caelis'&&sourceModel.startsWith('acp:')?t('settings.acpViaCaelis'):source?name(source):'';
   const connection=sourceStatus(runtime as ID);
   const status=connection==='runtime.connected'&&explicitModel&&!found?t('runtime.modelUnavailable'):'';
-  const loading=!failed&&(!loaded||scope==='conversation'&&savedName===undefined);
+  const loading=!failed&&(!loaded||!!sourceModel&&!!source&&!views[source as ID]&&!failures[source as ID]);
   const title=loading?t('common.loading'):runtime||loaded?label:t('settings.runtimeStatusFailed');
   const detail=[explicitModel?selectionSummary({...value,model:explicitModel},scope==='work'?workerModels:botModels,t).detail:'',status].filter(Boolean).join(' · ');
   const hint=status||(explicitModel&&getEffortName(value.effort||'',t));
@@ -341,7 +315,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
      <ModelSourceIcon source={runtime}/>
      <span className="model-source-description">
       <strong>{name(runtime)}{runtime==='caelis'&&<span>{t('runtime.default')}</span>}</strong>
-      {isQuotaSource(runtime)?<SourceQuotaSummary quota={quotas[runtime]} now={quotaNow} hint={t(sourceHints[runtime])}/>:<small>{t(sourceHints[runtime])}</small>}
+      {isQuotaSource(runtime)?<SourceQuotaSummary quota={quotas[runtime]} now={quotaNow} hint={t(quotas[runtime]===undefined?'common.loading':sourceHints[runtime])}/>:<small>{t(sourceHints[runtime])}</small>}
      </span>
      <SettingsChevron/>
     </button>

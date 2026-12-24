@@ -5,14 +5,18 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/acp"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/caelisruntime"
+	"github.com/caelis-labs/caelis-bot/internal/modelcatalog"
 )
 
 type catalogIntent int
@@ -97,7 +101,28 @@ func (s *runtimeSetup) readSourceQuota(ctx context.Context, p api.RuntimeSetting
 }
 
 func (a catalogAdapter) key(p api.RuntimeSettings) string {
-	identity := a.identity(p)
+	var identity string
+	switch {
+	case a.identity != nil:
+		identity = a.identity(p)
+	case a.quotaIdentity != nil:
+		identity = a.quotaIdentity(p)
+	default:
+		// Fingerprint replacement and credential/config writes without reading secrets.
+		dir, err := caelisruntime.Store(p.CaelisStore)
+		if err != nil {
+			return ""
+		}
+		identity = dir
+		for _, file := range []string{"config.json", "runtime/service/discovery.json", "runtime/service/auth.token", "providers/chatgpt/auth.json", "providers/grok/auth.json"} {
+			if info, err := os.Stat(filepath.Join(dir, file)); err == nil {
+				identity += fmt.Sprintf(":%s:%d:%d", file, info.ModTime().UnixNano(), info.Size())
+			}
+		}
+	}
+	if info, err := os.Stat(p.CLIPath); err == nil && identity != "" {
+		identity += fmt.Sprintf(":%d:%d", info.ModTime().UnixNano(), info.Size())
+	}
 	if identity == "" {
 		return ""
 	}
@@ -141,15 +166,15 @@ func (s *runtimeSetup) modelCatalog(ctx context.Context, p api.RuntimeSettings, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, setupReadBudget)
 	defer cancel()
-	var state api.SetupState
-	var err error
-	if adapter.identity == nil {
-		state, err = adapter.inspect(ctx, p)
-		if err == nil && (state.State == "ready" || state.State == "models") {
-			state.CatalogUpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	if p.Runtime == "codex" && s.codex != nil {
+		// The active login is owned by the requesting setup client.
+		if login := s.codex.DeviceLogin(ctx); login != nil && (login.State == "pending" || login.State == "unknown" || login.State == "other-session") {
+			intent = catalogRefresh
 		}
-	} else {
-		state, err = s.discoveredCatalog(ctx, p, adapter, intent)
+	}
+	state, err := s.discoveredCatalog(ctx, p, adapter, intent)
+	if p.Runtime == "codex" && s.codex != nil {
+		state.Login = s.codex.DeviceLogin(ctx)
 	}
 	if err != nil {
 		return state, err
@@ -160,6 +185,12 @@ func (s *runtimeSetup) modelCatalog(ctx context.Context, p api.RuntimeSettings, 
 		if m := state.Models[i].Parameters; m != nil && m.Model != "" {
 			// A fixture or cached snapshot may share its model metadata with readers.
 			model := *m
+			model.Efforts = slices.Clone(m.Efforts)
+			model.ServiceTiers = slices.Clone(m.ServiceTiers)
+			if m.ImageInput != nil {
+				enabled := *m.ImageInput
+				model.ImageInput = &enabled
+			}
 			model.Profile = api.WorkerProfileID(p.Runtime, model.Model)
 			state.Models[i].Parameters = &model
 		}
@@ -175,58 +206,94 @@ func (s *runtimeSetup) modelCatalog(ctx context.Context, p api.RuntimeSettings, 
 	return state, nil
 }
 
+// warmModels runs only on an application event. The quota readers can
+// finish even when a model catalog is slow or its first waiter leaves.
+func (s *runtimeSetup) warmModels(ctx context.Context) {
+	var reads sync.WaitGroup
+	for id, adapter := range s.catalogAdapters {
+		reads.Go(func() { _, _ = s.InspectSaved(ctx, id) })
+		if adapter.quota != nil {
+			reads.Go(func() { _, _ = s.ModelSourceQuota(ctx, id) })
+		}
+	}
+	reads.Wait()
+}
+
+func (s *runtimeSetup) invalidateNative(source string) {
+	if s.nativeCatalogs != nil {
+		s.nativeCatalogs.Invalidate(source)
+	}
+	s.quotas.Invalidate(source)
+}
+
+// A deadline on a listing limits only its waiter. Settings can join the same
+// flight to completion. Mutations and shutdown cancel the owning operation.
 func (s *runtimeSetup) discoveredCatalog(ctx context.Context, p api.RuntimeSettings, adapter catalogAdapter, intent catalogIntent) (api.SetupState, error) {
+	store := s.catalogs
+	if adapter.identity == nil {
+		store = s.nativeCatalogs
+	}
 	state := api.SetupState{State: "catalog_pending", AgentName: adapter.name, Models: []api.SetupChoice{}}
-	if s.catalogs == nil {
-		state.State = "unavailable"
-		return state, nil
-	}
 	key := adapter.key(p)
-	if key == "" {
+	if store == nil || key == "" {
 		state.State = "unavailable"
 		return state, nil
 	}
-	snapshot, err := s.catalogs.Read(ctx, p.Runtime, key)
+	saved, _ := s.Profile(p.Runtime)
+	done := store.Refresh(p.Runtime, key, intent == catalogRefresh, setupReadBudget, func(loadCtx context.Context) (api.SetupState, error) {
+		result, err := adapter.inspect(loadCtx, p)
+		if current, _ := s.Profile(p.Runtime); current != saved || adapter.key(p) != key {
+			return api.SetupState{}, errors.New("model catalog source changed")
+		}
+		result.Login, result.SelectedExecution, result.SelectedModel = nil, nil, ""
+		result.Settings = api.RuntimeSettings{}
+		if adapter.identity != nil {
+			result.Message, result.Installation.Message = "", ""
+		}
+		if err != nil {
+			return api.SetupState{}, err
+		}
+		if result.State != "ready" && result.State != "models" {
+			err = errors.New("model discovery unavailable")
+			switch result.State {
+			case "login", "missing", "incompatible", "service":
+				err = modelcatalog.ErrUnavailable
+			}
+		}
+		return result, err
+	})
+	snapshot, err := store.Read(ctx, p.Runtime, key)
 	if err != nil {
 		return state, err
 	}
-	if intent == catalogRefresh || intent == catalogRead && snapshot.Observed.IsZero() {
-		done := s.catalogs.Refresh(p.Runtime, key, intent == catalogRefresh, setupReadBudget, func(ctx context.Context) (api.SetupState, error) {
-			result, err := adapter.inspect(ctx, p)
-			if adapter.key(p) != key {
-				return api.SetupState{}, errors.New("model catalog source changed")
-			}
-			result.Login, result.SelectedExecution, result.SelectedModel = nil, nil, ""
-			result.Settings = api.RuntimeSettings{}
-			result.Message, result.Installation.Message = "", ""
-			if err == nil && result.State != "ready" && result.State != "models" {
-				err = errors.New("model discovery unavailable")
-			}
-			return result, err
-		})
+	// A listing or Settings preview can use the previous observation immediately.
+	if snapshot.Refreshing && (intent != catalogOverview || snapshot.Observed.IsZero()) {
 		select {
+		case <-done:
 		case <-ctx.Done():
 			return state, ctx.Err()
-		case <-done:
 		}
-		snapshot, err = s.catalogs.Read(ctx, p.Runtime, adapter.key(p))
+		snapshot, err = store.Read(ctx, p.Runtime, key)
 		if err != nil {
 			return state, err
 		}
 	}
-	if intent != catalogRefresh && !snapshot.Observed.IsZero() && adapter.key(p) != key {
-		return state, nil
+	if current, _ := s.Profile(p.Runtime); current != saved || adapter.key(p) != key {
+		return state, errors.New("model catalog source changed")
 	}
 	if !snapshot.Observed.IsZero() {
 		state = snapshot.Value
 		state.CatalogUpdatedAt = snapshot.Observed.UTC().Format(time.RFC3339Nano)
+		state.CatalogStale = snapshot.Failed || snapshot.Refreshing
 	} else if snapshot.Attempt.State != "" {
 		state = snapshot.Attempt
 	} else if snapshot.Failed {
 		state.State = "unavailable"
+		if adapter.identity == nil {
+			return state, errors.New("native model inspection failed")
+		}
 	}
 	state.CatalogRefreshing = snapshot.Refreshing
-	state.CatalogStale = snapshot.Failed && !snapshot.Observed.IsZero()
 	return state, nil
 }
 

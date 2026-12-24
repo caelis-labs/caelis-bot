@@ -100,3 +100,16 @@ test('selection reads publish independently and preserve an explicit saved Worke
  assert.deepEqual(workerPickerValue(saved.runtime,saved.work),{...saved.work,model:encodeModel('codex','removed')});
  assert.deepEqual(workerPickerValue('conversation',saved.work),{model:'',effort:'',serviceTier:''});
 });
+test('expired snapshot previews once and joins completion without polling',async()=>{
+ const waiting=Promise.withResolvers(),preview=Promise.withResolvers(),calls=[];
+ const settings={runtime:'caelis'};
+ const done=refreshConnection(async(method,arg)=>{
+  calls.push([method,arg]);
+  if(method==='InspectSavedSetup')return {...ready,settings,catalogRefreshing:true};
+  return waiting.promise;
+ },'caelis',new AbortController().signal,false,preview.resolve);
+ assert.equal((await preview.promise).models[0].name,'Test');
+ waiting.resolve({...ready,settings,models:[{parameters:{...option,name:'Updated'}}]});
+ assert.equal((await done).models[0].name,'Updated');
+ assert.deepEqual(calls,[['InspectSavedSetup','caelis'],['InspectSetup',settings]]);
+});

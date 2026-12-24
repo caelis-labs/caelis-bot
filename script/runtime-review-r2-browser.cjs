@@ -10,7 +10,7 @@ async page=>{
  const tab=label=>picker.getByRole('tab',{name:label,exact:true}).click();
  const open=async()=>{
   await page.goto(url.href);
-  await summary.getByText('fixture/model').waitFor();
+  await summary.getByText('Saved Model').waitFor();
   await summary.click();
   await picker.getByRole('button',{name:'Saved Model',exact:true}).waitFor();
  };
@@ -49,8 +49,8 @@ async page=>{
   await select('Additional codex');
   await tab('Antigravity');
   await page.evaluate(()=>{window.fixtureCatalogScript={
-   'InspectSavedSetup:codex':[{state:'unavailable',models:[]}],
-   'RefreshSavedSetup:codex':[{state:'unavailable',models:[]}],
+   'InspectSavedSetup:codex':[{catalogStale:true}],
+   'RefreshSavedSetup:codex':[{catalogStale:true}],
   }});
   await tab('Codex');
   await retry.click();
@@ -64,7 +64,8 @@ async page=>{
   await page.evaluate(()=>{
    const parameters={model:'antigravity/new',name:'Observed Model',efforts:['high'],defaultEffort:'high',serviceTiers:[]};
    window.fixtureCatalogScript={
-    'InspectSavedSetup:antigravity':[{state:'unavailable',models:[]},{models:[{value:parameters.model,parameters}]}],
+    'InspectSavedSetup:antigravity':[{state:'unavailable',models:[]}],
+    'InspectSetup:antigravity':[{models:[{value:parameters.model,parameters}]}],
     'RefreshSavedSetup:antigravity':[{catalogRefreshing:true}],
    };
   });
@@ -73,7 +74,7 @@ async page=>{
   await picker.getByRole('button',{name:'Observed Model',exact:true}).waitFor();
   const calls=await page.evaluate(()=>window.fixtureCatalogProbes);
   const observations=calls.filter(([,source])=>source==='antigravity').map(([method])=>method);
-  check(observations.join(',')==='InspectSavedSetup,RefreshSavedSetup,InspectSavedSetup','retry must refresh once and then observe the catalog');
+  check(observations.join(',')==='InspectSavedSetup,RefreshSavedSetup,InspectSetup','retry must refresh once and then observe the catalog');
   check(calls.every(([method,source])=>source==='antigravity'||source==='codex'&&method==='InspectSavedSetup'),'observation refreshed or loaded an unrelated source');
  }
  return only||'all four regressions passed';

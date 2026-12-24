@@ -58,6 +58,7 @@ func (s *runtimeSetup) changeProfileConfiguration(ctx context.Context, v api.Run
 			return api.RuntimeMutationResult{}, errors.New(s.app.text("host.changeBotModelBeforeDisconnect"))
 		}
 	}
+	defer s.invalidateNative("caelis")
 	return caelis.ChangeRuntimeConfiguration(ctx, v, r)
 }
 func (s *runtimeSetup) connectionProfile(settings *api.RuntimeSettings) (api.RuntimeSettings, error) {
@@ -84,17 +85,25 @@ func (s *runtimeSetup) StartRuntimeConnection(ctx context.Context, r api.Runtime
 	if e != nil {
 		return api.RuntimeFlow{}, e
 	}
-	return s.connections.Start(ctx, v, r)
+	return s.connectionResult(s.connections.Start(ctx, v, r))
 }
 func (s *runtimeSetup) AdvanceRuntimeConnection(ctx context.Context, r api.RuntimeFlowAction) (api.RuntimeFlow, error) {
 	s.mu.Lock()
 	s.prepared = nil
 	s.mu.Unlock()
 	// A flow pins the explicitly chosen Host, including setup before activation.
-	return s.connections.Advance(ctx, r)
+	return s.connectionResult(s.connections.Advance(ctx, r))
 }
 func (s *runtimeSetup) WaitRuntimeConnection(ctx context.Context, id string, after int) (api.RuntimeFlow, error) {
-	return s.connections.Wait(ctx, id, after)
+	return s.connectionResult(s.connections.Wait(ctx, id, after))
+}
+
+// A fast operation may return its terminal receipt without a Wait.
+func (s *runtimeSetup) connectionResult(v api.RuntimeFlow, err error) (api.RuntimeFlow, error) {
+	if v.Stage == "complete" {
+		s.invalidateNative("caelis")
+	}
+	return v, err
 }
 func (s *runtimeSetup) CancelRuntimeConnection(ctx context.Context, id string) error {
 	return s.connections.Cancel(ctx, id)

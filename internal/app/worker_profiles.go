@@ -5,6 +5,7 @@ import (
 	"errors"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -73,6 +74,9 @@ func (w *localWorkers) markDelegateDefault(ctx context.Context, listing *api.Mod
 	if err != nil {
 		return
 	}
+	if source.Status == "catalog_pending" {
+		return
+	}
 	d := &api.DelegateDefault{Status: "unavailable"}
 	source.DelegateDefault = d
 	if source.Status != "ready" || source.Stale || source.Refreshing {
@@ -104,6 +108,8 @@ func (w *localWorkers) markDelegateDefault(ctx context.Context, listing *api.Mod
 	}
 }
 
+const coldCatalogBudget = 750 * time.Millisecond
+
 func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfileQuery) (api.ModelProfileListing, error) {
 	intent := catalogOverview
 	var ids []string
@@ -112,7 +118,6 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 			return api.ModelProfileListing{}, errors.New("unknown model catalog source")
 		}
 		ids = []string{q.Source}
-		intent = catalogRead
 		if q.Refresh {
 			intent = catalogRefresh
 		}
@@ -130,6 +135,7 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 		profiles     []api.ModelProfile
 		quotaProfile api.RuntimeSettings
 		quotaScope   string
+		key          string
 	}
 	groups := make([]group, len(ids))
 	var queries sync.WaitGroup
@@ -140,15 +146,19 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 			p, err := s.Profile(id)
 			var profiles []api.ModelProfile
 			var quotaProfile api.RuntimeSettings
-			var quotaScope string
+			var quotaScope, key string
 			if err == nil {
-				state, catalogErr := s.modelCatalog(ctx, p, intent)
+				key = adapter.key(p)
+				wait, cancel := context.WithTimeout(ctx, coldCatalogBudget)
+				state, catalogErr := s.modelCatalog(wait, p, intent)
+				cancel()
+				if errors.Is(catalogErr, context.DeadlineExceeded) && ctx.Err() == nil {
+					source.Status, source.Refreshing = "catalog_pending", true
+				}
 				if catalogErr == nil {
 					source.Status, source.UpdatedAt = state.State, state.CatalogUpdatedAt
 					source.Stale, source.Refreshing = state.CatalogStale, state.CatalogRefreshing
-					if state.State == "catalog_pending" && !state.CatalogRefreshing {
-						source.Status = "not_loaded"
-					}
+
 					if state.State == "ready" {
 						models, _ := setupModelOptions(state.Models)
 						profiles = profilesFor(id, adapter.name, models)
@@ -165,12 +175,18 @@ func (s *runtimeSetup) queryModelProfiles(ctx context.Context, q api.ModelProfil
 				}
 			}
 			source.Count = len(profiles)
-			groups[i] = group{source, profiles, quotaProfile, quotaScope}
+			groups[i] = group{source, profiles, quotaProfile, quotaScope, key}
 		})
 	}
 	queries.Wait()
 	out := api.ModelProfileListing{Profiles: []api.ModelProfile{}, Sources: make([]api.ModelProfileSource, 0, len(groups))}
 	for _, group := range groups {
+		id := group.source.Source
+		if current, err := s.Profile(id); err != nil || group.key != s.catalogAdapters[id].key(current) {
+			group.source = api.ModelProfileSource{Source: id, Name: group.source.Name, Status: "catalog_pending"}
+			group.profiles = nil
+			group.quotaProfile = api.RuntimeSettings{}
+		}
 		if p := group.quotaProfile; p.Runtime != "" {
 			scope := s.quotaScope(p, s.catalogAdapters[p.Runtime])
 			if scope == group.quotaScope {

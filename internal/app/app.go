@@ -798,6 +798,9 @@ func (a *Application) Close() error {
 		}
 		if a.setup != nil {
 			a.setup.quotas.Close()
+			if a.setup.nativeCatalogs != nil {
+				_ = a.setup.nativeCatalogs.Close()
+			}
 			if a.setup.catalogs != nil {
 				a.closeErr = errors.Join(a.closeErr, a.setup.catalogs.Close())
 			}

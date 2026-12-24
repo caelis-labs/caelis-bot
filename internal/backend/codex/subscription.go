@@ -5,6 +5,8 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -189,8 +191,15 @@ func (s *Setup) QuotaIdentity(path string) string {
 		return ""
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return fmt.Sprintf("setup:%s\x00%s\x00%d", path, socket, s.accountEpoch)
+	identity := fmt.Sprintf("setup:%s\x00%s\x00%d", path, socket, s.accountEpoch)
+	s.mu.Unlock()
+	home := sharedHome(socket)
+	for _, name := range []string{"auth.json", "config.toml"} {
+		if info, err := os.Stat(filepath.Join(home, name)); err == nil {
+			identity += fmt.Sprintf(":%s:%d:%d", name, info.Size(), info.ModTime().UnixNano())
+		}
+	}
+	return identity
 }
 
 func projectRateLimitsQuota(response *rateLimitsResponse, now time.Time) *api.ModelSourceQuota {

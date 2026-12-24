@@ -135,15 +135,17 @@ remain a draft until confirmation. One durable preference record stores the
 Worker source and its choices. Existing follow preferences continue resolving
 to the resident model.
 
-The catalog is local to the execution environment. Settings and Bot profile
-queries use the same adapters. Native Caelis and Codex answer each request
-directly. An ACP adapter supplies its discovery session and account identity.
-A scoped read immediately returns its SQLite snapshot when available. The
-first scoped read or a refresh of that source can launch discovery, with
-concurrent requests sharing the operation. SQLite records the last successful
-observation for each source and account. Failed refreshes retain that snapshot.
-An all-source query reads native adapters in parallel and adds ACP snapshots
-or unloaded states. No timer discovers models in the background.
+Each environment owns its catalog. On launch with a saved Runtime, Bot warms
+each source and quota independently once. Settings and Bot share the same
+per-source flights. The native catalogs stay in memory, fenced by settings,
+credential/config metadata and the Codex management account epoch. Only sanitized
+ACP catalogs persist in SQLite. Login challenges remain scoped to their owner.
+A ten-minute observation expires on demand. Readers can display the last
+successful observation during a refresh or transient failure. A signed-out
+source loses its previous catalog. Failures back off for 30 seconds and explicit
+refresh targets one source. Model listing waits up to 750 ms in parallel for
+cold observations and reports unfinished sources as `catalog_pending`. Settings
+can join a running refresh once for its result. No timer starts discovery.
 
 Settings and `models list` share a source-level summary. Only reported
 5-hour and weekly windows appear, with remaining percentages and optional

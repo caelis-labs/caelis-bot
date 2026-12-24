@@ -22,6 +22,10 @@ func (a *Application) StartBackground() {
 	ctx, cancel := context.WithCancel(context.Background())
 	a.startupCancel = cancel
 	a.workers.Add(1)
+	// Once per launch, outside the recovery loop. No scheduled refresh.
+	if a.HasRuntimeChoice() {
+		a.workers.Go(func() { a.setup.warmModels(ctx) })
+	}
 	a.mu.Unlock()
 	go func() {
 		defer a.workers.Done()
