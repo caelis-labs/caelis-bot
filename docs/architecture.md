@@ -817,6 +817,14 @@ receipt. A stop is fenced by the observed execution. Web follow-up, receipt
 checks and stop require the browser's current editor lease. They use the
 Task Manager's receipts directly. Terminal attachment remains native.
 
+Manual workbench pastes share chat clipboard handling and previews. Each
+selection belongs to its Worker and runtime, separate from resident drafts.
+Only opaque IDs cross the renderer boundary on send. The host resolves them
+into the existing Worker file pipeline. Attachment-only inputs use the neutral
+`[Attachments]` caption required by the text-based task contract. A refusal
+keeps the selection editable. Live Caelis steering is text-only and rejects
+the whole batch without starting another Turn.
+
 The workbench binds live Caelis and Codex input to the observed owner and
 Turn. Caelis checks the Session, handle and run before posting to `/steer`.
 Codex checks its live thread and run before issuing `turn/steer` with

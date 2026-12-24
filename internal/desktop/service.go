@@ -45,6 +45,7 @@ type Service struct {
 	telegram                *telegram.Bridge
 	weixin                  *weixin.Bridge
 	openExternalURL         func(string) error
+	workerDrafts            map[string]workerDraft
 	workerReads             map[string]workerRead
 	localChat               localChatFiles
 	capture                 captureState

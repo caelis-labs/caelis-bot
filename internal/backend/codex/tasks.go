@@ -715,7 +715,7 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 	// Check before recording a fresh intent or selecting the idle resume path.
 	// A duplicate has already returned its original receipt in SendWork.
 	if in.SteerToken != "" && (s.binding.Tasks[in.ID] != t || s.workerStateLocked(t).SteerToken != in.SteerToken ||
-		len(in.Files) != 0 || len(in.Attachments) != 0 || len(in.FileDigests) != 0) {
+		!api.IsWorkerUserMessage(ctx, in) && (len(in.Files) != 0 || len(in.Attachments) != 0 || len(in.FileDigests) != 0)) {
 		s.mu.Unlock()
 		return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "worker_turn_changed", Cause: errors.New("original Codex Worker turn is no longer available")}
 	}
@@ -805,6 +805,26 @@ func (s *Session) sendTask(ctx context.Context, t *taskRecord, in api.TaskMessag
 		s.mu.Unlock()
 		if err != nil {
 			return s.taskSendResult(t, in.RequestID, nativeTurn{}, &RequestError{Method: "turn/start", OutcomeUnknown: false, Cause: err})
+		}
+	}
+	// A resumed Worker's model may differ from the resident or its previous
+	// profile. Reject only an explicit negative for the actual target.
+	if api.IsWorkerUserMessage(ctx, in) && slices.ContainsFunc(input, func(part map[string]any) bool { return part["type"] == "localImage" }) {
+		s.mu.Lock()
+		model := ""
+		if t.Execution != nil {
+			model = t.Execution.Model
+		}
+		s.mu.Unlock()
+		if model != "" {
+			probe, cancel := context.WithTimeout(ctx, 5*time.Second)
+			catalog, _ := c.listModels(probe)
+			cancel()
+			for _, option := range catalog {
+				if option.Model == model && option.ImageInput != nil && !*option.ImageInput {
+					return s.taskSendResult(t, in.RequestID, nativeTurn{}, &RequestError{Method: "model/list", Cause: errors.New("worker image input unsupported")})
+				}
+			}
 		}
 	}
 	s.mu.Lock()

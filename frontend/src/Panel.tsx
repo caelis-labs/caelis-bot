@@ -1,3 +1,4 @@
+import {DraftThumbnail,hasClipboardAttachments} from './DraftThumbnail';
 import {isWebSurface} from './transport';
 import {webOperationNotSent} from './web-operations';
 import {SetupLoading} from './SetupLoading';
@@ -37,7 +38,6 @@ import { WorkingMessage } from './WorkingMessage';
 import { BotAvatar } from './BotAvatar';
 import { useAvatarPresentation } from './use-avatar-presentation';
 import { animatedReplyID, type PortraitClip } from './avatar-presentation';
-import { SettingsDialog } from './settings/runtime/SettingsDialog';
 import { AttachmentMenu } from './AttachmentMenu';
 import { botMenuPlugins, nativeMenuPlugins } from './attachment-menu-model';
 import { ScreenMessage } from './ScreenMessage';
@@ -49,7 +49,6 @@ import { useAutoHideScrollbar } from './use-auto-hide-scrollbar';
 import { ConversationOrder, FileObservationOrder, SubmissionProgress, DraftQueue, acceptedDraftSettled, canRestoreDraft, composerFiles, visibleDraftFiles, finishFileBatch, readDraftAndFiles, retryRead, sameComposerSnapshot, canComposeNextSteer, observeRejection, userDelivery, type ComposerAttempt } from './chat-observation';
 import { useI18n } from './i18n';
 import { PlusIcon } from '@phosphor-icons/react/dist/csr/Plus';
-import { PaperclipIcon } from '@phosphor-icons/react/dist/csr/Paperclip';
 import { ArrowBendUpLeftIcon } from '@phosphor-icons/react/dist/csr/ArrowBendUpLeft';
 import { CopyIcon } from '@phosphor-icons/react/dist/csr/Copy';
 import { CheckIcon, XIcon, SettingsChevron } from './SettingsIcons';
@@ -85,30 +84,6 @@ function QuotePreviewDialog({ quote, onClose }: { quote: QuotedMessage; onClose:
   </dialog>,
   document.body
  );
-}
-
-function DraftThumbnail({file,returnFocus}:{file:DraftFile;returnFocus:HTMLElement|null}) {
- const {t}=useI18n();
- const [url,setURL]=useState(''),[open,setOpen]=useState(false),[full,setFull]=useState(''),[failed,setFailed]=useState(false),[actualSize,setActualSize]=useState(false);
- useEffect(()=>{const close=()=>setOpen(false);window.addEventListener('history-close',close);return()=>window.removeEventListener('history-close',close);},[]);
- useEffect(()=>{
-  let active=true;setURL('');
-  if(!file.image||file.unavailable)return;
-  void desktop<string>('DraftImage',file.id).then(value=>{if(active&&/^data:image\/(png|jpeg|webp);base64,/.test(value))setURL(value)}).catch(()=>{});
-  return()=>{active=false};
- },[file.id,file.image,file.unavailable]);
- useEffect(()=>{
-  let current=true;setFull('');setFailed(false);setActualSize(false);
-  if(open)void desktop<string>('DraftImagePreview',file.id).then(value=>{
-   if(!current)return;
-   if(/^data:image\/(png|jpeg|gif|webp);base64,/.test(value))setFull(value);else setFailed(true);
-  }).catch(()=>{if(current)setFailed(true)});
-  return()=>{current=false};
- },[open,file.id]);
- const copy=<>{url?<img className="draft-thumbnail" src={url} alt=""/>:<PaperclipIcon className="attachment-fallback-icon" size={16} aria-hidden="true"/>}<span className="attachment-details"><strong>{file.name}</strong><small>{file.unavailable?t('chat.mediaUnavailable'):file.type}</small></span></>;
- return <>{url?<button className="attachment-open" type="button" aria-label={t('chat.mediaOpen',{name:file.name})} onClick={()=>setOpen(true)}>{copy}</button>:<span className="attachment-open">{copy}</span>}
-  {open&&<SettingsDialog portalTarget={document.body} returnFocus={returnFocus} title={file.name} className="draft-image-viewer" onClose={()=>setOpen(false)}><div className="draft-image-toolbar">{full&&!failed&&<button type="button" aria-pressed={actualSize} onClick={()=>setActualSize(value=>!value)}>{t(actualSize?'chat.imageFit':'chat.imageActualSize')}</button>}</div>{full&&!failed?<div className={`draft-image-canvas${actualSize?' actual-size':''}`}><img src={full} alt={file.name} onError={()=>setFailed(true)}/></div>:<p role="status">{t(failed?'chat.mediaUnavailable':'common.loading')}</p>}</SettingsDialog>}
- </>;
 }
 
 // Arrow keys move focus only. No option is selected or dispatched by navigation.
@@ -502,8 +477,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   const longText=!unstagedPaste&&longPlainPaste(e.clipboardData);
   if(longText){e.preventDefault();await stageText({id:crypto.randomUUID(),text:longText});return;}
 
-  const types=Array.from(e.clipboardData.types);
-  if(!e.clipboardData.files.length&&!types.some(type=>type==='Files'||type==='text/uri-list'||type==='public.file-url'||type.startsWith('image/'))){e.preventDefault();pasteComposer(e.currentTarget,e.clipboardData,pluginLabels);return;}
+  if(!hasClipboardAttachments(e.clipboardData)){e.preventDefault();pasteComposer(e.currentTarget,e.clipboardData,pluginLabels);return;}
   e.preventDefault();
   const text=e.clipboardData.getData('text/plain');
   const range=composerSelection(e.currentTarget),generation=lifetime.current;

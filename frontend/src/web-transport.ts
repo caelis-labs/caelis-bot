@@ -1,3 +1,4 @@
+import type {DraftFile} from './desktop';
 import {pastedTextFilename} from './text-attachment';
 import {createCSRFFetch} from './web-csrf';
 import {webReadDeadline,withinWebDeadline} from './web-deadline';
@@ -86,7 +87,8 @@ export function createWebTransport(bootstrap:WebBootstrap){
   if(signal&&!route.read)throw new Error(unavailable);
   // The Task Manager journals the original request (or stop execution).
   // Do not fork its receipt into the Web operation journal or retry a write.
-  const workerInput=key==='backend.ContinueWorkerTask'||key==='backend.SteerWorkerTask';
+  if(key==='desktop.RemoveWorkerFiles')return (await request(route.path,{args})).value as T;
+  const workerInput=key==='backend.SendWorkerAttachments'||key==='backend.ContinueWorkerTask'||key==='backend.SteerWorkerTask';
   if(workerInput||key==='backend.WorkerTaskReceipt'||key==='backend.StopWorkerTask'){
    try{return (await request(route.path,{args},120000)).value as T;}
    catch(error){
@@ -105,8 +107,9 @@ export function createWebTransport(bootstrap:WebBootstrap){
  const openURL=(value:string)=>{const url=new URL(value);if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw new Error('链接不可用');window.open(url.href,'_blank','noopener,noreferrer');};
  const copy=async(text:string)=>{if(navigator.clipboard?.writeText)return navigator.clipboard.writeText(text);const node=document.createElement('textarea');node.value=text;document.body.append(node);node.select();const ok=document.execCommand('copy');node.remove();if(!ok)throw new Error('请手动复制内容');};
  const filesChanged=()=>window.dispatchEvent(new Event('files-changed'));
- const uploadFile=async(file:File,paste?:string)=>{
+ const uploadFile=async(file:File,paste?:string,worker?:string)=>{
   const form=new FormData();form.append('file',file);
+  if(worker)form.append('worker',worker);
   if(paste)form.append('paste',paste);
   const h=headers();
   const response=await sessionFetch('/api/v1/attachments',{method:'POST',headers:{'X-Caelis-Request':h['X-Caelis-Request'],'X-Caelis-Tab':tab,'X-Caelis-Edit-Epoch':epoch},body:form});
@@ -153,6 +156,17 @@ export function createWebTransport(bootstrap:WebBootstrap){
    case 'SurfaceReady':return undefined as T; // Browser has no native presentation handshake.
    case 'PickFiles':return await pick() as T;
    case 'StagePastedText':return await uploadFile(new File([String(args[1])],pastedTextFilename,{type:'text/plain'}),String(args[0])) as T;
+   case 'PasteWorkerAttachments':{
+    const files=pasted,worker=String(args[0]),staged:DraftFile[]=[];pasted=[];
+    if(!worker||files.length>8)throw new Error(unavailable);
+    try{
+     for(const file of files)staged.push(...await uploadFile(file,undefined,worker));
+     return {handled:files.length>0,files:staged} as T;
+    }catch(error){
+     if(staged.length)void call('desktop.RemoveWorkerFiles',[worker,staged.map(f=>f.id)]).catch(()=>{});
+     throw error;
+    }
+   }
    case 'PasteAttachments':{const files=pasted;pasted=[];return {handled:files.length>0,files:files.length?await upload(files):[]} as T;}
    case 'CopyText':await copy(String(args[0]));return undefined as T;
    case 'PickRuntimeCLI':return (window.prompt('请输入运行 CaelisBot 的主机上的完整路径。浏览器所在电脑的路径不可直接使用。')??'') as T;

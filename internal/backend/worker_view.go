@@ -239,6 +239,28 @@ type workerWorkbenchControls interface {
 	ReconcileTaskRequest(context.Context, string, string) (api.WorkOperation, error)
 }
 
+func ConfigureWorkerDrafts(s *Service, resolve func(string, []string) ([]api.InputFile, error)) {
+	s.workerDrafts = resolve
+}
+
+// SendWorkerAttachments accepts only opaque selections from this task. Keep
+// the original steer target and the same human-input receipt path.
+func (s *Service) SendWorkerAttachments(ctx context.Context, id, request, text, token string, ids []string) api.Receipt {
+	refused := api.Receipt{ID: request, Outcome: "rejected", Rejection: "worker_attachments_unavailable"}
+	if s.workerDrafts == nil || id == "" || len(ids) == 0 || len(ids) > 8 {
+		return refused
+	}
+	files, err := s.workerDrafts(id, ids)
+	if err != nil || len(files) != len(ids) {
+		return refused
+	}
+	// The Task Manager and native adapters require a nonempty prompt.
+	if text == "" {
+		text = "[Attachments]"
+	}
+	return s.sendWorkerInput(ctx, api.TaskMessage{ID: id, RequestID: request, Prompt: text, SteerToken: token, Files: files})
+}
+
 // ContinueWorkerTask routes an explicit human action through the existing
 // Manager and native receipt. The same request is never replayed by the UI.
 func (s *Service) ContinueWorkerTask(ctx context.Context, id, request, text string) api.Receipt {

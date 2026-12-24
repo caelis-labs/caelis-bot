@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -165,6 +166,10 @@ func (s *Service) stageFiles(paths []string) ([]DraftFile, error) {
 // renderer never supplies a path or image bytes. A file URL takes precedence
 // over another image representation of that same pasteboard item.
 func (s *Service) PasteAttachments() (PasteResult, error) {
+	return s.pasteAttachments("")
+}
+
+func (s *Service) pasteAttachments(task string) (PasteResult, error) {
 	if s.readClipboard == nil {
 		return PasteResult{}, errors.New(s.text("native.clipboardUnavailable", nil))
 	}
@@ -186,15 +191,15 @@ func (s *Service) PasteAttachments() (PasteResult, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	files, err := s.stageAttachments(paths, image)
+	files, err := s.stageOwnedAttachments(paths, image, false, task)
 	return PasteResult{Handled: true, Files: files}, err
 }
 
 func (s *Service) stageAttachments(paths []string, imageBytes []byte) ([]DraftFile, error) {
-	return s.stageOwnedAttachments(paths, imageBytes, false)
+	return s.stageOwnedAttachments(paths, imageBytes, false, "")
 }
 
-func (s *Service) stageOwnedAttachments(paths []string, imageBytes []byte, owned bool) ([]DraftFile, error) {
+func (s *Service) stageOwnedAttachments(paths []string, imageBytes []byte, owned bool, task string) ([]DraftFile, error) {
 	if s.selectionError != nil {
 		return nil, s.selectionError
 	}
@@ -204,11 +209,19 @@ func (s *Service) stageOwnedAttachments(paths []string, imageBytes []byte, owned
 	// Queued and dispatched inputs retain their own bytes and consume only
 	// their original IDs. Deduplicate paths within the editable selection.
 	var reserved []string
-	if len(paths) > 0 && s.reservedDraftFileIDs != nil {
+	if task == "" && len(paths) > 0 && s.reservedDraftFileIDs != nil {
 		reserved = s.reservedDraftFileIDs()
 	}
 	files := slices.Clone(s.files)
 	next := s.nextFile
+	if task != "" {
+		// A paste returns only its own capabilities. Never merge another editor's
+		// selection, including another view of this same task.
+		files = nil
+		if len(s.workerDrafts)+max(1, len(paths)) > 128 {
+			return nil, errors.New(s.text("native.maxFilesExceeded", nil))
+		}
+	}
 	for _, path := range paths {
 		path = filepath.Clean(path)
 		if slices.ContainsFunc(files, func(f draftFile) bool {
@@ -255,6 +268,18 @@ func (s *Service) stageOwnedAttachments(paths []string, imageBytes []byte, owned
 		next++
 		files = append(files, draftFile{DraftFile: DraftFile{ID: fmt.Sprintf("local-%d", next), Name: s.text("native.pastedImageName", nil), Size: int64(len(imageBytes)), Type: "image/png", Image: true}, path: created, owned: true})
 	}
+	if task != "" {
+		if s.workerDrafts == nil {
+			s.workerDrafts = make(map[string]workerDraft)
+		}
+		result := make([]DraftFile, 0, len(files))
+		for _, f := range files {
+			f.ID = "worker-" + rand.Text()
+			s.workerDrafts[f.ID] = workerDraft{task, s.selectionFile, f}
+			result = append(result, f.DraftFile)
+		}
+		return result, nil
+	}
 	if err := s.persistSelection(files, next); err != nil {
 		if created != "" {
 			_ = os.Remove(created)
@@ -283,6 +308,9 @@ func (s *Service) RemoveFile(id string) ([]DraftFile, error) {
 func (s *Service) resolveDraftFiles(ids []string) ([]api.InputFile, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.resolveSelection(s.files, ids)
+}
+func (s *Service) resolveSelection(selection []draftFile, ids []string) ([]api.InputFile, error) {
 	if len(ids) > 8 {
 		return nil, errors.New(s.text("native.maxSendFilesExceeded", nil))
 	}
@@ -293,11 +321,11 @@ func (s *Service) resolveDraftFiles(ids []string) ([]api.InputFile, error) {
 			return nil, errors.New(s.text("native.duplicateAttachment", nil))
 		}
 		seen[id] = true
-		index := slices.IndexFunc(s.files, func(f draftFile) bool { return f.ID == id })
+		index := slices.IndexFunc(selection, func(f draftFile) bool { return f.ID == id })
 		if index < 0 {
 			return nil, errors.New(s.text("native.attachmentExpired", nil))
 		}
-		f := s.files[index]
+		f := selection[index]
 		files = append(files, api.InputFile{Name: f.Name, Path: f.path})
 	}
 	return files, nil
@@ -551,7 +579,7 @@ func (s *Service) cleanupOrphanOwnedDrafts() {
 			continue
 		}
 		path := filepath.Join(dir, entry.Name())
-		if !ownsDraftPath(s.files, path) {
+		if !ownsDraftPath(s.files, path) && !s.workerOwnsPath(path) {
 			_ = os.Remove(path)
 		}
 	}
@@ -564,10 +592,15 @@ func (s *Service) readDraftImage(id string) ([]byte, string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	index := slices.IndexFunc(s.files, func(f draftFile) bool { return f.ID == id })
-	if index < 0 || !s.files[index].Image {
+	var f draftFile
+	if index >= 0 {
+		f = s.files[index]
+	} else if d, ok := s.workerDrafts[id]; ok && d.selection == s.selectionFile {
+		f = d.file
+	}
+	if !f.Image {
 		return nil, "", errors.New(s.text("native.attachmentExpired", nil))
 	}
-	f := s.files[index]
 	file, err := os.Open(f.path)
 	if err != nil {
 		return nil, "", errors.New(s.text("native.selectRegularFile", nil))

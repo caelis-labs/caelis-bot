@@ -1,8 +1,11 @@
 // Playwright run-code against script/input-menu-preview.mjs.
+// Add ?attachments&renderer=desktop or ?attachments&renderer=web for paste and receipt coverage.
 // The real desktop and Web renderers use disposable task data and controlled receipts.
 async page=>{
  const base=new URL(page.url()).origin;
  const web=new URL(page.url()).searchParams.get('renderer')!=='desktop';
+ const attachments=new URL(page.url()).searchParams.has('attachments');
+ const stagedFiles=[{id:'screen',name:'screen.png',image:true,type:'image/png'},{id:'notes',name:'notes.txt',image:false,type:'text/plain'}];
  const zh=web||new URL(page.url()).searchParams.get('locale')==='zh-CN';
  const locale=zh?'zh-CN':'en';
  const source=await(await page.request.get(base+'/wails/runtime.js')).text();
@@ -41,11 +44,16 @@ async page=>{
    }
   }
   switch(method){
+   case 'DraftImage':return 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+   case 'PasteWorkerAttachments':return {handled:true,files:[stagedFiles.shift()]};
+   case 'RemoveWorkerFiles':return null;
+   case 'SendWorkerAttachments':return methodCalls(method).length===1?
+    {id:token,outcome:'rejected',rejection:'worker_attachments_unavailable'}:{id:token,outcome:'unknown'};
    case 'OpenWorkerTask':return; // Wails presentation is delivered in the renderer below.
    case 'WorkerTasks':return tasks;
    case 'WorkerTaskUpdates':{
     const observation={task,items:[],revision:'fixture',canContinue:true,
-     stopToken:id===b.id&&!stop?'original-stop-b':undefined,followupReceipt:id===a.id?receipt:undefined,
+     stopToken:attachments&&id===a.id?'active-a':id===b.id&&!stop?'original-stop-b':undefined,steerToken:attachments&&id===a.id?'turn-a':undefined,followupReceipt:id===a.id?receipt:undefined,
      approvals:id===b.id&&!decide?[approval]:[]};
     if(id===a.id&&holdRead){
      const held=holdRead;
@@ -65,7 +73,7 @@ async page=>{
     receipt={id:token,outcome:'accepted'};
     return receipt;
    }
-   case 'WorkerTaskReceipt':return receipt??{id:token,outcome:'unknown'};
+   case 'WorkerTaskReceipt':return attachments?{id:token,outcome:'accepted'}:receipt??{id:token,outcome:'unknown'};
    case 'StopWorkerTask':stop=true;return 'accepted';
    case 'Decide':decide=true;return null;
   }
@@ -77,7 +85,7 @@ async page=>{
   while(!await assertion()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
   check(await assertion(),error);
  };
- const workerMethods=['WorkerTasks','WorkerTaskUpdates','WorkerTaskHistory','ContinueWorkerTask','WorkerTaskReceipt','StopWorkerTask','Decide','WorkerTerminalAvailable'];
+ const workerMethods=['DraftImage','PasteWorkerAttachments','RemoveWorkerFiles','SendWorkerAttachments','WorkerTasks','WorkerTaskUpdates','WorkerTaskHistory','ContinueWorkerTask','WorkerTaskReceipt','StopWorkerTask','Decide','WorkerTerminalAvailable'];
  const runtime=source.replace('switch(method){',[
   'switch(method){',
   ...workerMethods.map(method=>'case '+JSON.stringify(method)+':return window.workerTabsCall(method,args);'),
@@ -98,6 +106,11 @@ async page=>{
    if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'synthetic',version:'FIXTURE-worker-tabs',capabilities:{web:true}}});
    if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
    if(path==='/api/v1/events')return route.fulfill({contentType:'text/event-stream',body:': fixture\n\n'});
+   if(path==='/api/v1/attachments'){
+    const form=route.request().postDataBuffer().toString();
+    check(form.includes('name="worker"\r\n\r\n'+a.id)&&form.includes(stagedFiles[0].name),'wrong upload owner or file');
+    return route.fulfill({json:{value:[stagedFiles.shift()]}});
+   }
    const method=routeNames[path],args=route.request().postDataJSON()?.args??[];
    if(!method)return route.fulfill({status:404,json:{error:'fixture_unavailable'}});
    if(method==='SetupOverview'&&holdCloseGuard){
@@ -180,6 +193,43 @@ async page=>{
  await measureAlignment('ordinary task');
  check(await active.getAttribute('id')===initial,'first task did not fill the new tab');
  await editor.fill('Draft A before switching');
+ if(attachments){
+  const chips=pane.locator('.worker-compose .attachments li'),send=pane.locator('.worker-compose .send');
+  const paste=async(name,type)=>editor.evaluate((el,{name,type})=>{
+   const data=new DataTransfer();
+   data.items.add(new File(['fixture'],name,{type}));
+   data.setData('text/plain','do not replace caption');
+   return !el.dispatchEvent(new ClipboardEvent('paste',{clipboardData:data,bubbles:true,cancelable:true}));
+  },{name,type});
+  for(const [name,type] of [['screen.png','image/png'],['notes.txt','text/plain']]){
+   check(await paste(name,type),'unhandled file paste');
+   await chips.filter({hasText:name}).waitFor();
+  }
+  await chips.locator('img').waitFor();
+  check(await editor.inputValue()==='Draft A before switching','paste replaced text');
+  await add();await row(b).click();await expectActive(b);
+  check(!await chips.count()&&!await editor.inputValue(),'draft leaked to B');
+  await tab(a).click();await expectActive(a);
+  check(await chips.count()===2,'A attachments lost');
+  await send.click();
+  await pane.locator('.worker-action-feedback').filter({hasText:/附件|attachments/}).waitFor();
+  check(await chips.count()===2&&await editor.inputValue()==='Draft A before switching','rejection lost draft');
+  await chips.first().locator('button:last-child').last().click();
+  await editor.fill('');
+  await send.click();
+  const reconcile=pane.locator('.worker-receipt-check');
+  await reconcile.waitFor();
+  check(await chips.count()===1&&await send.isDisabled(),'unknown receipt dropped or unlocked the selection');
+  const original=methodCalls('SendWorkerAttachments')[1].args[1];
+  await reconcile.click();
+  await until(async()=>await chips.count()===0,'accepted files not cleared');
+  await until(()=>methodCalls('RemoveWorkerFiles').length===2,'draft cleanup missing');
+  check(methodCalls('WorkerTaskReceipt').some(({args})=>args[0]===a.id&&args[1]===original),'wrong receipt lookup');
+  const writes=methodCalls('SendWorkerAttachments').map(c=>c.args);
+  check(writes.length===2&&writes.every(args=>args[0]===a.id&&args[3]==='turn-a')&&writes[0][2]==='Draft A before switching'&&writes[0][4].join()==='screen,notes'&&writes[1][2]===''&&writes[1][4].join()==='notes','wrong attachment dispatch');
+  check(!methodCalls('ContinueWorkerTask').length&&!methodCalls('StopWorkerTask').length&&!errors.length,'unexpected fallback or page error');
+  return {web,attachments:true};
+ }
  await scroll.getByText(a.id+' · 36',{exact:false}).waitFor();
  await scroll.hover({position:{x:50,y:130}});
  await page.mouse.wheel(0,-820);

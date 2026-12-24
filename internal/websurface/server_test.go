@@ -444,3 +444,47 @@ func TestCompletionPersistenceFailureRetainsPendingReceipt(t *testing.T) {
 		t.Fatal("uncertain operation repeated", got, calls)
 	}
 }
+
+func TestWorkerUploadUsesComposerLeaseAndSeparateSelection(t *testing.T) {
+	s := testServer(t)
+	c := pairClient(t, s)
+	if !c.claim(t, false) {
+		t.Fatal("edit claim")
+	}
+	var body bytes.Buffer
+	form := multipart.NewWriter(&body)
+	_ = form.WriteField("worker", "task-a")
+	part, _ := form.CreateFormFile("file", "notes.txt")
+	_, _ = io.WriteString(part, "fixture attachment")
+	_ = form.Close()
+	r := httptest.NewRequest("POST", testOrigin+"/api/v1/attachments", &body)
+	r.Header.Set("Origin", testOrigin)
+	r.Header.Set("Content-Type", form.FormDataContentType())
+	r.Header.Set("X-Caelis-Request", "1")
+	r.Header.Set("X-CSRF-Token", c.csrf)
+	r.Header.Set("X-Caelis-Tab", c.tab)
+	r.Header.Set("X-Caelis-Edit-Epoch", c.epoch)
+	r.AddCookie(c.cookie)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, r)
+	var out struct{ Value []desktop.DraftFile }
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &out) != nil || len(out.Value) != 1 || len(s.services.Surface.DraftFiles()) != 0 {
+		t.Fatal("worker upload not isolated", w.Code)
+	}
+	ids := []string{out.Value[0].ID}
+	other := &client{s: s, cookie: c.cookie, csrf: c.csrf, tab: token()}
+	if !other.claim(t, true) {
+		t.Fatal("takeover")
+	}
+	remove := map[string]any{"args": []any{"task-a", ids}}
+	if c.request("/api/v1/tasks/worker-attachments", map[string]any{"args": []any{"task-a", "req", "text", "", ids}}).Code != 409 || c.request("/api/v1/tasks/worker-remove-files", remove).Code != 409 {
+		t.Fatal("retired editor still admitted")
+	}
+	if other.request("/api/v1/tasks/worker-remove-files", remove).Code != 200 {
+		t.Fatal("current editor could not remove upload")
+	}
+	matches, err := filepath.Glob(filepath.Join(s.config.Directory, "uploads", "*", "notes.txt"))
+	if err != nil || len(matches) != 0 {
+		t.Fatal("upload retained after removal")
+	}
+}

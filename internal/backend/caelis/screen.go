@@ -14,8 +14,15 @@ import (
 const modelCapabilities = "session-model-capabilities-v1"
 
 func (s *Session) ImageInput(ctx context.Context) (api.ImageInputCapability, error) {
+	return s.sessionImageInput(ctx, "")
+}
+
+func (s *Session) sessionImageInput(ctx context.Context, sid string) (api.ImageInputCapability, error) {
 	s.mu.Lock()
-	c, sid := s.client, s.state.Session.SessionId
+	if sid == "" {
+		sid = s.state.Session.SessionId
+	}
+	c := s.client
 	available := s.connected && !s.closed && slices.Contains(s.info.Capabilities, modelCapabilities)
 	s.mu.Unlock()
 	out := api.ImageInputCapability{State: "unknown"}

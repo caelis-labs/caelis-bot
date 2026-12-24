@@ -3,7 +3,10 @@ import {ArrowClockwiseIcon} from '@phosphor-icons/react/dist/csr/ArrowClockwise'
 import {ComposerSubmitButton} from './ComposerSubmitButton';
 import {handleComposerKey} from './composer-keyboard';
 import type {Receipt,WorkerTaskObservation} from './backend/contract';
-import {backend} from './desktop';
+import {backend,desktop,type DraftFile,type PasteResult} from './desktop';
+import {DraftThumbnail,hasClipboardAttachments} from './DraftThumbnail';
+import {XIcon} from '@phosphor-icons/react/dist/csr/X';
+import type {ClipboardEvent} from 'react';
 import {useI18n} from './i18n';
 import {interactionKind,interactionQueue} from './interaction-queue';
 
@@ -30,7 +33,8 @@ function checkIssue(receipt:Receipt){
 }
 
 function refusalKey(reason?:string){
- return reason==='worker_auth_required'?'chat.workbenchInputSignIn':
+ return reason==='worker_attachments_unavailable'?'chat.workbenchAttachmentsUnavailable':
+   reason==='worker_auth_required'?'chat.workbenchInputSignIn':
    reason==='owner_unavailable'?'chat.workbenchInputOwnerUnavailable':
    reason==='worker_turn_changed'?'chat.workbenchInputTurnChanged':
    reason==='worker_send_cancelled'?'chat.workbenchInputCancelled':'chat.workbenchInputRejected';
@@ -38,7 +42,8 @@ function refusalKey(reason?:string){
 
 type Feedback='sending'|'checking'|'pending'|'sent'|'accepted'|'rejected'|'unknown';
 type ControlState={
- draft:{text:string;request?:string};
+ draft:{text:string;request?:string;files?:DraftFile[]};
+ pasting?:boolean;pasteFailed?:boolean;
  feedback?:Feedback;
  checked?:Receipt;
  rejection?:string;
@@ -46,6 +51,10 @@ type ControlState={
  stop?:{token:string;outcome:string};
 };
 const emptyControls:ControlState={draft:{text:''},requestID:''};
+
+function releaseFiles(id:string,files:DraftFile[]){
+ if(files.length)void desktop('RemoveWorkerFiles',id,files.map(f=>f.id)).catch(()=>{});
+}
 
 export const WorkerDelivery=createContext<{
  id:string;canEdit:boolean;refresh:()=>void;outstanding?:string;receipt?:Receipt|null;
@@ -84,27 +93,80 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
  // A response keeps the controls of the task that issued it, even if that
  // task's view has closed or the user has since returned to it.
  const [controls,setControls]=useState(()=>new Map<string,ControlState>());
- const {draft,feedback,checked,rejection,requestID,stop}=controls.get(id)??emptyControls;
+ const {draft,pasting,pasteFailed,feedback,checked,rejection,requestID,stop}=controls.get(id)??emptyControls;
  const update=useCallback((change:(old:ControlState)=>ControlState)=>{
   setControls(states=>{
    const old=states.get(id)??emptyControls,next=change(old);
    return old===next?states:new Map(states).set(id,next);
   });
  },[id]);
+ // Release only selections that disappeared from their own committed draft.
+ // Receipt readback can clear a background task while another tab is active.
+ const previous=useRef(controls);
+ useLayoutEffect(()=>{
+  for(const [task,state] of previous.current){
+   const kept=controls.get(task)?.draft.files;
+   if(state.draft.files&&state.draft.files!==kept)releaseFiles(task,state.draft.files.filter(f=>!kept?.includes(f)));
+  }
+  previous.current=controls;
+ },[controls]);
+ const mounted=useRef(false);
+ useLayoutEffect(()=>{
+  mounted.current=true;
+  return ()=>{
+   mounted.current=false;
+   for(const [task,state] of previous.current){
+    if(!state.draft.request||state.feedback==='rejected')releaseFiles(task,state.draft.files??[]);
+   }
+  };
+ },[]);
+ const editor=useRef<HTMLTextAreaElement>(null);
  const busy=useRef(new Set<string>());
  const composing=useRef<string>(undefined),sendButton=useRef<HTMLButtonElement>(null);
  useLayoutEffect(()=>()=>{if(composing.current===id)composing.current=undefined;},[id]);
  const token=value?.stopToken??'';
  const stopState=stop?.token===token?stop.outcome:undefined;
- const pending=feedback==='sending'||feedback==='checking';
+ const files=draft.files??[];
+ const awaiting=!!draft.request&&(feedback==='pending'||feedback==='sent');
+ const held=files.length>0&&!!draft.request&&(awaiting||feedback==='unknown');
+ const pending=pasting||feedback==='sending'||feedback==='checking';
  // A live receipt can span an entire turn. Keep the submitted edit for
- // recovery, but leave the editor available for a new draft or guarded stop.
- const text=(feedback==='pending'||feedback==='sent')&&draft.request===requestID?'':draft.text;
+ // recovery and keep guarded stop available. Hold submitted file IDs until
+ // the original receipt settles to avoid reusing them in a new draft.
+ const text=awaiting&&draft.request===requestID?'':draft.text;
+ const hasFiles=files.length>0&&!awaiting;
+ const hasInput=!!text.trim()||hasFiles;
+ const hasDraft=!!text||hasFiles;
  const canSendNewInput=value?.task.canPromptWhileActive&&!draft.request;
  const canContinue=canEdit&&!unavailable&&value?.canContinue&&!pending&&(!stopState||stopState==='rejected')&&(canSendNewInput||feedback!=='unknown'&&feedback!=='pending'&&feedback!=='sent');
  const outstanding=value?.pendingFollowup;
  const hasInteractions=interactionQueue([],value?.questions).some(entry=>interactionKind(entry)==='action');
- const updateDraft=(text:string)=>update(old=>({...old,draft:{text},checked:old.feedback==='accepted'?undefined:old.checked}));
+ const updateDraft=(text:string,files=draft.files)=>update(old=>({...old,draft:{text,files},pasteFailed:false,checked:old.feedback==='accepted'?undefined:old.checked}));
+ const paste=async(event:ClipboardEvent<HTMLTextAreaElement>)=>{
+  if(!hasClipboardAttachments(event.clipboardData))return;
+  event.preventDefault();
+  if(!canEdit||pending||held||busy.current.has(id))return;
+  const target=event.currentTarget;
+  const plain=event.clipboardData.getData('text/plain');
+  const urlOnly=!event.clipboardData.files.length&&event.clipboardData.types.includes('text/uri-list')&&/^https?:\/\//i.test(plain);
+  const {selectionStart,selectionEnd}=target;
+  busy.current.add(id);
+  update(old=>({...old,pasting:true,pasteFailed:false}));
+  try{
+   const result=await desktop<PasteResult>('PasteWorkerAttachments',id);
+   if(!result.handled&&urlOnly&&text.length+plain.length-(selectionEnd-selectionStart)<=target.maxLength){
+    updateDraft(text.slice(0,selectionStart)+plain+text.slice(selectionEnd));
+   }else if(!mounted.current||!result.handled||!result.files.length||files.length+result.files.length>8){
+    releaseFiles(id,result.files??[]);
+    update(old=>({...old,pasteFailed:true}));
+   }else updateDraft(text,[...files,...result.files]);
+  }catch{update(old=>({...old,pasteFailed:true}));}
+  finally{
+   busy.current.delete(id);
+   update(old=>({...old,pasting:false}));
+   if(editor.current===target)target.focus();
+  }
+ };
  const applyOutcome=useCallback((request:string,outcome:string,pending=false,rejection?:string,checked?:Receipt)=>{
   const feedback=outcome==='accepted'?'accepted':outcome==='sent'?'sent':outcome==='rejected'||outcome==='conflicted'?'rejected':pending?'pending':'unknown';
   const composingHere=composing.current===id;
@@ -123,18 +185,20 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
   applyOutcome(original,readback.outcome,readback.pending,readback.rejection);
  },[applyOutcome,draft.request,feedback,id,outstanding,readback,requestID]);
  const send=async(check:boolean)=>{
-  if(!canEdit||composing.current===id||busy.current.has(id)||(!check&&(!canContinue||!text.trim())))return;
+  if(!canEdit||composing.current===id||busy.current.has(id)||(!check&&(!canContinue||!hasInput||held)))return;
   const request=check?requestID:crypto.randomUUID();
   if(!request)return;
   busy.current.add(id);
-  update(old=>({...old,draft:check?old.draft:{text:draft.text,request},requestID:request,checked:undefined,feedback:check?'checking':'sending'}));
+  update(old=>({...old,draft:check?old.draft:{...draft,request},requestID:request,checked:undefined,feedback:check?'checking':'sending'}));
   const settle=(receipt:Receipt)=>applyOutcome(request,receipt?.id===request?receipt.outcome:'unknown',
    receipt?.id===request&&receipt.pending,receipt?.id===request?receipt.rejection:undefined);
   try{
-   const prompt=text.trim();
+   const prompt=files.length&&text.trim()?text:text.trim();
    if(check){
     const receipt=await checkDelivery(id,request);
     applyOutcome(request,receipt.outcome,receipt.pending,receipt.rejection,receipt);
+   }else if(files.length){
+    settle(await backend<Receipt>('SendWorkerAttachments',id,request,prompt,value?.steerToken??'',files.map(f=>f.id)));
    }else if(value?.steerToken)settle(await backend<Receipt>('SteerWorkerTask',id,request,prompt,value.steerToken));
    else settle(await backend<Receipt>('ContinueWorkerTask',id,request,prompt));
   }catch{
@@ -142,7 +206,7 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
   }finally{busy.current.delete(id);refresh();}
  };
  const interrupt=async()=>{
-  if(!canEdit||busy.current.has(id)||text||!token||unavailable||stopState&&stopState!=='rejected')return;
+  if(!canEdit||busy.current.has(id)||hasDraft||!token||unavailable||stopState&&stopState!=='rejected')return;
   busy.current.add(id);
   const settle=(outcome:string)=>update(old=>({...old,stop:{token,outcome}}));
   settle('sending');
@@ -150,17 +214,19 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
   catch{settle('unknown');}
   finally{busy.current.delete(id);refresh();}
  };
- const action=text||!token?'send':'stop';
- const showEditor=!!(text||value?.canContinue||token||hasInteractions);
- const blocked=text.trim()&&!canContinue&&canEdit&&!pending&&!unavailable?
+ const action=hasDraft||!token?'send':'stop';
+ const showEditor=!!(text||files.length||value?.canContinue||token||hasInteractions);
+ const blocked=hasInput&&!canContinue&&canEdit&&!pending&&!unavailable?
    hasInteractions?'chat.workbenchResolveFirst':'chat.workbenchWaitForRun':undefined;
  const rejectedRow=feedback==='rejected'&&value?.items.some(item=>item.kind==='user'&&item.id===requestID&&item.requestId===requestID&&item.turnKey&&item.status==='rejected');
- const status=feedback==='checking'?'chat.workbenchCheckingReceipt':
+ const status=pasteFailed?'chat.pasteFailed':
+   feedback==='rejected'&&hasFiles&&(rejection==='worker_attachments_unavailable'||refusalKey(rejection)==='chat.workbenchInputRejected')?'chat.workbenchAttachmentsUnavailable':
+   feedback==='checking'?'chat.workbenchCheckingReceipt':
    feedback==='rejected'?rejectedRow?undefined:refusalKey(rejection):
    feedback==='unknown'?checked?checkIssue(checked):'chat.workbenchInputUnconfirmed':blocked;
  const recipient=t('chat.splitWorkerRecipient',{title});
- const canSend=!!canContinue&&!!text.trim();
- const canStop=canEdit&&!text&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
+ const canSend=!!canContinue&&hasInput&&!held;
+ const canStop=canEdit&&!hasDraft&&!!token&&!pending&&!unavailable&&(!stopState||stopState==='rejected');
  const enabled=action==='stop'?canStop:canSend;
  // A press belongs to one enabled action, execution and edit. Invalidate it
  // on every transition, even if the text or target later changes back.
@@ -177,8 +243,15 @@ export function WorkerControls({id,title,value,unavailable,canEdit,refresh,reque
     {requests}
     {showEditor&&<div className="compose-area worker-compose" inert={!canEdit}>
      <div className="composer-scroll">
-      <textarea className="composer-editor" rows={1} value={text} aria-label={recipient} spellCheck={false} autoCorrect="off"
-       onChange={event=>updateDraft(event.target.value)} readOnly={pending} maxLength={16000}
+      {hasFiles&&<ul className="attachments" aria-label={t('chat.attachmentsLabel')}>
+       {files.map(file=><li key={file.id} title={file.name}>
+        <DraftThumbnail file={file} returnFocus={editor.current}/>
+        <button type="button" disabled={pending||held} aria-label={t('chat.removeAttachment',{name:file.name})}
+         onClick={()=>{updateDraft(text,files.filter(f=>f.id!==file.id));editor.current?.focus();}}><XIcon size={12} weight="bold" aria-hidden="true"/></button>
+       </li>)}
+      </ul>}
+      <textarea ref={editor} onPaste={paste} className="composer-editor" rows={1} value={text} aria-label={recipient} spellCheck={false} autoCorrect="off"
+       onChange={event=>updateDraft(event.target.value)} readOnly={pending||held} maxLength={16000}
        onCompositionStart={()=>{composing.current=id;}}
        onCompositionEnd={event=>{composing.current=undefined;updateDraft(event.currentTarget.value);}}
        onKeyDown={event=>{if(composing.current!==id)handleComposerKey(event.nativeEvent,sendButton.current,action);}}/>

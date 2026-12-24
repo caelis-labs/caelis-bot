@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
+	"github.com/caelis-labs/caelis-bot/internal/desktop"
 )
 
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
@@ -69,7 +70,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	}
 	// Uploads stage bytes only; they cannot dispatch a message. Keep even an
 	// interrupted response inspectable through DraftFiles; never auto-resend.
-	files, err := s.services.Surface.StageWebUpload(root, header.Filename, file)
+	files, err := desktop.StageUpload(s.services.Surface, root, header.Filename, file, r.FormValue("worker"))
 	if err != nil {
 		fail(w, 400, "file_unavailable")
 		return

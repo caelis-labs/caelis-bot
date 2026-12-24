@@ -37,6 +37,7 @@ type Service struct {
 	workerInteractions          any
 	workerFiles                 api.TaskFileReader
 	registerRead                func(api.Task, api.Item) *api.WorkerReadFile
+	workerDrafts                func(string, []string) ([]api.InputFile, error)
 	workerView                  api.WorkerTaskViewer // Guarded by mu.
 	workerQuestions             func(string) []api.QuestionCard
 	workerPendingInputs         func() map[string]bool
