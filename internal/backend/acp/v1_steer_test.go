@@ -290,6 +290,13 @@ func (a *agyV1SteerFixture) Prompt(ctx context.Context, in wire.PromptRequest) (
 	prev := a.active
 	slot := &agyV1SteerSlot{name: name, handoff: make(chan struct{}), cancelCh: make(chan struct{})}
 	a.active = slot
+	// Record the peer's installation order while still holding the slot lock.
+	if a.serverName == "Concurrent Peer" && mode == "hold" {
+		if err := publishReceiptMarker("peer.current", []byte(name)); err != nil {
+			a.mu.Unlock()
+			return wire.PromptResponse{}, err
+		}
+	}
 	if prev != nil {
 		// Replicate real agy acp handoff: earlier session/prompt immediately
 		// resolves end_turn while trailing output continues on the session.
@@ -1758,7 +1765,16 @@ func TestAGYV1WorkerSteerControlledRacesAndNonAGYRejection(t *testing.T) {
 		if tailName == "" {
 			t.Fatalf("expected 3 prompts on active turn")
 		}
-		releaseReceipt(t, workspace, tailName, "concurrent final")
+		// Concurrent RPC handlers can install in either order. Once both have
+		// installed, release the slot still waiting on the peer.
+		for _, name := range []string{"p2", "p3"} {
+			waitReceiptMarker(t, filepath.Join(workspace, name+".active"))
+		}
+		current := string(readSessionMarker(t, workspace, "peer.current"))
+		if current != "p2" && current != "p3" {
+			t.Fatalf("unexpected peer slot %q (dispatch tail %q)", current, tailName)
+		}
+		releaseReceipt(t, workspace, current, "concurrent final")
 		waitFor(t, e, func(api.Snapshot) bool {
 			return e.WorkStates()[0].Task.Status == "completed"
 		})

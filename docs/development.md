@@ -421,8 +421,9 @@ Notebook, Codex projection, Worker isolation and Python lock cases in
 tests without npm installation. Native Windows explicitly skips only the Web
 case that needs the Unix service. The built license check needs the full build.
 
-In GitHub Actions the native check also stages and verifies the pinned Windows
-Core release with `script/caelis-runtime.py`. For a manual run use a disposable
+For changes affecting the pinned Host or its dependencies and for full checks,
+Windows CI also stages and verifies the pinned Core with `script/caelis-runtime.py`
+and requires both idle renewal cases to pass. For a manual run use a disposable
 Windows profile. The restricted-token backend can keep sandbox receipts in
 the Windows LocalAppData known folder even when the fixture sets `LOCALAPPDATA`.
 
