@@ -38,6 +38,7 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	display := history != nil && workerread.FromContext(ctx) == nil
 	var historyPages [][]api.Item
 	elapsed := map[string]int64{}
+	turnRefusals := map[string]string{}
 	seen := map[string]bool{}
 	before, paged := workerread.Page(ctx)
 	limit := 64
@@ -48,7 +49,10 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 	cursors := map[string]bool{}
 	for pageNumber := 0; pageNumber < 1000; pageNumber++ {
 		projection := newWorkerTranscript(sid)
-		activity := &view{WorkerOutput: projection}
+		activity := &view{}
+		if display {
+			activity.WorkerOutput = projection
+		}
 		timings := map[string]workerTurnTiming{}
 		pageTurns := map[string]bool{}
 		eventKeys := map[string]bool{}
@@ -75,10 +79,25 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			if err := projection.apply(event); err != nil {
 				return err
 			}
-			if history != nil && turn != "" && (value(event.Scope) == "" || value(event.Scope) == "main") && value(event.ApprovalRequestId) == "" {
-				applyToolActivity(activity, event)
-				if event.ParentTool == nil && event.Kind == "caelis/lifecycle" && event.Lifecycle != nil {
-					timings[turn] = recordWorkerTiming(timings[turn], event)
+			if history != nil && turn != "" && (value(event.Scope) == "" || value(event.Scope) == "main") {
+				if event.Kind == "caelis/approval_review" && event.ApprovalReview != nil && value(event.ApprovalReview.Status) == "denied" {
+					turnRefusals[turn] = "approval_denied"
+				}
+				if value(event.ApprovalRequestId) == "" {
+					if event.ParentTool == nil && event.Kind == "session/update" && event.Update != nil && turnRefusals[turn] == "" {
+						var call struct {
+							SessionUpdate string `json:"sessionUpdate"`
+							Status        string `json:"status"`
+						}
+						if json.Unmarshal(*event.Update, &call) == nil && (call.SessionUpdate == "tool_call" || call.SessionUpdate == "tool_call_update") &&
+							(call.Status == "declined" || call.Status == "rejected") {
+							turnRefusals[turn] = "action_declined"
+						}
+					}
+					applyToolActivity(activity, event)
+					if event.ParentTool == nil && event.Kind == "caelis/lifecycle" && event.Lifecycle != nil {
+						timings[turn] = recordWorkerTiming(timings[turn], event)
+					}
 				}
 			}
 			return nil
@@ -206,7 +225,10 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 				for i := len(historyPages) - 1; i >= 0; i-- {
 					items = append(items, historyPages[i]...)
 				}
-				*history = api.WorkerHistory{Items: items, ElapsedMS: elapsed, Paged: paged, Before: next}
+				if len(turnRefusals) == 0 {
+					turnRefusals = nil
+				}
+				*history = api.WorkerHistory{Items: items, ElapsedMS: elapsed, TurnRefusals: turnRefusals, Paged: paged, Before: next}
 			}
 			if ordered == nil {
 				return []api.TaskConversationMessage{}, nil

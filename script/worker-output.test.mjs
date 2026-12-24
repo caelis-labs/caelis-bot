@@ -1337,3 +1337,56 @@ test('unconfirmed task status never spins stale active rows without a live activ
  const live=partitionWorkerTurn(turn,{taskStatus:'working',activeTurn:'t1',isLatestTurn:true});
  assert.equal(live.running,true,'genuinely running activeTurn stays running');
 });
+
+test('WorkerChat renders cleaned Caelis command and read titles while keeping history output and exit codes',async t=>{
+ const {createServer}=await import('vite');
+ const {default:React}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const server=await createServer({server:{middlewareMode:true,ws:false,watch:null},appType:'custom'});
+ t.after(()=>server.close());
+ const {WorkerChat}=await server.ssrLoadModule('/src/WorkerChat.tsx');
+ const {workerActionState}=await server.ssrLoadModule('/src/worker-turn-presentation.ts');
+ const historyItems=[
+  {turnKey:'t1',id:'u1',historyId:'u1',kind:'user',text:'check repo',status:'completed',artifacts:[]},
+  {turnKey:'t1',id:'cmd-kernel',historyId:'cmd-kernel',kind:'tool',text:'',status:'completed',artifacts:[],
+   workerTool:{kind:'execute',title:'git rev-parse HEAD',output:'abc123\n',exitCode:0}},
+  {turnKey:'t1',id:'read-kernel',historyId:'read-kernel',kind:'tool',text:'',status:'completed',artifacts:[],
+   workerTool:{kind:'read',title:'README.md'}},
+  {turnKey:'t1',id:'cmd-acp',historyId:'cmd-acp',kind:'tool',text:'',status:'completed',artifacts:[],
+   workerTool:{kind:'execute',title:'RunCommand custom-acp-title',output:'acp-ok\n',exitCode:0}},
+  {turnKey:'t1',id:'read-custom',historyId:'read-custom',kind:'tool',text:'',status:'completed',artifacts:[],
+   activity:{kind:'read',target:'guide.md'},workerTool:{kind:'read',title:'Read project overview'}},
+  {turnKey:'t1',id:'cmd-fail',historyId:'cmd-fail',kind:'tool',text:'',status:'failed',artifacts:[],
+   workerTool:{kind:'execute',title:'git status --short',output:'fatal: not a git repo\n',exitCode:128}},
+ ];
+ // Even if a live observation row carries only kind/title without output/exitCode,
+ // merging with persisted history retains output and exitCode for expansion.
+ const liveItems=historyItems.filter(item=>item.kind==='tool').map(item=>({
+  ...item,
+  workerTool:{kind:item.workerTool.kind,title:item.workerTool.title},
+ }));
+ const merged=workerMessages({status:'running',messages:[],history:{items:historyItems}},liveItems);
+ const byId=new Map(merged.map(row=>[row.id,row]));
+ assert.equal(byId.get('cmd-kernel').tool.workerTool.output,'abc123\n');
+ assert.equal(byId.get('cmd-kernel').tool.workerTool.exitCode,0);
+ assert.equal(byId.get('cmd-acp').tool.workerTool.output,'acp-ok\n');
+ assert.equal(byId.get('cmd-acp').tool.workerTool.exitCode,0);
+ assert.equal(byId.get('cmd-fail').tool.workerTool.exitCode,128);
+ assert.equal(workerActionState(byId.get('cmd-kernel'),'execute').exitCode,0);
+ assert.equal(workerActionState(byId.get('cmd-fail'),'execute').failed,true);
+
+ const html=renderToStaticMarkup(React.createElement(WorkerChat,{
+  id:'fixture',
+  task:{title:'Check repo',status:'running',runtime:'caelis'},
+  output:{
+   conversation:{status:'running',messages:[],history:{items:historyItems}},
+   observation:{task:{id:'fixture',status:'running',statusCurrent:true},activeTurnKey:'t1',items:liveItems},
+  },
+ }));
+ assert.ok(html.includes('git rev-parse HEAD'),'cleaned kernel command should be visible');
+ assert.ok(!html.includes('RunCommand git rev-parse HEAD'),'redundant kernel RunCommand prefix must not appear');
+ assert.ok(html.includes('README.md'),'cleaned kernel Read target should be visible');
+ assert.ok(!html.includes('Read README.md'),'redundant kernel Read prefix must not appear');
+ assert.ok(html.includes('RunCommand custom-acp-title'),'ACP custom title must stay untouched');
+ assert.ok(html.includes('guide.md'),'location-backed Read keeps its target');
+});

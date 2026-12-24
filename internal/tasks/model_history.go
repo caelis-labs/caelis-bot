@@ -126,6 +126,17 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 	if err := m.owned(id); err != nil {
 		return api.TaskConversation{}, err
 	}
+	m.mu.Lock()
+	startRecord := m.state.Records[id]
+	startRejection, startView := startRecord.StartRejection, startRecord.View
+	m.mu.Unlock()
+	if startRejection != "" {
+		out := api.TaskConversation{Status: startView.Status, Rejection: startRejection, Messages: []api.TaskConversationMessage{}}
+		if _, paged := workerread.Page(ctx); paged {
+			out.History = &api.WorkerHistory{Items: []api.Item{}, Paged: true}
+		}
+		return out, nil
+	}
 	reader, ok := m.work.(api.WorkConversationReader)
 	if !ok {
 		return api.TaskConversation{}, errors.New("native task messages are unavailable for this Runtime")
@@ -160,7 +171,7 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 	resultOnly := read != nil && read.ResultOnly
 	if resultOnly {
 		if token == "" || view.Status != "completed" {
-			return api.TaskConversation{Status: view.Status, Failure: view.Failure}, nil
+			return api.TaskConversation{Status: view.Status, Failure: view.Failure, Rejection: m.taskRejection(id, view)}, nil
 		}
 		// Ask for the existing owner projection in the same transcript read.
 		// A peer without matching turn evidence can still serve history.
@@ -200,6 +211,12 @@ func (m *Manager) ReadTaskConversation(ctx context.Context, id string) (api.Task
 	if resultOnly {
 		if read.ResultFingerprint == "" {
 			out.Messages = nil
+			out.Rejection = m.taskRejection(id, view)
+			if out.Rejection == "" {
+				if history := workerread.History(ctx); history != nil && observed.TurnKey != "" {
+					out.Rejection = history.TurnRefusals[observed.TurnKey]
+				}
+			}
 		}
 		return out, nil
 	}
@@ -298,3 +315,30 @@ func (m *Manager) resultStillCurrent(ctx context.Context, id, machine, token str
 
 var _ api.TaskHistoryCatalog = (*Manager)(nil)
 var _ api.TaskConversationReader = (*Manager)(nil)
+
+func (m *Manager) taskRejection(id string, view api.Task) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r := m.state.Records[id]
+	if r == nil {
+		return ""
+	}
+	if r.StartRejection != "" {
+		return r.StartRejection
+	}
+	if view.Status != "failed" || view.Outcome != "rejected" && view.Outcome != "conflicted" {
+		return ""
+	}
+	for i := len(r.Requests) - 1; i >= 0; i-- {
+		req := r.Requests[i]
+		if r.RequestOutcomes[req] == view.Outcome {
+			if code := r.RequestRejections[req]; code != "" {
+				return code
+			}
+		}
+	}
+	if view.Outcome == "conflicted" {
+		return "native_conflict"
+	}
+	return "native_rejected"
+}

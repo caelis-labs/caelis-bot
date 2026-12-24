@@ -400,3 +400,102 @@ func TestWorkerFilesRequireCompletedOwnedCitations(t *testing.T) {
 		t.Fatal("read replaced link outside workspace")
 	}
 }
+
+func TestCompletedTurnWithoutFinalReplyKeepsVerifiedFalseAndExplainsDenial(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		events    []wire.Envelope
+		wantVer   bool
+		wantRej   string
+		wantInMsg string
+	}{
+		{
+			name: "denied approval review without final reply",
+			events: []wire.Envelope{
+				workerHistoryMessage("u1", "turn", "user_message_chunk", "run command", true),
+				workerHistoryMessage("p1", "turn", "agent_message_chunk", "Running command now.", true),
+				{Kind: "session/update", EventId: pointer("t1"), TurnId: pointer("turn"), Update: pointer(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"cmd","kind":"execute","name":"RunCommand","title":"RunCommand rm -rf /tmp/x","status":"in_progress"}`))},
+				{Kind: "caelis/approval_review", EventId: pointer("rev1"), SessionId: pointer("work"), TurnId: pointer("turn"), ApprovalRequestId: pointer("req1"), Delivery: wire.Delivery{Mode: wire.DeliveryModeMirror}, ApprovalReview: &wire.ApprovalReview{Status: pointer("denied"), ToolCallId: pointer("cmd"), ToolName: pointer("RunCommand")}},
+				{Kind: "session/update", EventId: pointer("t2"), TurnId: pointer("turn"), Update: pointer(json.RawMessage(`{"sessionUpdate":"tool_call_update","toolCallId":"cmd","status":"failed"}`))},
+				{Kind: "caelis/lifecycle", EventId: pointer("l1"), TurnId: pointer("turn"), Lifecycle: &wire.LifecycleEvent{State: "completed"}},
+			},
+			wantVer:   false,
+			wantRej:   "approval_denied",
+			wantInMsg: "denied",
+		},
+		{
+			name: "declined tool without final reply",
+			events: []wire.Envelope{
+				workerHistoryMessage("u1", "turn", "user_message_chunk", "run command", true),
+				{Kind: "session/update", EventId: pointer("t1"), TurnId: pointer("turn"), Update: pointer(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"cmd","kind":"execute","status":"declined"}`))},
+				{Kind: "caelis/lifecycle", EventId: pointer("l1"), TurnId: pointer("turn"), Lifecycle: &wire.LifecycleEvent{State: "completed"}},
+			},
+			wantVer:   false,
+			wantRej:   "action_declined",
+			wantInMsg: "declined",
+		},
+		{
+			name: "no final reply and no refusal stays generic unverified",
+			events: []wire.Envelope{
+				workerHistoryMessage("u1", "turn", "user_message_chunk", "run command", true),
+				{Kind: "session/update", EventId: pointer("t1"), TurnId: pointer("turn"), Update: pointer(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"cmd","kind":"execute","status":"completed"}`))},
+				{Kind: "caelis/lifecycle", EventId: pointer("l1"), TurnId: pointer("turn"), Lifecycle: &wire.LifecycleEvent{State: "completed"}},
+			},
+			wantVer:   false,
+			wantRej:   "",
+			wantInMsg: "No verified deliverable for this execution.",
+		},
+		{
+			name: "denied review followed by final reply still verifies final reply",
+			events: []wire.Envelope{
+				workerHistoryMessage("u1", "turn", "user_message_chunk", "run command", true),
+				{Kind: "caelis/approval_review", EventId: pointer("rev1"), SessionId: pointer("work"), TurnId: pointer("turn"), ApprovalRequestId: pointer("req1"), Delivery: wire.Delivery{Mode: wire.DeliveryModeMirror}, ApprovalReview: &wire.ApprovalReview{Status: pointer("denied"), ToolCallId: pointer("cmd"), ToolName: pointer("RunCommand")}},
+				{Kind: "session/update", EventId: pointer("t1"), TurnId: pointer("turn"), Update: pointer(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"cmd","kind":"execute","status":"failed"}`))},
+				workerHistoryMessage("a1", "turn", "agent_message_chunk", "Stopped because the action was denied.", true),
+				{Kind: "caelis/lifecycle", EventId: pointer("l1"), TurnId: pointer("turn"), Lifecycle: &wire.LifecycleEvent{State: "completed"}},
+			},
+			wantVer: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			head := wire.SessionState{SessionId: "work", Run: wire.RunState{Active: pointer(false), Status: pointer("completed"), TurnId: pointer("turn")}}
+			s := inMemorySession(t, func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case "/api/control/v1/sessions/work/state":
+					writeFixture(w, head)
+				case "/api/control/v1/sessions/work/reconnect":
+					workerHistoryControllerFrames(w, tc.events, "", wire.ControllerKindKernel)
+				default:
+					http.NotFound(w, r)
+				}
+			})
+			addServiceWorker(s, "task", "work", head)
+			w := s.state.Workers["task"]
+			w.Activity = "idle"
+			w.PromptID = "p"
+			s.state.Workers["task"] = w
+			s.state.Operations["p"] = journal{Path: "/sessions/work/prompt", Outcome: "committed", TurnID: "turn"}
+			_, r := openRecoveryTasks(t, t.TempDir(), s)
+			out := r.CallTool(t.Context(), "tasks", []byte(`{"request":{"type":"read","task":"task"}}`))
+			if out.IsError {
+				t.Fatalf("unexpected tool error: %+v", out)
+			}
+			data, _ := out.StructuredContent["data"].(map[string]any)
+			if data["verified"] != tc.wantVer {
+				t.Fatalf("verified=%v want %v (data=%+v)", data["verified"], tc.wantVer, data)
+			}
+			if !tc.wantVer {
+				if tc.wantRej != "" && data["rejection"] != tc.wantRej {
+					t.Fatalf("rejection=%v want %q (data=%+v)", data["rejection"], tc.wantRej, data)
+				}
+				if tc.wantRej == "" && data["rejection"] != nil {
+					t.Fatalf("unexpected rejection=%v", data["rejection"])
+				}
+				guidance, _ := data["guidance"].(string)
+				if !strings.Contains(strings.ToLower(guidance), strings.ToLower(tc.wantInMsg)) {
+					t.Fatalf("guidance=%q missing %q", guidance, tc.wantInMsg)
+				}
+			}
+		})
+	}
+}

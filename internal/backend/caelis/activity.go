@@ -123,20 +123,25 @@ func projectWorkerTool(item *api.Item, call wire.ACPToolCallUpdate, controller w
 		}
 	}
 	if call.Title != nil {
-		tool.Title = api.BoundWorkerText(*call.Title, 512)
+		activityKind := ""
+		if item.Activity != nil {
+			activityKind = item.Activity.Kind
+		}
+		tool.Title = api.BoundWorkerText(cleanWorkerToolTitle(controller, call, tool.Kind, activityKind), 512)
 	}
+	contentOutput := ""
 	if call.Content != nil {
-		tool.Output, tool.Diffs = "", nil
+		tool.Diffs = nil
 		for _, block := range call.Content {
 			switch block.Type {
 			case "content", "terminal":
 				encoded, err := json.Marshal(block.Content)
 				var content struct{ Type, Text string }
-				if err == nil && json.Unmarshal(encoded, &content) == nil && content.Type == "text" && len(tool.Output) < 16<<10 {
-					if tool.Output != "" {
-						tool.Output += "\n"
+				if err == nil && json.Unmarshal(encoded, &content) == nil && content.Type == "text" && len(contentOutput) < 16<<10 {
+					if contentOutput != "" {
+						contentOutput += "\n"
 					}
-					tool.Output = api.BoundWorkerText(tool.Output+api.WorkerOutputText(content.Text), 16<<10)
+					contentOutput = api.BoundWorkerText(contentOutput+api.WorkerOutputText(content.Text), 16<<10)
 				}
 			case "diff":
 				if block.Path != nil && len(tool.Diffs) < 4 {
@@ -159,6 +164,184 @@ func projectWorkerTool(item *api.Item, call wire.ACPToolCallUpdate, controller w
 				}
 			}
 		}
+		if contentOutput != "" {
+			tool.Output = contentOutput
+		}
+	}
+	if contentOutput == "" {
+		if result, ok := workerToolRawOutputResult(item, call, tool); ok {
+			tool.Output = api.BoundWorkerText(api.WorkerOutputText(result), 16<<10)
+		} else if data, startZero, ok := workerToolTerminalOutput(call); ok {
+			chunk := api.WorkerOutputText(data)
+			if startZero {
+				tool.Output = api.BoundWorkerText(chunk, 16<<10)
+			} else if len(tool.Output) < 16<<10 {
+				tool.Output = api.BoundWorkerText(tool.Output+chunk, 16<<10)
+			}
+		}
+	}
+	if exitCode := workerToolExitCode(item, call, tool); exitCode != nil {
+		tool.ExitCode = exitCode
 	}
 	item.WorkerTool = &tool
+}
+
+func confirmedKernelToolName(controller wire.ControllerKind, call wire.ACPToolCallUpdate) string {
+	if controller != wire.ControllerKindKernel {
+		return ""
+	}
+	meta := value(call.Meta)
+	caelis, _ := meta["caelis"].(map[string]any)
+	runtime, _ := caelis["runtime"].(map[string]any)
+	toolMeta, _ := runtime["tool"].(map[string]any)
+	name := value(call.Name)
+	native, _ := toolMeta["name"].(string)
+	if name != "" && native != "" && name != native {
+		return ""
+	}
+	if name == "" {
+		name = native
+	}
+	return name
+}
+
+func isRedundantToolTitlePrefix(name, kind, activityKind string) bool {
+	effective := strings.ToLower(strings.TrimSpace(kind))
+	if effective == "" {
+		effective = strings.ToLower(strings.TrimSpace(activityKind))
+	}
+	switch name {
+	case "RunCommand":
+		return effective == "execute"
+	case "Read", "ReadFile":
+		return effective == "read"
+	case "Write", "Edit", "Patch", "Delete", "Move":
+		return effective == "edit" || effective == "delete" || effective == "move"
+	case "Grep", "Glob", "Search":
+		return effective == "search"
+	case "List":
+		return effective == "list"
+	case "WebSearch":
+		return effective == "search" || effective == "web"
+	case "WebFetch":
+		return effective == "fetch" || effective == "read"
+	default:
+		return false
+	}
+}
+
+func cleanWorkerToolTitle(controller wire.ControllerKind, call wire.ACPToolCallUpdate, kind, activityKind string) string {
+	title := value(call.Title)
+	name := confirmedKernelToolName(controller, call)
+	if name == "" || !isRedundantToolTitlePrefix(name, kind, activityKind) {
+		return title
+	}
+	rest, ok := strings.CutPrefix(title, name)
+	if !ok || len(rest) == 0 || (rest[0] != ' ' && rest[0] != '\t') {
+		return title
+	}
+	trimmed := strings.TrimLeft(rest, " \t")
+	if trimmed == "" {
+		return title
+	}
+	return trimmed
+}
+
+func isWorkerCommandTool(item *api.Item, call wire.ACPToolCallUpdate, tool api.WorkerTool) bool {
+	switch strings.ToLower(strings.TrimSpace(tool.Kind)) {
+	case "execute", "terminal", "command", "shell":
+		return true
+	}
+	if item.Activity != nil && item.Activity.Kind == "execute" {
+		return true
+	}
+	if value(call.Name) == "RunCommand" {
+		return true
+	}
+	meta := value(call.Meta)
+	if _, ok := meta["terminal_output"]; ok {
+		return true
+	}
+	if _, ok := meta["terminal_exit"]; ok {
+		return true
+	}
+	_, ok := meta["terminal_info"]
+	return ok
+}
+
+func workerToolJSONInt(v any) (int, bool) {
+	switch n := v.(type) {
+	case float64:
+		i := int(n)
+		if float64(i) == n {
+			return i, true
+		}
+	case int:
+		return n, true
+	case int64:
+		return int(n), true
+	case json.Number:
+		if i, err := n.Int64(); err == nil {
+			return int(i), true
+		}
+	}
+	return 0, false
+}
+
+func workerToolRawOutputResult(item *api.Item, call wire.ACPToolCallUpdate, tool api.WorkerTool) (string, bool) {
+	if value(call.Name) == "PublishArtifact" || (!isWorkerCommandTool(item, call, tool) && tool.Caelis == nil) {
+		return "", false
+	}
+	output, _ := call.RawOutput.(map[string]any)
+	result, ok := output["result"].(string)
+	if !ok || result == "" {
+		return "", false
+	}
+	return result, true
+}
+
+func workerToolTerminalOutput(call wire.ACPToolCallUpdate) (data string, startZero, ok bool) {
+	meta := value(call.Meta)
+	term, _ := meta["terminal_output"].(map[string]any)
+	data, _ = term["data"].(string)
+	if data == "" {
+		return "", false, false
+	}
+	caelis, _ := meta["caelis"].(map[string]any)
+	runtime, _ := caelis["runtime"].(map[string]any)
+	task, _ := runtime["task"].(map[string]any)
+	if start, hasStart := workerToolJSONInt(task["output_start_cursor"]); hasStart && start == 0 {
+		startZero = true
+	}
+	return data, startZero, true
+}
+
+func workerToolExitCode(item *api.Item, call wire.ACPToolCallUpdate, tool api.WorkerTool) *int {
+	meta := value(call.Meta)
+	if termExit, ok := meta["terminal_exit"].(map[string]any); ok {
+		for _, key := range []string{"exit_code", "exitCode"} {
+			if code, ok := workerToolJSONInt(termExit[key]); ok {
+				return &code
+			}
+		}
+	}
+	caelis, _ := meta["caelis"].(map[string]any)
+	runtime, _ := caelis["runtime"].(map[string]any)
+	if task, ok := runtime["task"].(map[string]any); ok {
+		for _, key := range []string{"exit_code", "exitCode"} {
+			if code, ok := workerToolJSONInt(task[key]); ok {
+				return &code
+			}
+		}
+	}
+	if isWorkerCommandTool(item, call, tool) {
+		if output, ok := call.RawOutput.(map[string]any); ok {
+			for _, key := range []string{"exit_code", "exitCode"} {
+				if code, ok := workerToolJSONInt(output[key]); ok {
+					return &code
+				}
+			}
+		}
+	}
+	return nil
 }

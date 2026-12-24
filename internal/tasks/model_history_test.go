@@ -210,3 +210,34 @@ func TestHistoryStaysOnCommittedStateDuringFailedRefresh(t *testing.T) {
 		t.Fatal("next checkpoint did not advance history", err)
 	}
 }
+
+type startRefusalReadRuntime struct{ *fixtureRuntime }
+
+func (f *startRefusalReadRuntime) StartWork(_ context.Context, _ api.WorkStart) (api.Task, error) {
+	return api.Task{Outcome: "rejected"}, &api.WorkMessageRejection{Code: "profile_unavailable", Cause: errors.New("profile missing")}
+}
+
+func (f *startRefusalReadRuntime) ReadWork(_ context.Context, _ string) (api.Task, error) {
+	return api.Task{}, errors.New("unbound refused task has no native session")
+}
+
+func (f *startRefusalReadRuntime) ReadWorkConversation(_ context.Context, _ string) ([]api.TaskConversationMessage, error) {
+	return nil, errors.New("unbound refused task has no native history")
+}
+
+func TestReadTaskConversationSurfacesSettledStartRefusalWithoutNativeError(t *testing.T) {
+	f := &startRefusalReadRuntime{fixtureRuntime: newRuntime()}
+	root := t.TempDir()
+	m, err := Open(root+"/tasks.json", root+"/Tasks", "caelis", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := m.StartTask(t.Context(), api.TaskStart{RequestID: "refused-start-req", Title: "Refused", Prompt: "hello"})
+	if err == nil || task.ID == "" || task.Status != "failed" || task.Outcome != "rejected" {
+		t.Fatalf("expected settled start refusal, got task=%+v err=%v", task, err)
+	}
+	conv, err := m.ReadTaskConversation(t.Context(), task.ID)
+	if err != nil || conv.Status != "failed" || conv.Rejection != "profile_unavailable" || len(conv.Messages) != 0 {
+		t.Fatalf("ReadTaskConversation on start refusal = %+v, err=%v", conv, err)
+	}
+}

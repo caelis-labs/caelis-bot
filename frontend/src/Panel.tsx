@@ -133,7 +133,7 @@ export function getItemStatusLabel(status: string, t: (key: MessageKey) => strin
 
 type WorkerStatusKey=ReturnType<typeof knownWorkerTaskStatusKey>;
 
-function TaskMessageAction({task,text,state,report}:{task:TaskPresentation;text:string;state:WorkerStatusKey;report:(message:string)=>void}) {
+export function TaskMessageAction({task,text,state,report}:{task:TaskPresentation;text:string;state:WorkerStatusKey;report:(message:string)=>void}) {
  const {t}=useI18n();
  const id=task.id;if(!id)return null;
  const status=state&&t(state),title=task.title||text||t('chat.taskTitle');

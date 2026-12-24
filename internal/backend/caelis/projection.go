@@ -871,10 +871,22 @@ func (s *Session) ensureStreamLocked(sid string) {
 
 	}()
 }
+func (s *Session) isWorkerSessionLocked(sid string) bool {
+	if sid == "" || sid == s.state.Session.SessionId {
+		return false
+	}
+	for _, w := range s.state.Workers {
+		if w.Binding.SessionId == sid {
+			return true
+		}
+	}
+	return false
+}
+
 func (s *Session) watch(ctx context.Context, c *client, sid, instance string) error {
 	s.mu.Lock()
 	old := s.state.Views[sid]
-	includeWorkerTools := old != nil && old.WorkerOutput != nil && old.WorkerOutput.Session == sid
+	includeWorkerTools := old != nil && old.WorkerOutput != nil && old.WorkerOutput.Session == sid || s.isWorkerSessionLocked(sid)
 	cursor := ""
 	if old != nil {
 		cursor = old.Cursor
@@ -913,6 +925,9 @@ func (s *Session) watch(ctx context.Context, c *client, sid, instance string) er
 			if v == nil {
 				v = &view{Items: []api.Item{}}
 				s.state.Views[sid] = v
+			}
+			if v.WorkerOutput == nil && s.isWorkerSessionLocked(sid) {
+				v.WorkerOutput = newWorkerTranscript(sid, v.Items)
 			}
 			if retiredRunHead(v, value(st.Run.TurnId)) {
 				return errors.New("恢复状态引用已被后续任务替代的 Turn")

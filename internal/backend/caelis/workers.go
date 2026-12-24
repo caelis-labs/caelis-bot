@@ -635,8 +635,6 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		s.mu.Unlock()
 		return projected, errWorkerStartReceiptPending
 	}
-	w.Activity = "" // Invalidate old idle proof before releasing the owner lock.
-	s.state.Workers[id] = w
 	original := w
 	c, generation, instance := s.client, s.generation, s.state.InstanceID
 	s.mu.Unlock()
@@ -646,6 +644,10 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 		if !exists || s.client != c || !s.connected || s.closed || s.generation != generation || s.state.InstanceID != instance || !sameWorkerOwner(original, w) || w.Start != nil {
 			s.mu.Unlock()
 			return api.Task{}, errors.New("original worker binding changed before read")
+		}
+		if w.Activity == "idle" {
+			w.Activity = "" // Invalidate old idle proof before releasing the owner lock.
+			s.state.Workers[id] = w
 		}
 		projected := s.workerViewLocked(w)
 		sid := w.Binding.SessionId
@@ -761,7 +763,10 @@ func (s *Session) ReadWork(ctx context.Context, id string) (api.Task, error) {
 				p.RetiredTurns = prior.RetiredTurns
 				p.Observed--
 			}
+			w.Activity = ""
+			w.Unconfirmed = true
 			s.state.Workers[id] = w
+			s.bumpLocked()
 			return projected, saveErr
 		}
 		s.bumpLocked()
