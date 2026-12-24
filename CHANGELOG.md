@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.2](https://github.com/caelis-labs/caelis-bot/compare/v0.39.1...v0.39.2) (2026-12-24)
+
+
+### Bug Fixes
+
+* **weixin:** merge unattempted same-turn progress with final reply in order ([#666](https://github.com/caelis-labs/caelis-bot/issues/666)) ([5e195ff](https://github.com/caelis-labs/caelis-bot/commit/5e195ff9da6a1f66e40068787b9c193f6fc36896))
+
 ## [0.39.1](https://github.com/caelis-labs/caelis-bot/compare/v0.39.0...v0.39.1) (2026-12-24)
 
 
