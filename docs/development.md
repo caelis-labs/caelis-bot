@@ -539,17 +539,10 @@ Image updates belong to the operator, not the managed Linux updater.
 model/tool calls. Inspect each smoke's requirements before running it.
 `CAELIS_BOT_TEST_BINARY=/absolute/path/to/caelis make smoke-caelis` runs an
 external Caelis Host with temporary stores and a synthetic provider.
-With the same explicit binary, exercise ChatGPT capability discovery and
-interrupted ACP command output against a candidate Host. These tests use
-disposable Stores, a local ACP process and no browser authorization.
-
-```sh
-CAELIS_BOT_TEST_CANDIDATE=1 GOWORK=off go test -race -count=1 -v -run '^TestNative(ChatGPTDiscovery|ACPWorkerInterruptedOutput)$' ./internal/backend/caelis
-```
-
-Keep the shipping pin until the next Core release. Then update the runtime
-and Control schema pins, replace the local `authenticate_only` extension with
-the generated field, and rerun the candidate tests and full Host smoke.
+Use the verified release binary matching the runtime pin. The suite checks
+ChatGPT account discovery and Codex CLI availability without browser sign-in.
+A local ACP peer returns a completed command and a cancelled prompt. The
+workbench must show both the output and the interrupted turn.
 Set `CAELIS_BOT_TEST_PREVIOUS_BINARY` to the callback-capable v0.85.0 release
 to also verify that upgrading the same Store preserves the resident Session and
 settles the original pending callback receipt.

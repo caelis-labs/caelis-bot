@@ -67,10 +67,7 @@ func TestChatGPTAccountFlow(t *testing.T) {
 						t.Error("unexpected catalog")
 					}
 				case path == "/configuration/connect-model":
-					var req struct {
-						wire.ConnectModelRequest
-						AuthenticateOnly bool `json:"authenticate_only"`
-					}
+					var req wire.ConnectModelRequest
 					if json.NewDecoder(r.Body).Decode(&req) != nil || req.Config.Provider != "chatgpt" || r.Header.Get("If-Match") != `"9007199254740993"` {
 						t.Error("invalid configuration request")
 					}
@@ -79,14 +76,14 @@ func TestChatGPTAccountFlow(t *testing.T) {
 						t.Error("missing operation")
 					}
 					if posts.Add(1) != 1 {
-						if req.AuthenticateOnly || op == original.Load() || req.Config.Model != "account-slug" || value(req.Config.BaseUrl) != "https://api.openai.com/v1" || req.Config.ApiKey != nil {
+						if req.AuthenticateOnly != nil || op == original.Load() || req.Config.Model != "account-slug" || value(req.Config.BaseUrl) != "https://api.openai.com/v1" || req.Config.ApiKey != nil {
 							t.Error("wrong account selection")
 						}
 						writeFixture(w, wire.CommandResult{OperationId: op, Outcome: "committed"})
 						return
 					}
 					original.Store(op)
-					if !req.AuthenticateOnly || req.Config.Model != "" || req.Config.BaseUrl != nil || req.Config.ApiKey != nil || r.Header.Get("Accept") != "text/event-stream" {
+					if !value(req.AuthenticateOnly) || req.Config.Model != "" || req.Config.BaseUrl != nil || req.Config.ApiKey != nil || r.Header.Get("Accept") != "text/event-stream" {
 						t.Error("must authenticate without overrides")
 					}
 					w.Header().Set("Content-Type", "text/event-stream")

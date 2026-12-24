@@ -21,11 +21,11 @@ func (f *connectionFlow) failureReason(result wire.CommandResult) string {
 		return "configurationChanged"
 	}
 	switch result.ErrorKind {
-	case "chatgpt_version":
+	case wire.ErrorKindChatgptVersion:
 		return "updateRequired"
-	case "chatgpt_storage", "chatgpt_corrupt":
+	case wire.ErrorKindChatgptStorage, wire.ErrorKindChatgptCorrupt:
 		return "accountStorage"
-	case "chatgpt_listener":
+	case wire.ErrorKindChatgptListener:
 		return "callbackUnavailable"
 	}
 	if result.ErrorCode == "cancelled" {
@@ -74,16 +74,17 @@ func (f *connectionFlow) accountModels() {
 	})
 }
 
-// Keep the extension local until the released Control schema includes it.
 func (f *connectionFlow) signInChatGPT() {
 	op := f.setOperation()
 	f.mu.Lock()
 	f.signInOperation = op
 	f.mu.Unlock()
-	request := struct {
-		wire.ConnectModelRequest
-		AuthenticateOnly bool `json:"authenticate_only"`
-	}{wire.ConnectModelRequest{Config: wire.ConnectConfig{Provider: "chatgpt"}, OperationId: &op, ExpectedRevision: &f.revision}, true}
+	request := wire.ConnectModelRequest{
+		Config:           wire.ConnectConfig{Provider: "chatgpt"},
+		OperationId:      &op,
+		ExpectedRevision: &f.revision,
+		AuthenticateOnly: new(true),
+	}
 	f.authenticate(op, request, f.accountModels)
 }
 
@@ -138,7 +139,7 @@ func (f *connectionFlow) connectProvider(model, secret string, oauth bool) {
 	f.authenticate(op, request, f.complete)
 }
 
-func (f *connectionFlow) authenticate(op string, request any, committed func()) {
+func (f *connectionFlow) authenticate(op string, request wire.ConnectModelRequest, committed func()) {
 	response, err := f.client.requestMedia(f.ctx, "POST", "/configuration/connect-model", request, op, string(f.revision), "text/event-stream")
 	if err != nil {
 		f.unknown()

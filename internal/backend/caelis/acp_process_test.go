@@ -53,9 +53,6 @@ func TestRuntimeACPProcess(t *testing.T) {
 
 // A completed command and an interrupted prompt have independent outcomes.
 func TestNativeACPWorkerInterruptedOutput(t *testing.T) {
-	if os.Getenv("CAELIS_BOT_TEST_CANDIDATE") != "1" {
-		t.Skip("requires the candidate Host")
-	}
 	ctx, s, _, _ := nativeResidentFixture(t, nil)
 	peer, err := os.Executable()
 	if err != nil {

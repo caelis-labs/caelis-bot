@@ -295,7 +295,7 @@ func TestConnectionModelParametersPreserveHostCapabilities(t *testing.T) {
 // Read catalogs only. Never start real account authorization in acceptance.
 func TestNativeChatGPTDiscovery(t *testing.T) {
 	bin := os.Getenv("CAELIS_BOT_TEST_BINARY")
-	if bin == "" || os.Getenv("CAELIS_BOT_TEST_CANDIDATE") != "1" {
+	if bin == "" {
 		t.Skip("requires the ChatGPT-capable external Host")
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
