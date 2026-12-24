@@ -18,22 +18,30 @@ against committed changes to inspect the plan offline when the base is available
 | --- | --- |
 | Docs or verified release version bump | None |
 | Frontend, web transport or character assets | Linux frontend contracts, Go HTTP/SSE proof and build, plus asset checks for art |
-| Shared Go | Linux portable and race partitions, native Go for desktop dependencies |
-| Darwin or Windows adapter | Corresponding native job, including both Windows entrypoint links on Windows |
-| Worker delivery | Headless Codex fixture on Linux or macOS for Darwin-specific inputs |
+| Shared Go | Linux portable and race partitions, Darwin arm64 pure Go compilation and applicable Windows checks |
+| Darwin or Windows adapter | Darwin pure Go build or Windows native tests and both entrypoint links |
+| Worker delivery | Headless Codex fixture on Linux for shared changes |
 | Runtime pin | Protocol, both Linux archive identities and pinned Windows Host |
 | Managed update, launcher or installer | Dual-architecture QA builds, upgrade and rollback under umask 077 |
 | Release automation | Offline release fixtures and workflow lint for workflow edits |
-| Routing, shared toolchains, unknown paths or manual dispatch | Full plan |
+| Routing, shared toolchains, unknown paths or manual dispatch | Full Linux and Windows plan |
 
 Go suites keep the real frontend build for bundled A2UI delivery tests. Only frontend-related changes
-also run the JS suite. On `macos-latest`, Darwin Go, deployment target, Carbon hotkeys, capture,
-Keychain, signing, Worker and system SSH probes have separate selectors. The job checks arm64
-and the active SDK. The floating label provides no queue-time guarantee.
+also run the JS suite. The Linux Darwin build uses `CGO_ENABLED=0` and cannot exercise AppKit or cgo.
+The required `product` gate requires successful scope and every selected Linux and Windows job.
+Missing, cancelled, failed or unexpectedly skipped jobs fail the gate. Unselected jobs must be skipped.
 
-The required `product` gate requires a successful scope and every selected job to succeed.
-Missing, cancelled, failed or unexpectedly skipped jobs fail the gate. Manual **Product checks**
-runs the complete plan, including both Worker hosts, without release credentials.
+[macOS native](../.github/workflows/macos-native.yml) is independent and optional for merge.
+Direct native paths trigger it on PRs and pushes to main. New runs cancel older runs on the same ref.
+Generic Go changes, unknown paths and manual **Product checks** never request a Mac.
+Dispatch **macOS native** separately to check Apple Silicon, SDK, deployment flags, Darwin Go,
+Carbon, capture, Keychain, signing, pinned Codex Worker delivery, system SSH and Sparkle updates.
+
+[Release macOS arm64](../.github/workflows/release.yml) requires the same checks
+on the same credential-free macOS runner that builds the app. It resolves the tag to a main commit,
+checks out that SHA and loads the toolchains and tests from it. The workflow supplies the two shell
+drivers so recovery also works with tags predating the split. Missing tests or a source mismatch
+stop the release. Only a successful build job can reach the separate signing environment.
 
 Release-please maintains one version PR. Merging it through the protected gate authorizes release-please to
 create the stable tag and draft. The same workflow matches the tag against release-please's SHA and package
@@ -138,9 +146,9 @@ workflows consume them in protected publication jobs. Keep secrets out of logs/a
 Never move tags or replace published bytes. Reconcile lost upload responses by original name/hash and reuse
 original artifacts. Pending notarization retains signed bytes and submission IDs for 14 days. Inspect the
 original run, query `notarization-status.yml`, then resume that completed main run with the same immutable tag.
-The recovery workflow validates the source and run on Ubuntu, then starts one macOS packaging job with
-the retained checkpoint. It skips the app build and `unsigned-app` transfer. Recovery requires the signed
-app archive, its digest and Apple submission ID. It checks any recorded DMG submission and its bytes
+The recovery workflow validates the source and run on Ubuntu, then runs native validation on the exact tag
+before the packaging job restores the retained checkpoint. It skips the app build and `unsigned-app` transfer.
+Recovery requires the signed app archive, its digest and Apple submission ID. It checks any recorded DMG submission and its bytes
 before proceeding. Once Apple accepts the app, recovery creates or submits a DMG only if that stage is still
 needed. Missing or uncertain submission evidence must be reconciled before retrying.
 
@@ -154,7 +162,8 @@ available. Manual platform workflows stage assets for an existing stable draft. 
 platform's R2 feed directly when that release is already public. After separate recovery of a draft, run
 `gh workflow run release-please.yml --ref main -f promote_tag=vX.Y.Z` to download and verify the existing signed
 assets against the stable tag, source SHA and platform public keys before opening the draft and syncing
-its feeds. This dispatch bypasses version creation, builds and signing.
+its feeds. This dispatch requires the same native validation and matching SHA before promotion.
+It skips version creation, app packaging and signing.
 For R2-only failures, dispatch `sync-r2.yml` for the affected platform using the same tag.
 Recognized transient reads have
 bounded retry; authentication, TLS, signature/digest failures and notary submissions do not enter that read

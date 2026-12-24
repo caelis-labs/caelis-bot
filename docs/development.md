@@ -84,7 +84,11 @@ pinned Sparkle and Caelis Runtime artifacts; their versions and hashes are in so
 Use `make check`, `make smoke` and `make build` for affected preparation paths.
 On macOS, `bash script/hotkey-native-test.sh --synthetic` checks shortcut
 callbacks and conflicts against an isolated registry. The GitHub-hosted macOS
-job also checks cross-process Carbon registration.
+native job also checks cross-process Carbon registration. Local `make check` remains independent
+of PR routing. To exercise the separate macOS suite on Apple Silicon, run
+`bash script/ci-macos-native.sh` and `RUNNER_TEMP="$(mktemp -d)" bash script/ci-worker-report.sh`
+from the repository root. The latter installs the pinned Codex CLI into that temporary directory
+and uses an isolated synthetic provider. Both native CI and release validation also require `make check-updater`.
 Check protocol generation only when changing its inputs; commit the manifest and
 consumed generated contracts together. CI routing and exact-source release gates
 are described in [branch policy](release.md#required-checks-and-branch-policy).

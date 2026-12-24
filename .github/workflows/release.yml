@@ -1,6 +1,10 @@
 name: Release macOS arm64
 on:
   workflow_call:
+    outputs:
+      validated_sha:
+        description: Source checked by the credential-free build job
+        value: ${{ jobs.build.outputs.sha }}
     secrets:
       APPLE_DEVELOPER_ID_P12_BASE64:
         required: false
@@ -19,6 +23,10 @@ on:
       R2_ENDPOINT:
         required: false
     inputs:
+      validate_only:
+        description: Verify existing draft source without rebuilding its signed bytes
+        type: boolean
+        default: false
       source:
         description: Exact stable source from release-please
         required: true
@@ -81,9 +89,13 @@ jobs:
           run_sha=$(node script/verify-notarization-run.mjs "$RUNNER_TEMP/resume-run.json" "$GH_REPO" "$RESUME_RUN_ID")
           git merge-base --is-ancestor "$run_sha" origin/main
   build:
-    if: github.repository == 'caelis-labs/caelis-bot' && github.ref == 'refs/heads/main' && inputs.resume_run_id == ''
+    needs: resume-source
+    if: |
+      !cancelled() && github.repository == 'caelis-labs/caelis-bot' && github.ref == 'refs/heads/main' &&
+      ((inputs.resume_run_id == '' && needs.resume-source.result == 'skipped') ||
+       (inputs.resume_run_id != '' && needs.resume-source.result == 'success' && needs.resume-source.outputs.sha != ''))
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       GOWORK: "off"
     outputs:
@@ -97,12 +109,15 @@ jobs:
         id: source
         env:
           RELEASE_TAG: ${{ inputs.tag }}
-          EXPECTED_SOURCE: ${{ inputs.source }}
+          EXPECTED_SOURCE: ${{ needs.resume-source.outputs.sha || inputs.source }}
         run: |
           [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           sha=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")
           [[ -z "$EXPECTED_SOURCE" || "$sha" == "$EXPECTED_SOURCE" ]]
           git merge-base --is-ancestor "$sha" origin/main
+          # Keep the workflow driver available for immutable tags predating the split.
+          git show "${{ github.workflow_sha }}:script/ci-macos-native.sh" > "$RUNNER_TEMP/ci-macos-native.sh"
+          git show "${{ github.workflow_sha }}:script/ci-worker-report.sh" > "$RUNNER_TEMP/ci-worker-report.sh"
           git checkout --detach "$sha"
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -122,10 +137,24 @@ jobs:
             go.sum
             script/env.sh
       - run: npm ci
-      # Source checks run at the strict, up-to-date PR merge gate. This job
-      # qualifies the release-mode artifact built from the immutable main tag.
+      - name: Validate native contracts on the immutable source
+        env:
+          BOT_BUILD_CHANNEL: development
+        run: bash "$RUNNER_TEMP/ci-macos-native.sh"
+      - name: Verify isolated Worker delivery
+        timeout-minutes: 5
+        env:
+          BOT_BUILD_CHANNEL: development
+        run: bash "$RUNNER_TEMP/ci-worker-report.sh"
       - run: make check-updater
+      - name: Confirm tests preserved release source
+        env:
+          EXPECTED_SOURCE: ${{ steps.source.outputs.sha }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SOURCE"
+          git diff --exit-code HEAD --
       - name: Build without release credentials
+        if: inputs.resume_run_id == '' && !inputs.validate_only
         env:
           BOT_BUILD_CHANNEL: release
           BOT_RELEASE_TAG: ${{ inputs.tag }}
@@ -134,17 +163,15 @@ jobs:
           make build
           ditto -c -k --keepParent 'dist/Caelis Bot.app' dist/unsigned-app.zip
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.resume_run_id == '' && !inputs.validate_only
         with:
           name: unsigned-app
           path: dist/unsigned-app.zip
           if-no-files-found: error
           retention-days: 1
   package:
-    needs: [build, resume-source]
-    if: |
-      !cancelled() &&
-      ((inputs.resume_run_id == '' && needs.build.result == 'success' && needs.resume-source.result == 'skipped') ||
-       (inputs.resume_run_id != '' && needs.build.result == 'skipped' && needs.resume-source.result == 'success'))
+    needs: build
+    if: "!cancelled() && !inputs.validate_only && needs.build.result == 'success' && needs.build.outputs.sha != ''"
     runs-on: macos-15
     environment: macos-release
     timeout-minutes: 150
@@ -154,7 +181,7 @@ jobs:
     env:
       BOT_RELEASE_TAG: ${{ inputs.tag }}
       BOT_SIGNING_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
-      BOT_RELEASE_SOURCE_SHA: ${{ needs.build.outputs.sha || needs.resume-source.outputs.sha }}
+      BOT_RELEASE_SOURCE_SHA: ${{ needs.build.outputs.sha }}
       BOT_NOTARY_WAIT_TIMEOUT: 60m
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
