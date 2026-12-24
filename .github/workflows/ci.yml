@@ -39,13 +39,26 @@ jobs:
         run: |
           node --test script/ci-scope.test.mjs script/release-version.test.mjs script/caelis-runtime-pin.test.mjs
           node script/check-public-tree.mjs
+      - name: Check portable development identity selection
+        if: contains(fromJSON(steps.scope.outputs.checks), 'identity') && !contains(fromJSON(steps.scope.outputs.checks), 'macos-signing')
+        run: node --test script/signing.test.mjs
+      - name: Validate runtime and protocol changes without a Go suite
+        if: contains(fromJSON(steps.scope.outputs.checks), 'linux-runtime') && !contains(fromJSON(steps.scope.outputs.checks), 'go')
+        run: |
+          node script/check-caelis-protocol.mjs
+          python3 script/test_caelis_runtime.py
+      - name: Validate installer and build fixtures without a Go suite
+        if: contains(fromJSON(steps.scope.outputs.checks), 'linux-upgrade') && !contains(fromJSON(steps.scope.outputs.checks), 'go')
+        run: |
+          python3 script/test_linux_installer.py
+          python3 script/test_go_cache.py
       - name: Exercise release and recovery contracts without publishing
         if: contains(fromJSON(steps.scope.outputs.checks), 'release-fixtures')
         run: bash script/check-release-fixtures.sh
   macos-product:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.checks), 'macos')
-    runs-on: macos-15
+    runs-on: macos-latest
     timeout-minutes: 30
     env:
       BOT_BUILD_CHANNEL: development
@@ -58,42 +71,55 @@ jobs:
         with:
           node-version-file: .node-version
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-go') || contains(fromJSON(needs.scope.outputs.checks), 'macos-worker') || contains(fromJSON(needs.scope.outputs.checks), 'ssh')
         with:
           go-version-file: go.mod
           cache: true
           cache-dependency-path: |
             go.sum
             script/env.sh
-      - name: Check AppKit, native lifecycle, keychain and update boundaries
+      - name: Verify Apple Silicon and the active SDK
+        run: |
+          test "$(uname -m)" = arm64
+          xcrun --sdk macosx --show-sdk-version
+          clang --version
+      - name: Check deployment target propagation
+        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-config')
+        run: node --test --test-name-pattern='^macOS cgo flags' script/build-config.test.mjs
+      - name: Check AppKit and Darwin Go adapters
+        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-go')
         run: |
           source script/env.sh
+          test "$(go env GOOS GOARCH CGO_ENABLED | xargs)" = "darwin arm64 1"
           node script/check-native-go.mjs
-          node --test script/telegram-keychain.test.mjs script/signing.test.mjs
-          bash script/hotkey-native-test.sh
+      - name: Check Keychain queries without accessing real credentials
+        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-keychain')
+        run: node --test script/telegram-keychain.test.mjs
+      - name: Exercise signing and native dependency guards
+        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-signing')
+        run: node --test script/signing.test.mjs
+      - name: Exercise Carbon registration and release
+        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-hotkey')
+        run: bash script/hotkey-native-test.sh
       - name: Exercise native capture with synthetic content
         if: contains(fromJSON(needs.scope.outputs.checks), 'macos-capture')
         run: bash script/capture-native-test.sh --fixture-only
       - name: Verify Worker reports in an isolated native Codex resident
-        if: contains(fromJSON(needs.scope.outputs.checks), 'worker')
+        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-worker')
         timeout-minutes: 5
-        run: |
-          npm install --prefix "$RUNNER_TEMP/worker-report-codex" --no-audit --no-fund --ignore-scripts --no-package-lock --no-save @openai/codex@0.173.0
-          source script/env.sh
-          node script/build-worker-report-bot.mjs .cache/worker-report-bot
-          CAELIS_BOT_TEST_PRODUCT="$PWD/.cache/worker-report-bot" \
-            CAELIS_BOT_TEST_CODEX="$RUNNER_TEMP/worker-report-codex/node_modules/.bin/codex" \
-            node script/worker-report-resident.mjs
+        run: bash script/ci-worker-report.sh
       - name: Preserve synthetic Worker delivery evidence
-        if: always() && contains(fromJSON(needs.scope.outputs.checks), 'worker')
+        if: always() && contains(fromJSON(needs.scope.outputs.checks), 'macos-worker')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: worker-report-resident-${{ github.sha }}
+          name: worker-report-resident-${{ runner.os }}-${{ github.sha }}
           path: .cache/worker-report-resident/
           if-no-files-found: ignore
           retention-days: 7
       - name: Exercise isolated native SSH recovery and ownership
         if: contains(fromJSON(needs.scope.outputs.checks), 'ssh')
         run: |
+          test -x /usr/sbin/sshd
           make test-ssh-auth
           CAELIS_BOT_TEST_SSHD=1 go test -race -count=1 ./internal/machines -run 'TestNativeSSHReconnect|TestNativeDeletedSSHCapacity'
   shared-product:
@@ -111,14 +137,36 @@ jobs:
         with:
           node-version-file: .node-version
           cache: npm
-      - run: npm ci
+      - if: contains(fromJSON(needs.scope.outputs.checks), 'frontend') || contains(fromJSON(needs.scope.outputs.checks), 'go')
+        run: npm ci
       # The frontend transport fixture also uses the real Go HTTP/SSE service.
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: contains(fromJSON(needs.scope.outputs.checks), 'frontend') || contains(fromJSON(needs.scope.outputs.checks), 'go') || contains(fromJSON(needs.scope.outputs.checks), 'worker')
         with:
           go-version-file: go.mod
           cache: true
+      - name: Verify both pinned Linux archives unless the managed builds already stage them
+        if: contains(fromJSON(needs.scope.outputs.checks), 'linux-runtime') && !contains(fromJSON(needs.scope.outputs.checks), 'linux-upgrade')
+        run: |
+          for arch in amd64 arm64; do
+            python3 script/caelis-runtime.py stage-headless "$RUNNER_TEMP/runtime-$arch" "linux-$arch"
+          done
+      - name: Verify Worker reports in an isolated native Codex resident
+        if: contains(fromJSON(needs.scope.outputs.checks), 'worker')
+        timeout-minutes: 5
+        run: bash script/ci-worker-report.sh
+      - name: Preserve synthetic Worker delivery evidence
+        if: always() && contains(fromJSON(needs.scope.outputs.checks), 'worker')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-report-resident-${{ runner.os }}-${{ github.sha }}
+          path: .cache/worker-report-resident/
+          if-no-files-found: ignore
+          retention-days: 7
       - name: Run portable contracts once on Linux
+        if: contains(fromJSON(needs.scope.outputs.checks), 'frontend') || contains(fromJSON(needs.scope.outputs.checks), 'go')
         env:
+          CI_CHECK_FRONTEND: ${{ contains(fromJSON(needs.scope.outputs.checks), 'frontend') }}
           CI_CHECK_ART: ${{ contains(fromJSON(needs.scope.outputs.checks), 'art') }}
           CI_CHECK_GO: ${{ contains(fromJSON(needs.scope.outputs.checks), 'go') }}
         run: |
@@ -188,6 +236,8 @@ jobs:
           cache: true
       - name: Run native Windows adapters and state recovery contracts
         shell: pwsh
+        env:
+          CI_WINDOWS_HOST: ${{ contains(fromJSON(needs.scope.outputs.checks), 'windows-host') }}
         run: ./script/check-windows.ps1 -NativeOnly
       - name: Preserve Windows state I/O diagnostic evidence
         if: failure()

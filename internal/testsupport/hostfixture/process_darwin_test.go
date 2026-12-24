@@ -4,6 +4,7 @@ package hostfixture
 
 import (
 	"context"
+	"io"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -40,9 +41,19 @@ func TestDarwinCaptureFindsStoreProcess(t *testing.T) {
 	fixture := New(t, "/bin/sh", "store")
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	// Keep argv intact without exec so capture must discover the process by
-	// inspecting kern.procargs2 rather than s.foreground or s.observed.
-	cmd := exec.Command("/bin/sh", "-c", "/bin/sleep 60", "sh", "serve", "--store-dir", fixture.Path)
+	// A shell can exec its last external command, losing the Store arguments.
+	// Signal readiness and block in a builtin so kern.procargs2 sees the shell
+	// itself, without registering it in s.foreground or s.observed.
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "printf R; read -r line", "sh", "serve", "--store-dir", fixture.Path)
+	hold, err := cmd.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Close()
+	ready, err := cmd.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -50,6 +61,10 @@ func TestDarwinCaptureFindsStoreProcess(t *testing.T) {
 		_ = cmd.Process.Kill()
 		_ = cmd.Wait()
 	}()
+	var signal [1]byte
+	if _, err := io.ReadFull(ready, signal[:]); err != nil || signal[0] != 'R' {
+		t.Fatalf("Store process did not signal readiness: %q, %v", signal, err)
+	}
 	unrelated := exec.Command("/bin/sleep", "60")
 	if err := unrelated.Start(); err != nil {
 		t.Fatal(err)

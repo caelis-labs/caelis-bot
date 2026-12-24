@@ -7,73 +7,138 @@ import {validateTag} from './release-version.mjs';
 
 const releaseFiles = new Set(['package.json', 'package-lock.json', '.release-please-manifest.json', 'CHANGELOG.md']);
 const jobs = ['shared', 'go', 'linux-upgrade', 'macos', 'windows'];
-const full = ['shared', 'go', 'macos', 'macos-capture', 'windows', 'worker', 'ssh', 'linux-upgrade', 'art', 'workflow', 'release-fixtures'];
+// A step always brings its owning job. Use the same dependency rules at the
+// gate, so a missing parent cannot turn a selected fixture into a green skip.
+const requires = {
+  frontend: ['shared'], art: ['frontend'], go: ['shared'], worker: ['shared'],
+  'linux-runtime': ['shared'], 'windows-host': ['windows'],
+  'macos-config': ['macos'], 'macos-go': ['macos'], 'macos-hotkey': ['macos'], 'macos-capture': ['macos'],
+  'macos-keychain': ['macos'], 'macos-signing': ['macos'], 'macos-worker': ['macos'], ssh: ['macos'],
+};
+const full = [...new Set([...jobs, ...Object.keys(requires), 'workflow', 'release-fixtures', 'identity'])].sort();
+const all = () => ({kind: 'full', checks: [...full]});
+const documentation = path => path.startsWith('docs/') || /^(?:README(?:\.zh-CN)?|CHANGELOG|AGENTS)\.md$/.test(path);
 const frontendTestFiles = new Set(['script/frontend-tests.mjs', 'script/i18n.test.mjs', ...frontendTests]);
-const documentation = path => (/\.md$/i.test(path) && !path.startsWith('internal/botskills/')) || path.startsWith('docs/');
-const macosOnly = path => path.startsWith('resources/macos/') || /_darwin(?:_test)?\.(?:go|m|h)$/.test(path) ||
-  /^script\/(?:build\.sh|build_and_run\.sh|dmg-requirements\.txt|prepare-appcast\.sh|telegram-keychain\.test\.mjs|desktop-probe\.swift|export-ui-icons\.swift|verify-caelis-runtime\.sh|verify-native-dependencies\.sh|verify-notarization-run\.mjs|updater-feed-test\.sh)$/.test(path) ||
-  /^script\/(?:capture-native|hotkey-native|attachment-clipboard-native|pet-visibility-native|dmg|sign|notariz|sparkle|package|app-identity|development-signing|verify-signature|verify-dmg|updater-native)[^/]*\.(?:sh|mjs|m|py|swift)$/.test(path) ||
-  /^script\/[^/]+-preview\.(?:m|sh)$/.test(path);
-const macosReleaseFixture = path => /^script\/(?:dmg|sign|notariz|sparkle|package|development-signing|verify-signature|verify-dmg|verify-notarization-run|prepare-appcast|updater-(?:native|feed))/.test(path);
-const windowsOnly = path => path.startsWith('resources/windows/') || /_windows(?:_(?:live_)?test)?\.(?:go|rc)$/.test(path) ||
-  /^script\/(?:windows-|diagnose-windows|verify-windows)[^/]*\.(?:ps1|mjs)$/.test(path) ||
-  /^script\/(?:build|build_and_run|check|smoke|package(?:-nsis|-zip)?)-windows\.ps1$/.test(path);
-const linuxOnly = path => /_linux(?:_test)?\.go$|^deploy\/|^internal\/(?:headless|managedupdate|websurface|localproxy)\/|^cmd\/caelisbot-launcher\//.test(path) ||
-  /^script\/(?:ci-linux|linux-|(?:verify|extract)-linux|prepare-linux|test[-_]linux|test-managed-update-linux|build-(?:managed-)?headless|headless-notices)/.test(path);
-const dependency = path => ['go.mod', 'go.sum', 'package.json', 'package-lock.json', '.node-version', '.npmrc', '.gitattributes'].includes(path);
-const sharedGo = path => /^(?:internal|cmd|protocol)\//.test(path) || path === 'main.go';
-const workerRelated = path => /^(?:internal\/(?:app|backend|bot|botskills|chatlog|tasks|textchannel|workerpeer)\/|internal\/desktop\/worker|script\/worker-report-resident)/.test(path);
-const sshRelated = path => /^(?:internal\/(?:machines|sshtransport|tasks|workerpeer|testsupport\/sshd)\/|internal\/backend\/(?:ssh\.go|api\/)|script\/ssh-auth-fixture)/.test(path);
-const releaseScript = path => /^script\/(?:check-release-fixtures|release-|stable-release|github-release|publication|download-release|(?:publish|sync)-.*|r2-client|update(?:\.test|-manifest))/.test(path) ||
-  path === 'release-please-config.json';
 const frontendScript = path => frontendTestFiles.has(path) ||
   /^script\/(?:a2ui-chat-examples|build-a2ui-authoring|check-chat-a2ui|generate-chat-a2ui-reference|i18n-catalogs|i18n-inventory)\.mjs$/.test(path) ||
   /^script\/[^/]+-(?:browser(?:-check)?\.(?:cjs|mjs)|fixture\.(?:tsx|mjs)|preview\.mjs)$/.test(path) ||
   path.startsWith('script/fixtures/a2ui/');
-const all = () => ({kind: 'full', checks: [...full]});
+const releaseScript = path => /^script\/(?:check-release-fixtures|release-|stable-release|github-release|publication|download-release|(?:publish|sync)-.*|r2-client|update(?:\.test|-manifest))/.test(path) ||
+  /^script\/(?:notariz|verify-notarization|dmg|verify-dmg|sparkle|prepare-appcast|updater-feed|linux-publish|(?:verify|extract)-linux)/.test(path) ||
+  /^script\/(?:windows-(?:installer|portable|publication|publish|release|update|version|zip|nsis)|verify-windows|package)/.test(path) ||
+  path === 'release-please-config.json';
 
-function selectChecks(paths) {
+// Only ignore edits to test names in the opt-in external Host smoke recipe.
+// Changes to shell commands, shared variables, CI targets or missing blobs
+// still invalidate the entire plan.
+function smokeListOnly(readBase, readHead) {
+  const normalize = source => source.replace(/^(smoke-caelis:\n\t[^\n]+ -run "\^\()Test\w+(?:\|Test\w+)*(\)\$\$" \.\/internal\/backend\/caelis')$/m, '$1$2');
+  try {
+    const before = readBase('Makefile'), after = readHead('Makefile');
+    return before !== after && normalize(before) === normalize(after);
+  } catch { return false; }
+}
+
+// Keep special fixtures independent of the desktop Go suite. The Worker
+// driver uses serve, while SSH exercises the shipped system client and sshd.
+const workerRelated = path => /^internal\/(?:app|backend|bot|botpolicy|botskills|botworkspace|chatlog|eventcallback|eventplan|headless|localipc|localstate|notebook|runtimeenv|sharedruntime|tasks|textchannel|toolcontract|websurface|worker\w+)\//.test(path) ||
+  /^internal\/desktop\/(?:worker|service)/.test(path);
+const sshRelated = path => /^internal\/(?:machines|sshtransport|tasks|workerpeer|workerread|workerfiles|testsupport\/sshd|sharedruntime|localstate|runtimeenv|secretstore|lockwait|diagnosticlog|backend\/api)\//.test(path) ||
+  /^internal\/backend\/ssh/.test(path);
+const upgradeScript = path => /^deploy\/|^script\/(?:ci-linux|linux-(?:release|update)|prepare-linux|test[-_]linux|test-managed-update-linux|build-(?:managed-)?headless|headless-notices)/.test(path);
+
+// These packages aren't dependencies of TestNativeIdleResidentRenewal.
+// Retain the real pinned Host by default for shared state and backend inputs.
+const windowsHost = path => !/^internal\/(?:desktop|app|backend\/codex|windowsupdate|windowsnotifications|sshtransport|machines|workerpeer|managedupdate|updates|modelcatalog|contentpack|weixin|runtimeinstall)\/|^cmd\//.test(path);
+
+function productChecks(path, add) {
+  const windows = /_windows(?:_(?:live_)?test)?\.(?:go|rc)$/.test(path);
+  const darwin = /_darwin(?:_test)?\.(?:go|m|h)$/.test(path);
+  const linux = /_linux(?:_test)?\.go$/.test(path);
+  if (!windows && !linux) {
+    if (/^internal\/desktop\/(?:hotkey|shortcut)/.test(path)) add('macos-hotkey');
+    if (/^internal\/desktop\/(?:capture|permission_capture)/.test(path)) add('macos-capture');
+    if (/^internal\/(?:telegram|weixin)\/secret/.test(path)) add('macos-keychain');
+    if (sshRelated(path)) add('ssh');
+  }
+  if (!windows && !path.endsWith('_test.go') && workerRelated(path)) {
+    // Shared socket discovery and ownership also have Darwin-specific branches.
+    const native = darwin || /^internal\/backend\/codex\/(?:socket|recovery|recovered_owner_unix)\.go$/.test(path);
+    add(native ? 'macos-worker' : 'worker');
+  }
+  if (darwin) return add('macos-go');
+  if (windows) return add(windowsHost(path) ? 'windows-host' : 'windows');
+
+  if (/^internal\/(?:managedupdate\/|updates\/|localstate\/|app\/update_runtime|headless\/(?:run|managed_updates)|websurface\/managed_updates)|^cmd\/caelisbot-launcher\//.test(path)) add('linux-upgrade');
+  if (/^internal\/desktop\/assets\//.test(path)) add('art');
+  if (/^internal\/(?:websurface|botskills|botworkspace|i18n|contentpack)\/|^cmd\/(?:contract-gen|web-fixture)\//.test(path)) add('frontend');
+
+  add('go');
+  if (linux || /^internal\/(?:headless|websurface|localproxy|i18n\/locales)\/|^cmd\/(?:caelisbot-launcher|caelisbot-local-proxy|contract-gen|web-fixture)\//.test(path)) return;
+  // Desktop tests link the shared app, backend, runtime and state owners.
+  // Test helpers can also be used by platform-tagged tests in their package.
+  add('macos-go', windowsHost(path) ? 'windows-host' : 'windows');
+}
+
+function selectChecks(paths, readBase, readHead) {
   const checks = new Set();
-  const add = (...names) => names.forEach(name => checks.add(name));
+  function add(...names) {
+    for (const name of names) {
+      checks.add(name);
+      if (requires[name]) add(...requires[name]);
+    }
+  }
   for (const path of paths) {
     if (documentation(path)) continue;
-    if (/^script\/capture-native-test\.|^internal\/desktop\/(?:capture|permission_capture)/.test(path) && !windowsOnly(path)) {
-      add('macos', 'macos-capture');
+    if (path === 'Makefile') {
+      if (!smokeListOnly(readBase, readHead)) return all();
+      add('go');
+      continue;
     }
-    if (path === '.github/workflows/ci.yml' || path === 'Makefile' || /^script\/(?:check\.sh|check-portable-go\.sh|check-native-go\.mjs|ci-scope(?:\.test)?\.mjs|env\.sh)$/.test(path)) return all();
-    if (path.startsWith('.github/workflows/')) {
+    if (path === '.github/workflows/ci.yml' || path === 'resources/macos/Info.plist' ||
+        /^script\/(?:ci-scope(?:\.test)?\.mjs|check\.sh|check-portable-go\.sh|check-native-go\.mjs|env\.sh)$/.test(path)) return all();
+    if (/^\.github\/workflows\/(?:caelis-runtime-pin|linux-release|notarization-status|portability|release-please|release|sync-r2|windows-preview)\.yml$/.test(path)) {
       add('workflow', 'release-fixtures');
-    } else if (dependency(path)) {
-      for (const check of full) if (check !== 'workflow') add(check);
-    } else if (path === 'script/build-worker-report-bot.mjs') {
-      add('macos', 'worker');
-    } else if (path === 'script/check-caelis-protocol.mjs') {
-      add('shared', 'go', 'macos', 'windows');
-    } else if (path === 'script/test_caelis_runtime.py') {
-      add('shared', 'go', 'macos', 'windows', 'linux-upgrade');
-    } else if (linuxOnly(path)) {
-      add('shared', 'go', 'linux-upgrade');
-      if (path.startsWith('script/')) add('release-fixtures');
-    } else if (macosOnly(path)) {
-      add('macos');
-      if (workerRelated(path)) add('worker');
-      if (macosReleaseFixture(path)) add('release-fixtures');
-    } else if (windowsOnly(path)) {
-      add('windows');
-      if (path.startsWith('script/') || path.startsWith('resources/')) add('release-fixtures');
+      continue;
+    }
+    if (['go.mod', 'go.sum', 'package.json', 'package-lock.json', '.node-version', '.npmrc', '.gitattributes'].includes(path)) return all();
+
+    if (/^script\/(?:worker-report-resident|build-worker-report-bot)\.mjs$|^script\/ci-worker-report\.sh$/.test(path)) {
+      add('worker', 'macos-worker');
+    } else if (path.startsWith('script/ssh-auth-fixture/')) {
+      add('ssh');
+    } else if (/^script\/hotkey-native/.test(path)) {
+      add('macos-hotkey');
+    } else if (/^script\/capture-native/.test(path)) {
+      add('macos-capture');
+    } else if (path === 'script/telegram-keychain.test.mjs') {
+      add('macos-keychain');
+    } else if (path === 'script/app-identity.sh' || path === 'script/development-signing.sh') {
+      add('identity');
+    } else if (/^script\/(?:sign|verify-signature|verify-native-dependencies|build\.sh|build_and_run\.sh)/.test(path) || path === 'resources/macos/entitlements.plist') {
+      add('macos-signing', 'release-fixtures');
+    } else if (/^script\/(?:caelis-runtime|test_caelis_runtime|check-caelis-protocol|release-network)|^resources\/caelis-runtime\/|^protocol\/caelis\//.test(path)) {
+      add('linux-runtime', 'windows-host');
+      if (releaseScript(path)) add('release-fixtures');
+    } else if (path.startsWith('resources/windows/')) {
+      add('windows', 'release-fixtures');
     } else if (releaseScript(path)) {
       add('release-fixtures');
-    } else if (path.startsWith('internal/i18n/locales/')) {
-      add('shared', 'go');
-    } else if (sharedGo(path) || path.startsWith('resources/caelis-runtime/') || /^script\/(?:caelis-runtime|worker-report-resident|ssh-auth-fixture)/.test(path)) {
-      add('shared', 'go', 'macos', 'windows');
-      if (workerRelated(path)) add('worker');
-      if (sshRelated(path)) add('ssh');
-      if (path.startsWith('resources/caelis-runtime/') || path.startsWith('script/caelis-runtime') || path === 'main.go') add('linux-upgrade');
-    } else if (/^(?:art\/|frontend\/public\/models\/|resources\/character-pack\.json$|script\/(?:asset-pack|smoke-assets))/.test(path)) {
-      add('shared', 'art');
+    } else if (upgradeScript(path)) {
+      add('linux-upgrade', 'release-fixtures');
+    } else if (/^(?:art\/|frontend\/public\/(?:models\/|icons\/caelis-avatar\.png)|resources\/(?:character-pack\.json|macos\/CaelisBot\.icns)|script\/(?:asset-pack|smoke-assets))/.test(path)) {
+      add('art');
+      if (path === 'script/asset-pack.mjs' || path === 'script/asset-pack-link.test.mjs') add('windows');
     } else if (frontendScript(path) || /^(?:frontend\/|vite\.config\.ts$|tsconfig\.json$)/.test(path)) {
-      add('shared');
+      add('frontend');
+      if (path === 'script/build-config.test.mjs') add('macos-config');
+    } else if (/^script\/(?:windows-|diagnose-windows|wails-windows|(?:build|build_and_run|check|smoke)-windows)/.test(path)) {
+      add('windows-host', 'release-fixtures');
+    } else if (path === 'main.go') {
+      add('go', 'macos-go', 'windows', 'macos-worker', 'ssh', 'linux-upgrade');
+    } else if (/^(?:internal|cmd)\/.*\.(?:go|m|h|rc)$/.test(path) ||
+        /^internal\/(?:botskills|plugins|desktop\/assets|backend\/codex\/schema|i18n\/locales|botworkspace|managedupdate|windowsupdate)\/|^internal\/.*\/testdata\//.test(path)) {
+      productChecks(path, add);
     } else {
       return all();
     }
@@ -108,13 +173,23 @@ export function classifyChanges(paths, readBase, readHead) {
       // Unknown or malformed metadata must go through the normal checks.
     }
   }
-  return paths.length ? selectChecks(paths) : all();
+  return paths.length ? selectChecks(paths, readBase, readHead) : all();
 }
 
 export function requireResults(checks, scope, results) {
   if (scope !== 'success') throw new Error('CI scope validation did not pass');
   if (!Array.isArray(checks) || new Set(checks).size !== checks.length || checks.some(check => !full.includes(check))) {
     throw new Error('Invalid CI check selection');
+  }
+  for (const check of checks) {
+    for (const parent of requires[check] ?? []) {
+      if (!checks.includes(parent)) throw new Error('Missing CI dependency for ' + check);
+    }
+  }
+  for (const job of ['shared', 'macos']) {
+    if (checks.includes(job) && !checks.some(check => requires[check]?.includes(job))) {
+      throw new Error('Empty CI job: ' + job);
+    }
   }
   if (Object.keys(results).sort().join(',') !== [...jobs].sort().join(',')) throw new Error('Missing CI job result');
   for (const job of jobs) {

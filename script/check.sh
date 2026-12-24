@@ -20,8 +20,11 @@ if [[ "$mode" == all || "${CI_CHECK_ART:-false}" == true ]]; then
   node art/whale-girl/check-hands.mjs "$whale"
   node art/whale-girl/check-portrait.mjs "$whale"
 fi
-npm run check:a2ui-reference
-npm run check:i18n
+# Portable Go tests consume real bundled A2UI assets even on Go-only PRs.
+if [[ "$mode" != portable-shared || "${CI_CHECK_FRONTEND:-true}" == true ]]; then
+  npm run check:a2ui-reference
+  npm run check:i18n
+fi
 npm run build
 if [[ "$mode" == portable || "$mode" == portable-shared ]]; then
   # Warm shared non-race Go packages before frontend tests (web-approval-url runs a Go fixture).
@@ -30,7 +33,9 @@ if [[ "$mode" == portable || "$mode" == portable-shared ]]; then
   # separately because the real compiler fixture is selected only without race.
   test -s frontend/dist/a2ui-channel.js
   go test -p 1 -count=1 -run '^TestBundledA2UICardsUseOriginalWeixinTextAndQuota$' ./internal/weixin
-  node script/frontend-tests.mjs
+  if [[ "$mode" == portable || "${CI_CHECK_FRONTEND:-true}" == true ]]; then
+    node script/frontend-tests.mjs
+  fi
   if [[ "$mode" == portable ]]; then
     bash script/check-portable-go.sh race
   else
