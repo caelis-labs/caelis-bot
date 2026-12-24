@@ -71,7 +71,7 @@ jobs:
           node script/stable-release.mjs resolve
   dmg:
     needs: source
-    if: inputs.promote_tag == ''
+    if: "!cancelled() && needs.source.result == 'success'"
     permissions:
       contents: write
       actions: read
@@ -83,6 +83,7 @@ jobs:
       APPLE_NOTARY_PASSWORD: ${{ secrets.APPLE_NOTARY_PASSWORD }}
       SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
     with:
+      validate_only: ${{ inputs.promote_tag != '' }}
       tag: ${{ needs.source.outputs.tag }}
       source: ${{ needs.source.outputs.sha }}
 
@@ -115,9 +116,10 @@ jobs:
   promote:
     needs: [source, dmg, linux, windows]
     if: |
-      !cancelled() && needs.source.result == 'success' &&
+      !cancelled() && needs.source.result == 'success' && needs.source.outputs.sha != '' &&
+      needs.dmg.outputs.validated_sha == needs.source.outputs.sha &&
       ((inputs.promote_tag == '' && needs.dmg.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success') ||
-       (inputs.promote_tag != '' && needs.dmg.result == 'skipped' && needs.linux.result == 'skipped' && needs.windows.result == 'skipped'))
+       (inputs.promote_tag != '' && needs.dmg.result == 'success' && needs.linux.result == 'skipped' && needs.windows.result == 'skipped'))
     permissions:
       contents: write
     runs-on: ubuntu-24.04

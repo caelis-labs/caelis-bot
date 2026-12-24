@@ -61,6 +61,14 @@ func TestMacOSReleaseRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	jobs := workflow.Jobs
+	_, rest, found := strings.Cut(string(data), "\n  build:\n")
+	build, _, end := strings.Cut(rest, "\n  package:\n")
+	if !found || !end {
+		t.Fatal("missing build or package job")
+	}
+	if !strings.HasPrefix(jobs["build"].Runner, "macos-") || strings.Contains(build, "secrets.") || strings.Contains(build, "continue-on-error") || !strings.Contains(build, "persist-credentials: false") {
+		t.Fatal("native checks must block the macOS build without signing credentials")
+	}
 	if jobs["build"].Environment != "" || jobs["resume-source"].Environment != "" || jobs["package"].Environment != "macos-release" {
 		t.Fatal("the macOS release environment must be scoped to package")
 	}
@@ -74,20 +82,22 @@ func TestMacOSReleaseRoutes(t *testing.T) {
 	for _, tc := range []struct {
 		name, repo, ref, event, callerSHA, resumeID string
 		failed, verified, public                    string
-		cancelled                                   bool
+		cancelled, validateOnly                     bool
 		want                                        []string
 	}{
 		{name: "normal reusable", repo: repo, ref: main, event: "push", callerSHA: sha, verified: "true", want: []string{"build", "package", "publish"}},
 		{name: "normal dispatch", repo: repo, ref: main, event: dispatch, verified: "true", public: "true", want: []string{"build", "package", "publish", "r2"}},
-		{name: "resume existing draft", repo: repo, ref: main, event: dispatch, resumeID: "123", verified: "true", want: []string{"resume-source", "package", "publish"}},
-		{name: "resume public release", repo: repo, ref: main, event: dispatch, resumeID: "123", verified: "true", public: "true", want: []string{"resume-source", "package", "publish", "r2"}},
-		{name: "resume reusable from dispatch", repo: repo, ref: main, event: dispatch, callerSHA: sha, resumeID: "123", verified: "true", public: "true", want: []string{"resume-source", "package", "publish"}},
+		{name: "resume existing draft", repo: repo, ref: main, event: dispatch, resumeID: "123", verified: "true", want: []string{"resume-source", "build", "package", "publish"}},
+		{name: "resume public release", repo: repo, ref: main, event: dispatch, resumeID: "123", verified: "true", public: "true", want: []string{"resume-source", "build", "package", "publish", "r2"}},
+		{name: "resume reusable from dispatch", repo: repo, ref: main, event: dispatch, callerSHA: sha, resumeID: "123", verified: "true", public: "true", want: []string{"resume-source", "build", "package", "publish"}},
 		{name: "invalid resume source or run", repo: repo, ref: main, event: dispatch, resumeID: "123", failed: "resume-source", want: []string{"resume-source"}},
-		{name: "missing or invalid checkpoint", repo: repo, ref: main, event: dispatch, resumeID: "123", failed: "package", want: []string{"resume-source", "package"}},
+		{name: "missing or invalid checkpoint", repo: repo, ref: main, event: dispatch, resumeID: "123", failed: "package", want: []string{"resume-source", "build", "package"}},
+		{name: "failed native validation on resume", repo: repo, ref: main, event: dispatch, resumeID: "123", failed: "build", want: []string{"resume-source", "build"}},
+		{name: "validate recovered draft", repo: repo, ref: main, event: dispatch, callerSHA: sha, validateOnly: true, want: []string{"build"}},
 		{name: "failed normal build", repo: repo, ref: main, event: "push", failed: "build", want: []string{"build"}},
-		{name: "unverified package", repo: repo, ref: main, event: dispatch, resumeID: "123", verified: "false", want: []string{"resume-source", "package"}},
-		{name: "failed package after verification", repo: repo, ref: main, event: dispatch, resumeID: "123", failed: "package", verified: "true", want: []string{"resume-source", "package"}},
-		{name: "failed publish after public readback", repo: repo, ref: main, event: dispatch, resumeID: "123", failed: "publish", verified: "true", public: "true", want: []string{"resume-source", "package", "publish"}},
+		{name: "unverified package", repo: repo, ref: main, event: dispatch, resumeID: "123", verified: "false", want: []string{"resume-source", "build", "package"}},
+		{name: "failed package after verification", repo: repo, ref: main, event: dispatch, resumeID: "123", failed: "package", verified: "true", want: []string{"resume-source", "build", "package"}},
+		{name: "failed publish after public readback", repo: repo, ref: main, event: dispatch, resumeID: "123", failed: "publish", verified: "true", public: "true", want: []string{"resume-source", "build", "package", "publish"}},
 		{name: "cancelled resume", repo: repo, ref: main, event: dispatch, resumeID: "123", cancelled: true, want: []string{"resume-source"}},
 		{name: "off main", repo: repo, ref: "refs/heads/topic", event: dispatch, resumeID: "123"},
 		{name: "fork", repo: "fork/caelis-bot", ref: main, event: dispatch},
@@ -101,7 +111,7 @@ func TestMacOSReleaseRoutes(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			set("inputs", map[string]string{"resume_run_id": tc.resumeID, "source": tc.callerSHA})
+			set("inputs", map[string]any{"validate_only": tc.validateOnly, "resume_run_id": tc.resumeID, "source": tc.callerSHA})
 			set("github", map[string]string{"repository": tc.repo, "ref": tc.ref, "event_name": tc.event})
 			set("cancelled", func() bool { return tc.cancelled })
 			set("always", func() bool { return true })
@@ -141,7 +151,39 @@ func TestMacOSReleaseRoutes(t *testing.T) {
 				set("success", func() bool { return true })
 				outputs := map[string]string{}
 				switch name {
-				case "resume-source", "build":
+				case "build":
+					var commands []string
+					for _, step := range job.Steps {
+						if !evaluate(t, vm, step.If).ToBoolean() {
+							continue
+						}
+						commands = append(commands, step.Run, step.With["name"])
+					}
+					executed := strings.Join(commands, "\n")
+					previous := -1
+					for _, command := range []string{
+						"git checkout --detach", "node script/release-version.mjs", "npm ci",
+						`bash "$RUNNER_TEMP/ci-macos-native.sh"`, `bash "$RUNNER_TEMP/ci-worker-report.sh"`,
+						"make check-updater", "git diff --exit-code HEAD",
+					} {
+						index := strings.Index(executed, command)
+						if index <= previous {
+							t.Fatalf("missing or misplaced %s", command)
+						}
+						previous = index
+					}
+					for _, command := range []string{"make build", "unsigned-app"} {
+						index := strings.Index(executed, command)
+						if tc.resumeID != "" || tc.validateOnly {
+							if index >= 0 {
+								t.Fatalf("recovery executed %s", command)
+							}
+						} else if index <= previous {
+							t.Fatalf("missing or premature %s", command)
+						}
+					}
+					fallthrough
+				case "resume-source":
 					outputs["sha"] = sha
 				case "package":
 					source := evaluate(t, vm, job.Env["BOT_RELEASE_SOURCE_SHA"]).String()
