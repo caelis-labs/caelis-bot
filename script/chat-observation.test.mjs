@@ -432,3 +432,55 @@ test('a rejected same-path batch stays separate from D on refresh, reselect and 
  assert.deepEqual(read([b]),{files:[],unsent:[b]});
  assert.deepEqual(composerFiles(visibleDraftFiles([b],{cleanupPending:true,consumedFileIds:['b']}),['b']),{files:[],unsent:[]});
 });
+
+test('TaskMessageAction keeps running badge steady, surfaces real failures, rejects out-of-order snapshots, and isolates switched tasks',async t=>{
+ const priorWindow=globalThis.window;
+ if(!globalThis.window)globalThis.window={addEventListener(){},removeEventListener(){}};
+ t.after(()=>{if(priorWindow===undefined)delete globalThis.window;else globalThis.window=priorWindow;});
+ const {createServer}=await import('vite');
+ const {default:React}=await import('react');
+ const {renderToStaticMarkup}=await import('react-dom/server');
+ const server=await createServer({server:{middlewareMode:true,ws:false,watch:null},appType:'custom'});
+ t.after(()=>server.close());
+ const {TaskMessageAction}=await server.ssrLoadModule('/src/Panel.tsx');
+ const {knownWorkerTaskStatusKey}=await server.ssrLoadModule('/src/WorkerOutput.tsx');
+
+ const renderBadge=(task,status)=>{
+  const state=knownWorkerTaskStatusKey(status);
+  return renderToStaticMarkup(React.createElement(TaskMessageAction,{task,text:task.title,state,report(){}}));
+ };
+
+ const order=new ConversationOrder();
+ let statuses={};
+ const apply=(ticket,rev,epoch,next)=>{
+  if(!order.accept(ticket,rev,epoch))return false;
+  statuses=next;
+  return true;
+ };
+
+ // Initial running state and in-flight /state read (unchanged revision, status stays working).
+ assert.equal(apply(order.request(),1,'ep-1',{taskA:'working',taskB:'working'}),true);
+ const runningHtml=renderBadge({id:'taskA',title:'Task A'},statuses.taskA);
+ assert.ok(runningHtml.includes('data-state="native.taskRunning"'));
+ assert.ok(runningHtml.includes('worker-spinner'));
+ assert.ok(!runningHtml.includes('>?<'));
+
+ // Out-of-order late poll vs real 503 failure on taskB only (taskA stays working).
+ const earlyTicket=order.request();
+ const failTicket=order.request();
+ assert.equal(apply(failTicket,2,'ep-1',{taskA:'working'}),true);
+ assert.equal(apply(earlyTicket,1,'ep-1',{taskA:'working',taskB:'working'}),false,'stale older ticket must not overwrite real failure');
+
+ const taskAHtml=renderBadge({id:'taskA',title:'Task A'},statuses.taskA);
+ const taskBFailedHtml=renderBadge({id:'taskB',title:'Task B'},statuses.taskB);
+ assert.ok(taskAHtml.includes('data-state="native.taskRunning"'),'healthy task keeps running badge during sibling failure');
+ assert.ok(!taskBFailedHtml.includes('data-state="native.taskRunning"'));
+ assert.ok(taskBFailedHtml.includes('>?<'),'real 503/disconnect failure must surface unknown ? badge');
+
+ // Recovery restores taskB, and a lower-revision or retired-epoch snapshot cannot flash it back to ?.
+ assert.equal(apply(order.request(),3,'ep-1',{taskA:'working',taskB:'working'}),true);
+ assert.equal(apply(order.request(),2,'ep-1',{taskA:'working'}),false,'lower revision cannot revert restored badge to ?');
+ assert.equal(apply(order.request(),1,'ep-2',{taskA:'working',taskB:'working'}),true);
+ assert.equal(apply(order.request(),9,'ep-1',{}),false,'retired epoch cannot flash badge to ?');
+ assert.ok(renderBadge({id:'taskB',title:'Task B'},statuses.taskB).includes('data-state="native.taskRunning"'));
+});

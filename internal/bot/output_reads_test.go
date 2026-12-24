@@ -296,3 +296,82 @@ func TestResultMissingEvidenceNeverUsesLastMessage(t *testing.T) {
 		t.Fatal(out)
 	}
 }
+
+type refusalReadTasks struct {
+	compactTasks
+	conversation api.TaskConversation
+}
+
+func (f *refusalReadTasks) ReadTaskConversation(_ context.Context, _ string) (api.TaskConversation, error) {
+	return f.conversation, nil
+}
+
+func TestResultWithoutFinalReplyKeepsVerifiedFalseAndExplainsRefusalEvidence(t *testing.T) {
+	cases := []struct {
+		name           string
+		conversation   api.TaskConversation
+		wantRejection  string
+		wantContains   []string
+		wantNoContains []string
+	}{
+		{
+			name:           "model refusal failure",
+			conversation:   api.TaskConversation{Status: "failed", Failure: &api.TaskFailure{Code: "refusal", Reason: "The model refused the request."}},
+			wantContains:   []string{"refused", "history"},
+			wantNoContains: []string{"No verified deliverable for this execution."},
+		},
+		{
+			name:           "policy denial failure",
+			conversation:   api.TaskConversation{Status: "failed", Failure: &api.TaskFailure{Code: "tooManyDenials", Reason: "The native policy did not permit the request."}},
+			wantContains:   []string{"policy", "denied", "history"},
+			wantNoContains: []string{"No verified deliverable for this execution."},
+		},
+		{
+			name:           "completed turn without reply after approval review denial",
+			conversation:   api.TaskConversation{Status: "completed", Rejection: "approval_denied"},
+			wantRejection:  "approval_denied",
+			wantContains:   []string{"approval", "denied", "history"},
+			wantNoContains: []string{"No verified deliverable for this execution."},
+		},
+		{
+			name:           "completed turn without reply after declined action",
+			conversation:   api.TaskConversation{Status: "completed", Rejection: "action_declined"},
+			wantRejection:  "action_declined",
+			wantContains:   []string{"declined", "history"},
+			wantNoContains: []string{"No verified deliverable for this execution."},
+		},
+		{
+			name:           "pre-dispatch start rejection",
+			conversation:   api.TaskConversation{Status: "failed", Rejection: "workspace_invalid"},
+			wantRejection:  "workspace_invalid",
+			wantContains:   []string{"workspace", "rejected"},
+			wantNoContains: []string{"No verified deliverable for this execution."},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r, _, _ := fixture(t)
+			r.ConfigureTasks(&refusalReadTasks{conversation: tc.conversation}, nil)
+			out := invokeCompact(t, r, "tasks", `{"request":{"type":"read","task":"owned"}}`)
+			data, _ := out.StructuredContent["data"].(map[string]any)
+			guidance, _ := data["guidance"].(string)
+			if out.IsError || out.OnDelivery != nil || data["verified"] != false {
+				t.Fatalf("verified must stay false without final reply: %+v", out)
+			}
+			if tc.wantRejection != "" && data["rejection"] != tc.wantRejection {
+				t.Fatalf("rejection = %v, want %q", data["rejection"], tc.wantRejection)
+			}
+			lower := strings.ToLower(guidance)
+			for _, sub := range tc.wantContains {
+				if !strings.Contains(lower, strings.ToLower(sub)) {
+					t.Errorf("guidance %q missing %q", guidance, sub)
+				}
+			}
+			for _, sub := range tc.wantNoContains {
+				if strings.Contains(guidance, sub) {
+					t.Errorf("guidance %q fell back to generic %q", guidance, sub)
+				}
+			}
+		})
+	}
+}

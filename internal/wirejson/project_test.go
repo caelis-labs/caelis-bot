@@ -126,3 +126,28 @@ func TestWorkerScriptDisplayProjection(t *testing.T) {
 		t.Fatal("oversized source affected the rest of the row")
 	}
 }
+
+func TestWorkerFeedRetainsRawOutputExitCodeWithoutResidentLeak(t *testing.T) {
+	const sample = `{"events":[{"update":{"sessionUpdate":"tool_call_update","toolCallId":"cmd","kind":"execute","rawInput":{"command":"private-command"},"rawOutput":{"output":"private-output","stdout":"private-stdout","result":"abc\n","exit_code":0,"exitCode":2}}}]}`
+	got, _, err := ReadWorkerFeed(bufio.NewReader(strings.NewReader(sample)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"result":"abc\n"`, `"exit_code":0`, `"exitCode":2`} {
+		if !strings.Contains(string(got), want) {
+			t.Fatalf("ReadWorkerFeed dropped %s: %s", want, got)
+		}
+	}
+	for _, forbidden := range []string{"private-command", "private-output", "private-stdout"} {
+		if strings.Contains(string(got), forbidden) {
+			t.Fatalf("ReadWorkerFeed leaked %s: %s", forbidden, got)
+		}
+	}
+	resident, _, err := Read(bufio.NewReader(strings.NewReader(sample)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(resident), `"exit_code"`) || strings.Contains(string(resident), `"exitCode"`) {
+		t.Fatalf("resident Read retained worker-only exit code: %s", resident)
+	}
+}

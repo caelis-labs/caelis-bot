@@ -656,6 +656,7 @@ export interface Task {
 }
 export interface TaskConversation {
   failure?: TaskFailure | null;
+  rejection?: string;
   status: string;
   messages: Array<TaskConversationMessage>;
   history?: WorkerHistory | null;
@@ -741,6 +742,7 @@ export interface WorkerHistory {
   items: Array<Item>;
   elapsedMs?: Record<string, number>;
   turnStatuses?: Record<string, string>;
+  turnRefusals?: Record<string, string>;
 }
 export interface WorkerPairingDecision {
   id: string;

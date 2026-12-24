@@ -250,6 +250,31 @@ func delegationRejectionGuidance(reason string) string {
 	}
 }
 
+func resultRejectionGuidance(reason string) string {
+	switch reason {
+	case "approval_denied":
+		return "No verified final reply for this execution; an approval review denied a requested action. Use view history for original messages or status for pending work; do not bypass a denied approval."
+	case "action_declined":
+		return "No verified final reply for this execution; a requested action was declined. Use view history for original messages or status for pending work; do not bypass a declined action."
+	default:
+		return delegationRejectionGuidance(reason)
+	}
+}
+
+func resultFailureRefusalGuidance(failure *api.TaskFailure) string {
+	if failure == nil {
+		return ""
+	}
+	switch failure.Code {
+	case "refusal":
+		return "No verified deliverable because the model refused this execution. Inspect failure or view history before taking another action."
+	case "tooManyDenials", "cyberPolicy", "misalignmentPolicyViolation":
+		return "No verified deliverable because native policy did not permit this execution. Inspect failure or view history before taking another action; do not bypass a policy refusal or denied approval."
+	default:
+		return ""
+	}
+}
+
 func taskEnvironments(provider api.TaskProvider, localStatus string) []map[string]string {
 	if localStatus == "ready" {
 		localStatus = "connected"
@@ -608,7 +633,14 @@ func (r *Runtime) readResult(ctx context.Context, reader api.TaskConversationRea
 			return compactError("cursor_invalid", errors.New("This result is no longer confirmed. Restart the original read."))
 		}
 		data["verified"] = false
-		data["guidance"] = "No verified deliverable for this execution. Use view history for original messages or status for pending work."
+		if c.Rejection != "" {
+			data["rejection"] = c.Rejection
+			data["guidance"] = resultRejectionGuidance(c.Rejection)
+		} else if guidance := resultFailureRefusalGuidance(c.Failure); guidance != "" {
+			data["guidance"] = guidance
+		} else {
+			data["guidance"] = "No verified deliverable for this execution. Use view history for original messages or status for pending work."
+		}
 		return compactValue(value, false)
 	}
 	data["verified"], data["messages"] = true, c.Messages

@@ -147,10 +147,11 @@ type TaskConversationReader interface {
 }
 
 type TaskConversation struct {
-	Failure  *TaskFailure              `json:"failure,omitempty"`
-	Status   string                    `json:"status"`
-	Messages []TaskConversationMessage `json:"messages"`
-	History  *WorkerHistory            `json:"history,omitempty"`
+	Failure   *TaskFailure              `json:"failure,omitempty"`
+	Rejection string                    `json:"rejection,omitempty"`
+	Status    string                    `json:"status"`
+	Messages  []TaskConversationMessage `json:"messages"`
+	History   *WorkerHistory            `json:"history,omitempty"`
 }
 
 // WorkerHistory is the ordered presentation of persisted native items. Chat
@@ -161,6 +162,7 @@ type WorkerHistory struct {
 	Items        []Item            `json:"items"`
 	ElapsedMS    map[string]int64  `json:"elapsedMs,omitempty"`    // Terminal turns with measured duration, by TurnKey.
 	TurnStatuses map[string]string `json:"turnStatuses,omitempty"` // Terminal outcomes evidenced by the original owner, by TurnKey.
+	TurnRefusals map[string]string `json:"turnRefusals,omitempty"` // Typed refusal/denial evidence per TurnKey.
 }
 type TaskConversationMessage struct {
 	ID        string     `json:"id"`

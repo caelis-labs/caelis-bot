@@ -439,6 +439,14 @@ func (e *Engine) ReadWorkConversation(ctx context.Context, id string) ([]api.Tas
 		}
 		history.Items = projectWorkerSessionItems(s, items, false)
 		for _, item := range history.Items {
+			if item.TurnKey != "" && item.Kind == "tool" && (item.Status == "declined" || item.Status == "rejected") {
+				if history.TurnRefusals == nil {
+					history.TurnRefusals = make(map[string]string)
+				}
+				if history.TurnRefusals[item.TurnKey] == "" {
+					history.TurnRefusals[item.TurnKey] = "action_declined"
+				}
+			}
 			op, ok := s.workerInputOperation(item)
 			if !ok || op.Outcome == "rejected" || op.Outcome != "accepted" && op.Terminal != "interrupted" {
 				continue
