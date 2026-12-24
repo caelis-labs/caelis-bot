@@ -10,27 +10,30 @@ history, including administrators. Force pushes and branch deletion are blocked.
 enabled; merged branches are deleted. The single-maintainer policy requires zero independent approvals. A tag
 ruleset prevents updates/deletion of `v*` tags while allowing new tags.
 
-Product CI selects checks from the exact pull request diff.
+[Product checks](../.github/workflows/ci.yml) compares the event base to the checked-out merge.
+It combines both paths of a rename and includes deletions. Run `CI_BASE_SHA=<base-sha> node script/ci-scope.mjs`
+against committed changes to inspect the plan offline when the base is available locally.
 
 | Change | Checks in addition to scope and `product` |
 | --- | --- |
-| Documentation or matching version-only metadata | None |
-| Frontend source | Portable frontend contracts and build on Linux |
-| Character assets | Portable frontend and character validation on Linux |
-| Darwin or Windows adapter | Matching native desktop job |
-| Linux/headless source or packaging | Portable Go/frontend checks and managed upgrade fixture |
-| Shared Go or bundled runtime | Portable contracts and native desktop checks |
-| Release workflows | Workflow validation and offline release fixtures |
-| Dependencies, CI routing, unknown paths or manual Product checks dispatch | Broad validation |
+| Docs or verified release version bump | None |
+| Frontend, web transport or character assets | Linux frontend contracts, Go HTTP/SSE proof and build, plus asset checks for art |
+| Shared Go | Linux portable and race partitions, native Go for desktop dependencies |
+| Darwin or Windows adapter | Corresponding native job, including both Windows entrypoint links on Windows |
+| Worker delivery | Headless Codex fixture on Linux or macOS for Darwin-specific inputs |
+| Runtime pin | Protocol, both Linux archive identities and pinned Windows Host |
+| Managed update, launcher or installer | Dual-architecture QA builds, upgrade and rollback under umask 077 |
+| Release automation | Offline release fixtures and workflow lint for workflow edits |
+| Routing, shared toolchains, unknown paths or manual dispatch | Full plan |
 
-The same selection controls the jobs and the required `product` gate. A failed scope or a missing, failed,
-cancelled or unexpectedly skipped job fails the gate. The shared Linux jobs run portable Go tests once in
-disjoint partitions (`shared-product` for frontend, portable contracts and lighter race suites; `shared-race`
-in parallel for the longest race suites covering process ownership, recovery and persistence). Desktop jobs
-exercise platform Go adapters and a small number of native integration contracts, precompiling target
-packages before serialized `-p 1` execution. Windows also compile-links both release entrypoints using a
-temporary embed fixture. Synthetic macOS capture, Worker delivery, native SSH and the parallel
-`linux-upgrade` fixture run for their related changes. PR and manual Product checks use no release credentials.
+Go suites keep the real frontend build for bundled A2UI delivery tests. Only frontend-related changes
+also run the JS suite. On `macos-latest`, Darwin Go, deployment target, Carbon hotkeys, capture,
+Keychain, signing, Worker and system SSH probes have separate selectors. The job checks arm64
+and the active SDK. The floating label provides no queue-time guarantee.
+
+The required `product` gate requires a successful scope and every selected job to succeed.
+Missing, cancelled, failed or unexpectedly skipped jobs fail the gate. Manual **Product checks**
+runs the complete plan, including both Worker hosts, without release credentials.
 
 Release-please maintains one version PR. Merging it through the protected gate authorizes release-please to
 create the stable tag and draft. The same workflow matches the tag against release-please's SHA and package
