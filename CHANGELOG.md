@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.39.1](https://github.com/caelis-labs/caelis-bot/compare/v0.39.0...v0.39.1) (2026-12-24)
+
+
+### Bug Fixes
+
+* **caelis:** preserve worker tool output, refusal explanations and running task badges ([#659](https://github.com/caelis-labs/caelis-bot/issues/659)) ([7c1f664](https://github.com/caelis-labs/caelis-bot/commit/7c1f66440df3c8e60e94198d747eeee2ce3dc733))
+* **models:** share model snapshots and sign in to ChatGPT before selection ([#661](https://github.com/caelis-labs/caelis-bot/issues/661)) ([3faa396](https://github.com/caelis-labs/caelis-bot/commit/3faa3961c36685c7e6f79061d4ca374420ed70e9))
+* **workbench:** send pasted attachments to the current Worker ([#665](https://github.com/caelis-labs/caelis-bot/issues/665)) ([149f50c](https://github.com/caelis-labs/caelis-bot/commit/149f50ce51bfc8130e3b1aacce6e4616088c950d))
+
 ## [0.39.0](https://github.com/caelis-labs/caelis-bot/compare/v0.38.4...v0.39.0) (2026-12-23)
 
 
