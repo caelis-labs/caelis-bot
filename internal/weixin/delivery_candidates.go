@@ -100,6 +100,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 		if token.Generation != 0 {
 			item.SeenAt = routes[key].at
 		}
+		turnAssistant := item.Kind == "assistant" && item.Task == nil && item.TurnKey != ""
 		fileEntry := key + ":files"
 		for _, q := range d.Queue {
 			if q.Route == token && (q.Key == key || q.Key == fileEntry) {
@@ -122,6 +123,13 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 			if q.Route == token && (q.Key == key || q.Key == fileEntry) {
 				q.PublishedAt = cmp.Or(q.PublishedAt, item.SeenAt)
 				q.PromptAt = cmp.Or(q.PromptAt, promptAt)
+			}
+			if q.Route == token && q.Key == key && len(q.Parts) == 0 {
+				if item.Task != nil {
+					q.TaskCard = true
+				} else if turnAssistant {
+					q.TurnKey = cmp.Or(q.TurnKey, item.TurnKey)
+				}
 			}
 			if (q.Key == key || slices.Contains(q.Members, key)) && priority < q.Priority {
 				q.Priority = priority
@@ -168,7 +176,10 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 			if body.projection == nil && item.Task != nil && item.Task.Title != "" && body.text != item.Task.Title {
 				body.text = item.Task.Title + "\n\n" + body.text
 			}
-			candidate := queuedDelivery{Route: token, Key: key, Body: body.text, Projection: body.projection, Priority: priority, Held: held, PublishedAt: item.SeenAt, PromptAt: promptAt}
+			candidate := queuedDelivery{Route: token, Key: key, Body: body.text, Projection: body.projection, Priority: priority, Held: held, PublishedAt: item.SeenAt, PromptAt: promptAt, TaskCard: item.Task != nil}
+			if turnAssistant {
+				candidate.TurnKey = item.TurnKey
+			}
 			if oldFiles || b.remainingProgressLocked() <= 0 {
 				candidate.DesktopFiles = artifactNames(item.Artifacts)
 			}
@@ -221,6 +232,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 		b.state.PendingFinal = ""
 	}
 	d.Initialized, b.state.LocalIMSeeded, b.state.MirrorV2 = true, true, true
+	b.coalesceSameTurnLocked()
 	b.reconcileQueuedPromptOrderLocked()
 	// Bound observation metadata to the currently visible IM plus queued items.
 	// Older paged items retain their original SeenAt and fail the freshness gate.
