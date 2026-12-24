@@ -22,6 +22,7 @@ import (
 )
 
 type runtimeSetup struct {
+	nativeCatalogs    *modelcatalog.Store[api.SetupState]
 	catalogs          *modelcatalog.Store[api.SetupState]
 	catalogAdapters   map[string]catalogAdapter
 	quotas            *sourceQuotaCache
@@ -82,10 +83,14 @@ func (a *Application) configureSetup() {
 		fresh = false
 	}
 	a.setup = &runtimeSetup{app: a, fresh: fresh, codex: &codex.Setup{}, quotas: newSourceQuotaCache(), codexInstallation: newCodexInstallation(a.root)}
+	a.setup.nativeCatalogs = modelcatalog.Memory[api.SetupState]()
 	a.setup.catalogAdapters = a.setup.modelCatalogAdapters()
 	store, err := modelcatalog.Open[api.SetupState](filepath.Join(a.root, "model-catalog.sqlite"))
 	if err != nil && a.host.ReportError != nil {
 		a.host.ReportError(errors.New("model catalog storage unavailable"))
+	}
+	if err != nil {
+		store = modelcatalog.Memory[api.SetupState]()
 	}
 	a.setup.catalogs = store
 	a.setup.codexInstallation.log = a.host.Diagnostics
@@ -163,7 +168,7 @@ func (s *runtimeSetup) InspectSaved(ctx context.Context, runtime string) (api.Se
 	if state, running := s.codexInstallation.runningState(p); running {
 		return state, nil
 	}
-	return s.modelCatalog(ctx, p, catalogRead)
+	return s.modelCatalog(ctx, p, catalogOverview)
 }
 
 func (s *runtimeSetup) RefreshSaved(ctx context.Context, runtime string) (api.SetupState, error) {
@@ -324,7 +329,7 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 			message = st.Message
 		} else {
 			if r.Action != "check-update" {
-				s.quotas.Invalidate("codex")
+				s.invalidateNative("codex")
 			}
 			st, err := codex.ManageRuntime(ctx, r.Action, r.Settings.CLIPath)
 			managed = &st
@@ -336,7 +341,7 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 			return api.SetupState{}, errors.New(s.app.text("loginOnlyForCodex", nil))
 		}
 		if r.Action != "cancel-login" {
-			s.quotas.Invalidate("codex")
+			s.invalidateNative("codex")
 		}
 		// Authentication uses the standard control socket. The adapter needs
 		// a usable CLI only to start the service when no socket is available.
@@ -374,6 +379,7 @@ func (s *runtimeSetup) applySetup(ctx context.Context, r api.SetupRequest) (api.
 	if e != nil {
 		return api.SetupState{}, e
 	}
+	s.invalidateNative(r.Settings.Runtime)
 	out, e := s.modelCatalog(ctx, r.Settings, catalogRead)
 	if managed != nil {
 		out.Installation = *managed

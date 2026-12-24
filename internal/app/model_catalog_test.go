@@ -241,17 +241,14 @@ func TestScopedCatalogQueriesShareProtocolPolicy(t *testing.T) {
 	}()
 	waitSignal(t, left)
 	waitSignal(t, right) // Both native probes have entered while each is still held.
-	if catalogLaunches(t, first) != 0 || catalogLaunches(t, other) != 0 {
-		t.Fatal("overview launched discovery")
-	}
 	close(release)
 	release = nil
 	initial := <-listed
-	if initial.err != nil || len(initial.value.Profiles) != 2 || len(initial.value.Sources) != 4 {
+	if initial.err != nil || len(initial.value.Profiles) != 4 || len(initial.value.Sources) != 4 {
 		t.Fatal(initial)
 	}
 	for _, source := range initial.value.Sources {
-		if (source.Source == acp.Antigravity || source.Source == "virtual-acp") && source.Status != "not_loaded" {
+		if (source.Source == acp.Antigravity || source.Source == "virtual-acp") && source.Status != "ready" {
 			t.Fatal(initial)
 		}
 	}
@@ -324,7 +321,7 @@ func TestScopedCatalogQueriesShareProtocolPolicy(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal(ctx.Err())
 	}
-	if catalogLaunches(t, other) != 3 || catalogLaunches(t, first) != 1 {
+	if catalogLaunches(t, other) != 3 || catalogLaunches(t, first) != 1 || native[0].Load() != 1 || native[1].Load() != 1 {
 		t.Fatal("idle coordinator launched discovery")
 	}
 }
@@ -435,5 +432,80 @@ func TestACPPairingChecksSavedNonDefaultModelCapabilities(t *testing.T) {
 	}
 	if err := a.localWork.workerReadiness(t.Context()); err != nil {
 		t.Fatalf("pairing refused the saved ACP model and validated effort: %v", err)
+	}
+}
+
+func TestColdOverviewDiscoversDirectModels(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	for _, id := range []string{"caelis", "codex"} {
+		seedCatalog(t, a.setup, id, []api.ModelOption{{Model: id + "-model"}})
+	}
+	path := configureCatalogFixture(t, a, acp.Antigravity, "gemini-4-neon", nil)
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		start := time.Now()
+		tool := a.companion.CallTool(t.Context(), "models", json.RawMessage(`{"request":{"type":"list"}}`))
+		t.Logf("list %d took %s, total ACP launches %d", i+1, time.Since(start), catalogLaunches(t, path))
+		data, _ := json.Marshal(tool.StructuredContent)
+		var result struct {
+			Data    []api.ModelProfile
+			Sources []api.ModelProfileSource
+		}
+		if err := json.Unmarshal(data, &result); err != nil || tool.IsError || len(result.Data) != 3 || result.Data[0].Model.Model != "gemini-4-neon" || catalogLaunches(t, path) != 1 {
+			t.Fatalf("models=%d sources=%+v discovery=%d err=%v", len(result.Data), result.Sources, catalogLaunches(t, path), err)
+		}
+	}
+}
+
+func TestWarmModelsAndBoundedColdJoin(t *testing.T) {
+	a, _ := fixtureApp(t, newTestEngine(), Host{})
+	s := a.setup
+	gate, entered := make(chan struct{}), make(chan struct{})
+	var slow, fast, quota atomic.Int32
+	s.catalogAdapters = map[string]catalogAdapter{
+		"caelis": {name: "Caelis", inspect: func(ctx context.Context, _ api.RuntimeSettings) (api.SetupState, error) {
+			if slow.Add(1) == 1 {
+				close(entered)
+			}
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return api.SetupState{}, ctx.Err()
+			}
+			return api.SetupState{State: "ready", Models: []api.SetupChoice{{Parameters: &api.ModelOption{Model: "c"}}}}, nil
+		}},
+		"codex": {name: "Codex", inspect: func(context.Context, api.RuntimeSettings) (api.SetupState, error) {
+			fast.Add(1)
+			return api.SetupState{State: "ready", AccountType: "chatgpt", Models: []api.SetupChoice{{Parameters: &api.ModelOption{Model: "x"}}}}, nil
+		}, quotaIdentity: func(api.RuntimeSettings) string { return "A" }, quotaTimeout: time.Second, quota: func(context.Context, api.RuntimeSettings) (*api.ModelSourceQuota, error) {
+			quota.Add(1)
+			return &api.ModelSourceQuota{Source: "codex", Credits: &api.QuotaCredits{Balance: "0"}}, nil
+		}},
+	}
+	warmed := make(chan struct{})
+	go func() { s.warmModels(t.Context()); close(warmed) }()
+	waitSignal(t, entered)
+	got, err := s.queryModelProfiles(t.Context(), api.ModelProfileQuery{})
+	if err != nil || len(got.Profiles) != 1 || got.Profiles[0].Model.Model != "x" || len(got.Sources) != 2 || got.Sources[0].Status != "catalog_pending" || !got.Sources[0].Refreshing || got.Sources[1].Quota == nil {
+		t.Fatal(got, err)
+	}
+	close(gate)
+	waitSignal(t, warmed)
+	for range 4 {
+		got, err = s.queryModelProfiles(t.Context(), api.ModelProfileQuery{})
+		if err != nil || len(got.Profiles) != 2 || got.Sources[0].Refreshing {
+			t.Fatal(got, err)
+		}
+		if v, e := s.InspectSaved(t.Context(), "codex"); e != nil || v.State != "ready" {
+			t.Fatal(v, e)
+		}
+		if q, e := s.ModelSourceQuota(t.Context(), "codex"); e != nil || q.Credits == nil {
+			t.Fatal(q, e)
+		}
+	}
+	if slow.Load() != 1 || fast.Load() != 1 || quota.Load() != 1 {
+		t.Fatal("duplicate observations", slow.Load(), fast.Load(), quota.Load())
 	}
 }

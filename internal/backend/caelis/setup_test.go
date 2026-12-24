@@ -290,3 +290,39 @@ func TestConnectionModelParametersPreserveHostCapabilities(t *testing.T) {
 		t.Fatal("invented capabilities for an unknown model")
 	}
 }
+
+// Run explicitly against the candidate before moving the distribution pin.
+// Read catalogs only. Never start real account authorization in acceptance.
+func TestNativeChatGPTDiscovery(t *testing.T) {
+	bin := os.Getenv("CAELIS_BOT_TEST_BINARY")
+	if bin == "" {
+		t.Skip("requires the ChatGPT-capable external Host")
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
+	defer cancel()
+	fixture := newNativeHostFixture(t, bin)
+	fixture.start(t, ctx)
+	for _, kind := range []string{"agent", "account"} {
+		catalog, err := ConnectionCatalog(ctx, fixture.settings, kind)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var ids []string
+		for _, c := range catalog.Choices {
+			ids = append(ids, c.ID)
+		}
+		t.Log(kind, ids)
+		if kind == "account" && (!slices.Contains(ids, "chatgpt") || slices.Contains(ids, "codex") || slices.Contains(ids, "openai-codex")) || kind == "agent" && !slices.Contains(ids, "codex") {
+			t.Fatalf("unexpected %s catalog", kind)
+		}
+	}
+	c, err := setupClient(ctx, fixture.settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.http.CloseIdleConnections()
+	endpoints, err := rawCatalog(ctx, c, "connect-baseurl:chatgpt")
+	if err != nil || len(endpoints) != 1 || endpoints[0].Value != "https://api.openai.com/v1" {
+		t.Fatal("missing ChatGPT endpoint", err)
+	}
+}

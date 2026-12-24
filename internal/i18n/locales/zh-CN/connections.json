@@ -71,5 +71,13 @@
   "gatewayServerAddress": "此地址由运行 CaelisBot 的主机访问。",
   "authObservationUnavailable": "暂时无法检查登录状态，可稍后再次检查。",
   "authResultUnconfirmed": "这次登录的结果仍在核对，请勿重新发起。",
-  "authCancelled": "已取消登录。"
+  "authCancelled": "已取消登录。",
+  "retiredAccount": "Codex 连接已失效。请在 Caelis 登录 ChatGPT 并重新选模型。",
+  "configurationChanged": "模型列表已变化，请刷新后重新选择。",
+  "updateRequired": "请更新 Caelis 后重新登录。",
+  "accountStorage": "Caelis 无法访问已保存的账户，请检查存储权限后重试。",
+  "callbackUnavailable": "Caelis 无法接收浏览器的登录结果，请重启 Caelis 后重新登录。",
+  "catalogUnavailable": "暂时无法读取账户模型，请检查连接后重试。",
+  "noNewModels": "此账户暂无可新增的模型。",
+  "signInFailed": "请检查 ChatGPT 登录状态后重试。"
 }

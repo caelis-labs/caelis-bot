@@ -55,6 +55,14 @@ func (s *Setup) deviceActive() bool {
 	return s.device != nil && (s.device.State == "pending" || s.device.State == "unknown")
 }
 
+// DeviceLogin projects a challenge only for the originating setup client.
+// Shared model snapshots must never contain a device code.
+func (s *Setup) DeviceLogin(ctx context.Context) *api.SetupLogin {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.deviceViewLocked(ctx)
+}
+
 func (s *Setup) deviceViewLocked(ctx context.Context) *api.SetupLogin {
 	if s.device == nil {
 		return nil

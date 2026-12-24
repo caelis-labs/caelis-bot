@@ -17,7 +17,7 @@ function label(value?:string){
 }
 
 const sources=new Map([
- ['openai','codex'],['openai-codex','codex'],['codex','codex'],
+ ['chatgpt','chatgpt'],['openai','codex'],['openai-codex','codex'],['codex','codex'],
  ['caelis','caelis'],['antigravity','antigravity'],
 ]);
 

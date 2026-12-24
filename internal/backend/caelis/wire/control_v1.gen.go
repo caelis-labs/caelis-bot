@@ -609,6 +609,7 @@ type ConnectConfig struct {
 }
 
 type ConnectModelRequest struct {
+	AuthenticateOnly        *bool          `json:"authenticate_only,omitempty"`
 	Config                  ConnectConfig  `json:"config"`
 	ExpectedControllerEpoch *string        `json:"expected_controller_epoch,omitempty"`
 	ExpectedRevision        *Uint64Decimal `json:"expected_revision,omitempty"`
@@ -902,6 +903,11 @@ const (
 	ErrorKindUnauthorized          ErrorKind = "unauthorized"
 	ErrorKindOperationConflict     ErrorKind = "operation_conflict"
 	ErrorKindStateRevisionConflict ErrorKind = "state_revision_conflict"
+	ErrorKindChatgptCorrupt        ErrorKind = "chatgpt_corrupt"
+	ErrorKindChatgptVersion        ErrorKind = "chatgpt_version"
+	ErrorKindChatgptListener       ErrorKind = "chatgpt_listener"
+	ErrorKindChatgptStorage        ErrorKind = "chatgpt_storage"
+	ErrorKindChatgptPreparation    ErrorKind = "chatgpt_preparation"
 )
 
 type ErrorResponse struct {
@@ -1148,8 +1154,9 @@ type NoticeEnvelope struct {
 type NoticeKind string
 
 const (
-	NoticeKindCompact       NoticeKind = "compact"
-	NoticeKindCompactFailed NoticeKind = "compact_failed"
+	NoticeKindCompact        NoticeKind = "compact"
+	NoticeKindCompactFailed  NoticeKind = "compact_failed"
+	NoticeKindPartialHistory NoticeKind = "partial_history"
 )
 
 type Outcome string

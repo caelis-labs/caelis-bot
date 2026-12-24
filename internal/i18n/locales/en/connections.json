@@ -71,5 +71,13 @@
   "gatewayServerAddress": "This address is accessed from the CaelisBot server.",
   "authObservationUnavailable": "Unable to check sign-in status right now. Check again shortly.",
   "authResultUnconfirmed": "This sign-in is still being reconciled. Do not start another sign-in.",
-  "authCancelled": "Sign-in cancelled."
+  "authCancelled": "Sign-in cancelled.",
+  "retiredAccount": "The old Codex connection has expired. Sign in to ChatGPT in Caelis and choose a model again.",
+  "configurationChanged": "The model list changed. Refresh it and choose again.",
+  "updateRequired": "Update Caelis and try signing in again.",
+  "accountStorage": "Caelis cannot access the saved account. Check storage permissions and try again.",
+  "callbackUnavailable": "Caelis could not receive the browser response. Restart Caelis and sign in again.",
+  "catalogUnavailable": "Could not load account models. Check the connection and try again.",
+  "noNewModels": "There are no more models to add for this account.",
+  "signInFailed": "Check your ChatGPT sign-in and try again."
 }

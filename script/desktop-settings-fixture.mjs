@@ -39,7 +39,8 @@ const setup=(settings)=>{
  selectedModel:optionFor(settings.runtime).model,accountType:'chatgpt',loginPending:login&&deviceStarted,
  login:login&&deviceStarted?{id:'device-fixture',state:'pending',verificationUrl:'https://auth.openai.com/codex/device',userCode:'TEST-CODE'}:undefined};
 };
-let chatRuntime='codex',chatModel={model:'fixture/model',effort:'high',serviceTier:params.has('retiredSpeed')?'retired':''};
+const retiredAccount=params.has('retiredAccount');
+let chatRuntime=retiredAccount?'caelis':'codex',chatModel={model:retiredAccount?'codex/gpt-old':'fixture/model',effort:'high',serviceTier:params.has('retiredSpeed')?'retired':''};
 let workerRuntime='conversation',workerModel={model:'',effort:'',serviceTier:''};
 const remote=['list','pending','unknown','unsent'].includes(params.get('machines'))?[{id:'bot-fixture',name:'Fedora',address:'http://fedora.test:9317',connectionType:'bot',pairingStatus:'approved',state:'ready',checkedAt:Date.now(),issue:''},{id:'bot-pending',name:'Build server',address:'http://build.test:9317',connectionType:'bot',pairingStatus:'pending',state:'authorization',checkedAt:Date.now(),issue:'peer_pairing_pending'},{id:'bot-revoked',name:'Mac Studio',address:'http://studio.test:9317',connectionType:'bot',pairingStatus:'revoked',state:'offline',checkedAt:Date.now(),issue:'peer_authorization_revoked'}]:[];
 if(params.get('machines')==='legacy')remote.push({id:'legacy-fixture',name:'Legacy Fedora',address:'fedora',state:'legacy',issue:'machine_legacy'});

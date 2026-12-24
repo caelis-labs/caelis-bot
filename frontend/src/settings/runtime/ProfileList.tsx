@@ -14,7 +14,7 @@ import './profile-list.css';
 function sourceName(group:RuntimeConnectionGroup){
  if(group.kind==='agent')return group.id==='codex'?'Codex CLI':group.id==='antigravity'?'Antigravity':group.name;
  const brand=providerBrand(group.id);
- const name=brand==='codex'?'ChatGPT':providerNames[brand];
+ const name=providerNames[brand];
  const endpoint=group.id.split('@')[1];
  return !name?group.name:!endpoint||endpoint==='default'?name:name+' · '+endpoint;
 }
@@ -76,9 +76,9 @@ export function ProfileList({config,busy,fresh,add,remove}:Props){
 type Provider=ConnectChoice&{kind:ConnectionKind};
 export function ProviderGrid({choices,open}:{choices:Provider[];open:(p:Provider)=>void}){
  const {t}=useI18n(),[search,setSearch]=useState('');
- const rank=(p:Provider)=>p.custom||p.id==='custom'?100:({codex:0,deepseek:1,grok:3,antigravity:4} as Record<string,number>)[p.id]??10;
+ const rank=(p:Provider)=>p.custom||p.id==='custom'?100:({chatgpt:0,deepseek:1,grok:3,antigravity:4} as Record<string,number>)[p.id]??10;
  const visible=[...choices].sort((a,b)=>rank(a)-rank(b)).map(p=>{
-  const name=p.id==='codex'?(p.kind==='agent'?'Codex CLI':'ChatGPT'):p.id==='antigravity'?'Antigravity':p.id==='custom'?t('runtime.providerCustom'):providerNames[p.id]||p.name;
+  const name=p.id==='antigravity'?'Antigravity':p.id==='custom'?t('runtime.providerCustom'):providerNames[p.id]||p.name;
   return {p,name};
  }).filter(({p,name})=>[name,p.id,p.name].join(' ').toLowerCase().includes(search.trim().toLowerCase()));
  return <div className="profile-list">

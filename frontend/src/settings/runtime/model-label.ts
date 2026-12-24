@@ -3,7 +3,13 @@ import type {ConnectionKind} from './types';
 
 export function providerBrand(route:string){
  const id=route.split('@')[0];
- return id==='openai-codex'?'codex':id==='xai'?'grok':id;
+ return id==='xai'?'grok':id;
+}
+
+// Match only an obsolete direct Caelis selector. An ACP handle and a gateway
+// model such as magpie@local/codex/gpt remain independent choices.
+export function retiredAccount(runtime:string,selector:string){
+ return runtime==='caelis'&&/^(?:provider:)?(?:openai-)?codex(?:@[^/]+)?\//i.test(selector);
 }
 
 // Core already filters provider choices per endpoint. Only reinsert disabled

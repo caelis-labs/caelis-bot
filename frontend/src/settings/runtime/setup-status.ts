@@ -3,13 +3,21 @@ import type {MessageKey} from '../../i18n/catalogs';
 
 export type BotSession = {connection:string;issue?:string}|null|undefined;
 
+function signInStatus(state:SetupState):MessageKey {
+ switch(state.settings?.runtime){
+  case 'caelis':return 'runtime.relogin';
+  case 'antigravity':return 'runtime.antigravitySignedOut';
+  default:return 'runtime.loginCodex';
+ }
+}
+
 export function setupStatusKey(state:SetupState):MessageKey {
  if(state.state==='catalog_pending')return 'runtime.detecting';
  if(!state.installation.installed)return 'runtime.notInstalled';
  if(state.loginPending)return 'runtime.waitingBrowserLogin';
  switch(state.state){
   case 'ready':return 'runtime.setupReady';
-  case 'login':return state.settings?.runtime==='antigravity'?'runtime.antigravitySignedOut':'runtime.loginCodex';
+  case 'login':return signInStatus(state);
   case 'models':return state.settings?.runtime==='antigravity'?'runtime.antigravityEmptyCatalog':'runtime.noModelsConnected';
   case 'service':return 'runtime.notStarted';
   case 'incompatible':return state.settings?.runtime==='antigravity'?'runtime.antigravityCheckFailed':'runtime.incompatibleConnection';
@@ -24,7 +32,7 @@ export function botSessionStatusKey(state:SetupState,session:BotSession,selected
  switch(session.connection){
   case 'ready':return 'runtime.connected';
   case 'connecting':return 'runtime.connecting';
-  case 'login':return 'runtime.loginCodex';
+  case 'login':return signInStatus(state);
   case 'offline':return 'runtime.sessionUnavailable';
   default:return 'runtime.statusUnknown';
  }

@@ -71,13 +71,21 @@ Omit `profile` to use the target's saved Worker choice, including when it follow
 its resident model. For a requested model, find its display name in that target's
 `models` list, then pass the exact returned ID as `profile`. For example,
 Gemini 4 Neon (Antigravity) is one profile. The default listing groups profiles
-by source and can show that an ACP source has not loaded. Read that source
-to load it. Refresh a specific source if its saved list is stale.
+by source and starts discovery. If a source is `catalog_pending` or
+`refreshing`, its list is incomplete. Do not report a missing model as
+unavailable. Read that source once more when needed, without forcing another
+refresh or polling. If still pending, say it is loading. Use a scoped refresh
+for a stale list after a failed observation.
 If a peer cannot query by source, ask the user to update the target Bot.
 When an older caller lists a newer target, the target operator can load an
 ACP source in its model picker before the caller lists that target again. The target Worker confirms
 the selected model and its parameters when it starts. If it rejects a profile,
 check that source or report that the requested model is unavailable.
+
+If an old Caelis Codex account connection has expired, direct the user to
+Connections & Models to sign in to ChatGPT under Caelis and select an offered
+model. Keep Codex Runtime and Codex CLI agents separate. Never initiate sign-in
+as part of model discovery.
 
 Use `sources[].quota` only as an optional snapshot for that environment at
 `observedAt`. Report the shared pool once. For Antigravity it covers Gemini

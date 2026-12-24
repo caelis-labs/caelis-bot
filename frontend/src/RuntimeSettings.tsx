@@ -1,3 +1,4 @@
+import {retiredAccount} from './settings/runtime/model-label';
 import {useCodexInstallation} from './settings/runtime/CodexInstallation';
 import {CodexLogin} from './settings/runtime/CodexLogin';
 import {isWebSurface} from './transport';
@@ -194,6 +195,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
   {onboarding ? <><SetupBack disabled={blocked} onClick={() => setID('')}/>
    {!oauthPage&&<header className={!state || !state.installation.installed ? 'setup-install-heading' : undefined}>
     {(!state || !state.installation.installed) && <span className="setup-install-icon" aria-hidden="true">{id === 'caelis' ? <CubeIcon size={30} weight="duotone"/> : <TerminalIcon size={30} weight="bold"/>}</span>}
+    {state&&retiredAccount(id,state.selectedModel||'')&&['ready','models'].includes(state.state)&&!state.models.some(m=>m.value===state.selectedModel&&!m.noAuth)&&<p role="status" className="settings-note">{t('connections.retiredAccount')}</p>}
     <div><h1>{id==='caelis'&&state?.installation.installed?t(reuseModels?'settings.setupChooseModel':'settings.setupConnectModel'):!state ? t('settings.setupCheckingTitle') : !state.installation.installed ? t('runtime.onboardingPrepareTitle') : state.state==='ready' ? t('settings.setupReadyTitle') : id==='caelis' ? t('runtime.modelConnections') : t('runtime.loginWithChatGPT')}</h1><p className="setup-lead">{t(id==='caelis'&&state?.installation.installed?(reuseModels?'settings.setupChooseModelHint':'settings.setupConnectModelHint'):!state?'settings.setupCheckingHint':!state.installation.installed?(id==='caelis'?'runtime.onboardingInstallCaelisLead':'runtime.onboardingInstallCodexLead'):state.state==='ready'?'settings.setupReadyHint':id==='caelis'?'settings.setupModelsHint':'settings.setupLoginHint')}</p></div>
    </header>}</> : <>
    {id && overview?.hasRuntimeChoice && id !== overview.active && <div className="runtime-selection"><p className="settings-note">{t('runtime.switchAfterInstallNote', { name })}</p><span className="runtime-switch" title={switchHint}><button className="primary" disabled={switchDisabled} onClick={() => setConfirm(request(profile, 'switch'))}>{t('runtime.switchToRuntime', { name })}</button></span></div>}

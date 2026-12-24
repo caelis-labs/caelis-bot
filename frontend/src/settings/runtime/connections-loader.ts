@@ -25,9 +25,17 @@ async function inspectConnection(call:Call, id:RuntimeID,force:boolean):Promise<
  return {profile:state.settings,state,models};
 }
 
-export async function refreshConnection(call:Call, id:RuntimeID, signal:AbortSignal,force=false):Promise<RuntimeView> {
+export async function refreshConnection(call:Call, id:RuntimeID, signal:AbortSignal,force=false,preview?:(view:RuntimeView)=>void):Promise<RuntimeView> {
  const started=performance.now();
- try {return await inspectConnection(call,id,force);}
+ try {
+  const result=await inspectConnection(call,id,force);
+  if(!result.state.catalogRefreshing)return result;
+  signal.throwIfAborted();
+  preview?.(result);
+  // Join the source flight once. No polling and no second forced refresh.
+  const state=await call<SetupState>('InspectSetup',result.profile);
+  return {profile:state.settings,state,models:inspectedModels(state)??[]};
+ }
  catch(error){
   signal.throwIfAborted();
   // A quick read failure gets one recovery attempt. A slow probe has already

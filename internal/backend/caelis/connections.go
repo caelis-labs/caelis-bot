@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,7 @@ type connectionFlow struct {
 	launcher             wire.ACPLauncherChoice
 	install              wire.RuntimeInstallation
 	operation, challenge string
+	signInOperation      string
 	pending              bool
 }
 
@@ -111,10 +113,11 @@ func (f *connectionFlow) result(result wire.CommandResult, err error) bool {
 		f.unknown()
 		return false
 	}
-	if !succeeded(result.Outcome) {
+	if !succeeded(result.Outcome) || f.request.Kind == "account" && result.Outcome != "committed" {
 		r := mutationResult(f.operation, result, nil)
 		f.update(func(v *api.RuntimeFlow) {
 			v.Stage = "failed"
+			v.Reason = f.failureReason(result)
 			if r.Outcome == "unknown" || r.Outcome == "accepted" {
 				v.Stage = "unknown"
 			}
@@ -141,12 +144,12 @@ func (f *connectionFlow) complete() {
 }
 
 // Reconcile only the original native receipt. Missing/accepted/unknown receipts
-// cannot authorize a new connection or prove cancellation. Account connection
-// is one final command; ACP preparation receipts do not mean connected.
+// cannot authorize a new connection or prove cancellation. A committed
+// sign-in permits a read of the account catalog, never a model write.
 // No network under mu.
 func (f *connectionFlow) reconcile(ctx context.Context) {
 	f.mu.Lock()
-	op, unresolved := f.operation, f.view.Stage == "unknown"
+	op, unresolved := f.operation, f.view.Stage == "unknown" && !f.pending
 	f.mu.Unlock()
 	if !unresolved || f.request.Kind != "account" || op == "" || f.client == nil {
 		return
@@ -162,9 +165,22 @@ func (f *connectionFlow) reconcile(ctx context.Context) {
 	}
 	switch result.Outcome {
 	case "committed":
+		if op == f.signInOperation {
+			f.pending = true
+			f.view.Stage = "preparing"
+			f.view.Authorization = nil
+			f.publishLocked()
+			f.mu.Unlock()
+			f.accountModels()
+			f.mu.Lock()
+			f.pending = false
+			f.publishLocked()
+			return
+		}
 		f.view.Stage, f.view.Title, f.view.Message = "complete", "连接已添加", "现在可以为模型选择用途。"
 		f.view.Reason = ""
 	case "rejected", "conflicted":
+		f.view.Reason = f.failureReason(result)
 		f.view.Stage, f.view.Title, f.view.Message = "failed", "连接尚未完成", "请检查连接后重试。"
 	default:
 		return
@@ -201,18 +217,14 @@ func ConnectionCatalog(ctx context.Context, settings api.RuntimeSettings, kind s
 		return out, err
 	}
 	defer c.http.CloseIdleConnections()
+	chatGPT := false
 	if kind == "account" {
 		info, e := initialize(ctx, c)
 		if e != nil {
 			return out, e
 		}
-		available := false
-		for _, cap := range info.Capabilities {
-			if cap == "model-auth-stream-v1" {
-				available = true
-			}
-		}
-		if !available {
+		chatGPT = slices.Contains(info.Capabilities, "chatgpt-sign-in-v1")
+		if !slices.Contains(info.Capabilities, "model-auth-stream-v1") {
 			out.Unavailable = "请更新并重启本机 Caelis，以使用浏览器授权连接。"
 			return out, nil
 		}
@@ -222,6 +234,9 @@ func ConnectionCatalog(ctx context.Context, settings api.RuntimeSettings, kind s
 		return out, err
 	}
 	for _, choice := range candidates {
+		if kind == "account" && (choice.Value == "codex" || choice.Value == "openai-codex" || choice.Value == "chatgpt" && !chatGPT) {
+			continue
+		}
 		if kind == "installed-agent" {
 			id, ok := installedAdapter(choice.Value)
 			if !ok {
@@ -264,6 +279,10 @@ func (s *Connections) Start(ctx context.Context, settings api.RuntimeSettings, i
 		c.http.CloseIdleConnections()
 		return api.RuntimeFlow{}, errors.New("API Key 长度无效")
 	}
+	if input.Kind == "account" {
+		// Never accept a supplied endpoint, secret or model for account sign-in.
+		input = api.RuntimeConnectionInput{Kind: input.Kind, Choice: input.Choice}
+	}
 	secret := input.APIKey
 	input.APIKey = ""
 	flowCtx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
@@ -296,6 +315,8 @@ func (s *Connections) Start(ctx context.Context, settings api.RuntimeSettings, i
 	s.run(f, func() {
 		if input.Kind == "agent" {
 			f.startAgent()
+		} else if input.Kind == "account" && input.Choice == "chatgpt" {
+			f.signInChatGPT()
 		} else if input.Kind == "account" {
 			f.accountModels()
 		} else {
@@ -461,7 +482,7 @@ func (s *Connections) Advance(ctx context.Context, action api.RuntimeFlowAction)
 		if f.request.Kind == "agent" {
 			work = func() { f.connectAgent(action.Input.Model) }
 		} else {
-			work = func() { f.connectProvider(action.Input.Model, "", true) }
+			work = func() { f.connectProvider(action.Input.Model, "", f.request.Choice != "chatgpt") }
 		}
 	default:
 		return view, errors.New("连接步骤已变化，请重新核对")

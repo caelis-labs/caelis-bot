@@ -4,7 +4,7 @@ import type { ConnectionFlow, RuntimeSettingsClient, RuntimeView } from '../type
 // entry point. It performs no network, credential, filesystem or process work.
 export function createPreviewClient(sessionConnection?:string,selected=true,duplicateRoutes=false): RuntimeSettingsClient {
  const models = [
-  { imageInput:null, model:'openai-codex/gpt-6-astra', name:'GPT-6 Astra', description:'OpenAI · 账号连接', default:true, defaultEffort:'high', efforts:['low','medium','high','xhigh'], serviceTiers:[{id:'priority',name:'Fast',description:'优先处理'}] },
+  { imageInput:null, model:'chatgpt/gpt-6-astra', name:'GPT-6 Astra', description:'OpenAI · 账号连接', default:true, defaultEffort:'high', efforts:['low','medium','high','xhigh'], serviceTiers:[{id:'priority',name:'Fast',description:'优先处理'}] },
   { imageInput:null, model:'xiaomi/mimo-v2.6-flash', name:'MiMo V2.6 Flash', description:'小米 · API Key', default:false, defaultEffort:'medium', efforts:['low','medium','high'], serviceTiers:[] },
   { imageInput:null, model:'grok/grok-4.6', name:'Grok 4.6', description:'Grok · 账号连接', default:false, defaultEffort:'high', efforts:['medium','high'], serviceTiers:[] },
  ];
@@ -17,7 +17,7 @@ export function createPreviewClient(sessionConnection?:string,selected=true,dupl
   team:{models,available:true,reason:'',revision:'1',activeSet:'日常开发',roles:[
    ...[['breeze','快速处理轻量任务'],['orbit','规划、实现与验证'],['zenith','深入分析复杂问题'],['guardian','审核需要确认的操作'],['reviewer','检查工作结果']].map(([id,description],i)=>({id,description,modelIds:models.map(m=>m.model),system:i>2,custom:false,inherited:true,selection:i===0?{model:models[1].model,effort:'medium',serviceTier:''}:selection})),
   ],sets:[{name:'日常开发',available:true},{name:'深入研究',available:true},{name:'外部 Agent 协作',available:false,problem:'方案中的外部 Agent 尚未连接'}]},
-  connections:[{id:'openai-codex',name:'OpenAI',kind:'provider',detail:'ChatGPT 账号',models:[{id:models[0].model,name:models[0].name,uses:['Caelis 主模型','orbit','zenith'],unavailable:false}]},{id:'xiaomi',name:'小米',kind:'provider',detail:'API Key',models:[{id:models[1].model,name:models[1].name,uses:['Bot 对话','breeze'],unavailable:false}]},{id:'grok',name:'Grok',kind:'provider',detail:'Grok 账号',models:[{id:models[2].model,name:models[2].name,uses:[],unavailable:false}]}],
+  connections:[{id:'chatgpt',name:'OpenAI',kind:'provider',detail:'ChatGPT 账号',models:[{id:models[0].model,name:models[0].name,uses:['Caelis 主模型','orbit','zenith'],unavailable:false}]},{id:'xiaomi',name:'小米',kind:'provider',detail:'API Key',models:[{id:models[1].model,name:models[1].name,uses:['Bot 对话','breeze'],unavailable:false}]},{id:'grok',name:'Grok',kind:'provider',detail:'Grok 账号',models:[{id:models[2].model,name:models[2].name,uses:[],unavailable:false}]}],
  };
  const sets = new Map(state.team.sets.map(s=>[s.name, structuredClone(state.team.roles)]));
  let serial=0;
@@ -45,7 +45,7 @@ export function createPreviewClient(sessionConnection?:string,selected=true,dupl
    state.team.revision=String(Number(state.team.revision)+1);
   },
   async removeModel(group,model){state.connections=state.connections.map(g=>g.id===group.id?{...g,models:g.models.filter(m=>m.id!==model.id)}:g).filter(g=>g.models.length);},
-  async catalog(kind){return {unavailable:'',choices:kind==='account'?[{id:'openai-codex',name:'GPT / Codex',description:'ChatGPT 账号 · 浏览器授权'},{id:'grok',name:'Grok',description:'Grok 账号 · 支持授权码'}]:kind==='api-key'?[{id:'openai-compatible',name:'OpenAI Compatible',description:'API Key 与自定义服务地址'},{id:'xiaomi',name:'小米',description:'MiMo 系列模型'}]:[
+  async catalog(kind){return {unavailable:'',choices:kind==='account'?[{id:'chatgpt',name:'ChatGPT',description:'ChatGPT 账号 · 浏览器授权'},{id:'grok',name:'Grok',description:'Grok 账号 · 支持授权码'}]:kind==='api-key'?[{id:'openai-compatible',name:'OpenAI Compatible',description:'API Key 与自定义服务地址'},{id:'xiaomi',name:'小米',description:'MiMo 系列模型'}]:[
    {id:'codex',name:'Codex',description:'内置 · 本机 Codex'},
    ...[['grok','Grok'],['kimi','Kimi'],['opencode','OpenCode'],['copilot','GitHub Copilot'],['gemini','Gemini CLI'],['qwen-code','Qwen Code']].map(([id,name])=>({id,name,description:'内置 · ACP Agent'})),
    {id:'custom',name:'自定义 Agent',description:'使用已安装的 ACP 程序',custom:true},
@@ -55,12 +55,15 @@ export function createPreviewClient(sessionConnection?:string,selected=true,dupl
    signal.throwIfAborted();const id=String(++serial);
    if(input.kind==='api-key')return flow(id,'complete',{title:'连接已添加',message:'预览操作已完成，不会保存密钥或连接。'});
    if(input.kind==='agent')return flow(id,'auth-method',{methods});
-   accounts.set(id,input.choice); return flow(id,'models',{title:'选择账号模型',models:models.filter(m=>m.model.startsWith(input.choice+'/')).map(m=>({id:m.model,name:m.name,description:m.description}))});
+   accounts.set(id,input.choice);
+   if(input.choice==='chatgpt')return flow(id,'authorization',{authorization:{url:'https://example.invalid/auth',canSubmit:false}});
+   return flow(id,'models',{title:'选择账号模型',models:models.filter(m=>m.model.startsWith(input.choice+'/')).map(m=>({id:m.model,name:m.name,description:m.description}))});
   },
   async advanceConnection(current,action,_input,signal){
    signal.throwIfAborted();
    if(action==='authenticate')return flow(current.id,'authorization',{title:'浏览器授权',authorization:{url:'https://example.invalid/agent-auth',canSubmit:false}});
-   if(action==='connect' && accounts.has(current.id)) return flow(current.id,'authorization',{title:'完成浏览器授权',authorization:{url:'https://example.invalid/oauth-preview',inputLabel:accounts.get(current.id)==='grok'?'授权码或回调地址':undefined,userCode:accounts.get(current.id)==='openai-codex'?'CAEL-1234':undefined,expiresAt:new Date(Date.now()+300000).toISOString(),canSubmit:true}});
+   if(action==='refresh'&&accounts.get(current.id)==='chatgpt')return flow(current.id,'models',{models:[{id:'gpt-example',name:'GPT Example',description:''}]});
+   if(action==='connect' && accounts.get(current.id)==='grok') return flow(current.id,'authorization',{title:'完成浏览器授权',authorization:{url:'https://example.invalid/oauth-preview',inputLabel:accounts.get(current.id)==='grok'?'授权码或回调地址':undefined,expiresAt:new Date(Date.now()+300000).toISOString(),canSubmit:true}});
    if(action==='submit-code' || action==='refresh' && current.stage==='authorization' && accounts.has(current.id))return flow(current.id,'complete',{title:'连接已添加'});
    if(action==='connect')return flow(current.id,'complete',{title:'连接已添加',message:'预览操作已完成，不会修改本机配置。'});
    return modelStage(current.id);

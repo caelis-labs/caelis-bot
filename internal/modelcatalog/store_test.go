@@ -5,6 +5,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -90,4 +91,96 @@ func TestRefreshCoalescesAndFencesOlderAccountResults(t *testing.T) {
 	if state, err := store.Read(t.Context(), "second-acp", "first"); err != nil || state.Value != "" {
 		t.Fatal("old account became visible", state, err)
 	}
+}
+
+func TestDemandRefreshBackoffAndClose(t *testing.T) {
+	for _, persistent := range []bool{true, false} {
+		store := Memory[string]()
+		if persistent {
+			var err error
+			store, err = Open[string](filepath.Join(t.TempDir(), "observations.sqlite"))
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		now := time.Unix(1700000000, 0)
+		store.now = func() time.Time { return now }
+		calls := 0
+		read := func() Snapshot[string] {
+			t.Helper()
+			waitRefresh(t, store.Refresh("source", "A", false, time.Second, func(context.Context) (string, error) {
+				calls++
+				switch calls {
+				case 1:
+					return "first", nil
+				case 2:
+					return "", errors.New("offline")
+				case 3:
+					return "recovered", nil
+				default:
+					return "", ErrUnavailable
+				}
+			}))
+			state, err := store.Read(t.Context(), "source", "A")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return state
+		}
+		if read().Value != "first" || read().Value != "first" || calls != 1 {
+			t.Fatal("cold/hot", calls)
+		}
+		now = now.Add(FreshFor)
+		if got := read(); got.Value != "first" || !got.Failed || calls != 2 {
+			t.Fatal("failure lost snapshot", got, calls)
+		}
+		now = now.Add(RetryAfter - time.Millisecond)
+		if !read().Failed || calls != 2 {
+			t.Fatal("backoff", calls)
+		}
+		now = now.Add(time.Millisecond)
+		if got := read(); got.Value != "recovered" || got.Failed || calls != 3 {
+			t.Fatal("recovery", got, calls)
+		}
+		now = now.Add(FreshFor)
+		if got := read(); got.Value != "" || !got.Observed.IsZero() {
+			t.Fatal("signed out", got)
+		}
+		entered := make(chan struct{})
+		done := store.Refresh("source", "B", false, time.Minute, func(ctx context.Context) (string, error) { close(entered); <-ctx.Done(); return "late", nil })
+		<-entered
+		if err := store.Close(); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-done:
+		default:
+			t.Fatal("close did not drain discovery")
+		}
+	}
+}
+
+func TestIdleExpirationDoesNotWakeDiscovery(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		store := Memory[string]()
+		defer store.Close()
+		calls := 0
+		read := func() {
+			<-store.Refresh("source", "account", false, time.Second, func(context.Context) (string, error) {
+				calls++
+				return "catalog", nil
+			})
+		}
+		read()
+		time.Sleep(24 * time.Hour) // Virtual time, including every expiry boundary.
+		synctest.Wait()
+		if calls != 1 {
+			t.Fatal("idle observations", calls)
+		}
+		read()
+		read()
+		if calls != 2 {
+			t.Fatal("demand observations", calls)
+		}
+	})
 }
