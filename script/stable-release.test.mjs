@@ -280,6 +280,9 @@ test('only the protected workflow coordinates stable visibility and R2 after sta
     assert.match(get(name), /workflow_dispatch:/);
     assert.match(get(name), /needs\.publish\.outputs\.public == 'true'/);
   }
+  assert.match(stable, /validate_only: \$\{\{ inputs\.promote_tag != '' \}\}/);
+  assert.match(stable, /needs\.source\.outputs\.sha != '' &&\s+needs\.dmg\.outputs\.validated_sha == needs\.source\.outputs\.sha &&/);
+  assert.match(stable, /inputs\.promote_tag != '' && needs\.dmg\.result == 'success' && needs\.linux\.result == 'skipped'/);
   assert.match(stable, /publish_updates: true/);
   assert.match(stable, /if: inputs\.promote_tag == ''[\s\S]*?run: node script\/stable-release\.mjs promote/);
   assert.match(stable, /name: Verify existing artifacts and publish the recovered draft\n        if: inputs\.promote_tag != ''[\s\S]*?run: node script\/stable-release\.mjs recover/);

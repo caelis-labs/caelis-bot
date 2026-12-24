@@ -1,0 +1,156 @@
+name: macOS native
+on:
+  pull_request:
+    paths:
+      - 'internal/**/*_darwin*'
+      - 'cmd/**/*_darwin*'
+      - '*_darwin.go'
+      - 'internal/backend/caelis/runtime_compatible_upgrade_test.go'
+      - 'internal/**/*.m'
+      - 'internal/**/*.h'
+      - 'internal/**/*.mm'
+      - 'cmd/**/*.m'
+      - 'cmd/**/*.h'
+      - 'internal/desktop/shortcut*'
+      - 'internal/desktop/hotkey*'
+      - 'internal/desktop/capture*'
+      - 'internal/desktop/permission_capture*'
+      - 'internal/desktop/worker_window_native.go'
+      - 'internal/backend/codex/socket.go'
+      - 'internal/backend/codex/recovery.go'
+      - 'internal/backend/codex/recovered_owner_unix.go'
+      - 'internal/sshtransport/**'
+      - 'internal/testsupport/sshd/**'
+      - 'internal/machines/ssh*'
+      - 'internal/backend/ssh*'
+      - 'internal/backend/api/ssh*'
+      - '!internal/**/*_windows*.go'
+      - '!internal/**/*_linux*.go'
+      - 'resources/macos/**'
+      - 'script/ci-macos-native.sh'
+      - 'script/check-native-go.mjs'
+      - 'script/env.sh'
+      - 'script/build-config.test.mjs'
+      - 'script/build.sh'
+      - 'script/build_and_run.sh'
+      - 'script/app-identity.sh'
+      - 'script/development-signing.sh'
+      - 'script/sign*'
+      - 'script/verify-signature.sh'
+      - 'script/verify-native-dependencies.sh'
+      - 'script/telegram-keychain.test.mjs'
+      - 'script/*.m'
+      - 'script/*-native-test.sh'
+      - 'script/hotkey-native*'
+      - 'script/capture-native*'
+      - 'script/ssh-auth-fixture/**'
+      - 'script/ci-worker-report.sh'
+      - 'script/build-worker-report-bot.mjs'
+      - 'script/worker-report-resident.mjs'
+      - 'script/package.sh'
+      - 'script/dmg-*'
+      - 'script/notarize.sh'
+      - 'script/sparkle.sh'
+      - 'script/prepare-appcast.sh'
+      - 'script/configure-updates.mjs'
+      - 'script/updater-feed-test.sh'
+      - '.github/workflows/macos-native.yml'
+      - '.github/workflows/release.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'internal/**/*_darwin*'
+      - 'cmd/**/*_darwin*'
+      - '*_darwin.go'
+      - 'internal/backend/caelis/runtime_compatible_upgrade_test.go'
+      - 'internal/**/*.m'
+      - 'internal/**/*.h'
+      - 'internal/**/*.mm'
+      - 'cmd/**/*.m'
+      - 'cmd/**/*.h'
+      - 'internal/desktop/shortcut*'
+      - 'internal/desktop/hotkey*'
+      - 'internal/desktop/capture*'
+      - 'internal/desktop/permission_capture*'
+      - 'internal/desktop/worker_window_native.go'
+      - 'internal/backend/codex/socket.go'
+      - 'internal/backend/codex/recovery.go'
+      - 'internal/backend/codex/recovered_owner_unix.go'
+      - 'internal/sshtransport/**'
+      - 'internal/testsupport/sshd/**'
+      - 'internal/machines/ssh*'
+      - 'internal/backend/ssh*'
+      - 'internal/backend/api/ssh*'
+      - '!internal/**/*_windows*.go'
+      - '!internal/**/*_linux*.go'
+      - 'resources/macos/**'
+      - 'script/ci-macos-native.sh'
+      - 'script/check-native-go.mjs'
+      - 'script/env.sh'
+      - 'script/build-config.test.mjs'
+      - 'script/build.sh'
+      - 'script/build_and_run.sh'
+      - 'script/app-identity.sh'
+      - 'script/development-signing.sh'
+      - 'script/sign*'
+      - 'script/verify-signature.sh'
+      - 'script/verify-native-dependencies.sh'
+      - 'script/telegram-keychain.test.mjs'
+      - 'script/*.m'
+      - 'script/*-native-test.sh'
+      - 'script/hotkey-native*'
+      - 'script/capture-native*'
+      - 'script/ssh-auth-fixture/**'
+      - 'script/ci-worker-report.sh'
+      - 'script/build-worker-report-bot.mjs'
+      - 'script/worker-report-resident.mjs'
+      - 'script/package.sh'
+      - 'script/dmg-*'
+      - 'script/notarize.sh'
+      - 'script/sparkle.sh'
+      - 'script/prepare-appcast.sh'
+      - 'script/configure-updates.mjs'
+      - 'script/updater-feed-test.sh'
+      - '.github/workflows/macos-native.yml'
+      - '.github/workflows/release.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos-native-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  native:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    env:
+      BOT_BUILD_CHANNEL: development
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: |
+            go.sum
+            script/env.sh
+      - name: Run native macOS contracts
+        run: bash script/ci-macos-native.sh
+      - name: Verify Worker reports in an isolated native Codex resident
+        timeout-minutes: 5
+        run: bash script/ci-worker-report.sh
+      - run: make check-updater
+      - name: Preserve synthetic Worker delivery evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: worker-report-resident-${{ runner.os }}-${{ github.sha }}
+          path: .cache/worker-report-resident/
+          if-no-files-found: ignore
+          retention-days: 7

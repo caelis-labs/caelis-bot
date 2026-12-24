@@ -40,7 +40,7 @@ jobs:
           node --test script/ci-scope.test.mjs script/release-version.test.mjs script/caelis-runtime-pin.test.mjs
           node script/check-public-tree.mjs
       - name: Check portable development identity selection
-        if: contains(fromJSON(steps.scope.outputs.checks), 'identity') && !contains(fromJSON(steps.scope.outputs.checks), 'macos-signing')
+        if: contains(fromJSON(steps.scope.outputs.checks), 'identity')
         run: node --test script/signing.test.mjs
       - name: Validate runtime and protocol changes without a Go suite
         if: contains(fromJSON(steps.scope.outputs.checks), 'linux-runtime') && !contains(fromJSON(steps.scope.outputs.checks), 'go')
@@ -55,73 +55,6 @@ jobs:
       - name: Exercise release and recovery contracts without publishing
         if: contains(fromJSON(steps.scope.outputs.checks), 'release-fixtures')
         run: bash script/check-release-fixtures.sh
-  macos-product:
-    needs: scope
-    if: contains(fromJSON(needs.scope.outputs.checks), 'macos')
-    runs-on: macos-latest
-    timeout-minutes: 30
-    env:
-      BOT_BUILD_CHANNEL: development
-      GOWORK: "off"
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-go') || contains(fromJSON(needs.scope.outputs.checks), 'macos-worker') || contains(fromJSON(needs.scope.outputs.checks), 'ssh')
-        with:
-          go-version-file: go.mod
-          cache: true
-          cache-dependency-path: |
-            go.sum
-            script/env.sh
-      - name: Verify Apple Silicon and the active SDK
-        run: |
-          test "$(uname -m)" = arm64
-          xcrun --sdk macosx --show-sdk-version
-          clang --version
-      - name: Check deployment target propagation
-        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-config')
-        run: node --test --test-name-pattern='^macOS cgo flags' script/build-config.test.mjs
-      - name: Check AppKit and Darwin Go adapters
-        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-go')
-        run: |
-          source script/env.sh
-          test "$(go env GOOS GOARCH CGO_ENABLED | xargs)" = "darwin arm64 1"
-          node script/check-native-go.mjs
-      - name: Check Keychain queries without accessing real credentials
-        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-keychain')
-        run: node --test script/telegram-keychain.test.mjs
-      - name: Exercise signing and native dependency guards
-        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-signing')
-        run: node --test script/signing.test.mjs
-      - name: Exercise Carbon registration and release
-        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-hotkey')
-        run: bash script/hotkey-native-test.sh
-      - name: Exercise native capture with synthetic content
-        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-capture')
-        run: bash script/capture-native-test.sh --fixture-only
-      - name: Verify Worker reports in an isolated native Codex resident
-        if: contains(fromJSON(needs.scope.outputs.checks), 'macos-worker')
-        timeout-minutes: 5
-        run: bash script/ci-worker-report.sh
-      - name: Preserve synthetic Worker delivery evidence
-        if: always() && contains(fromJSON(needs.scope.outputs.checks), 'macos-worker')
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: worker-report-resident-${{ runner.os }}-${{ github.sha }}
-          path: .cache/worker-report-resident/
-          if-no-files-found: ignore
-          retention-days: 7
-      - name: Exercise isolated native SSH recovery and ownership
-        if: contains(fromJSON(needs.scope.outputs.checks), 'ssh')
-        run: |
-          test -x /usr/sbin/sshd
-          make test-ssh-auth
-          CAELIS_BOT_TEST_SSHD=1 go test -race -count=1 ./internal/machines -run 'TestNativeSSHReconnect|TestNativeDeletedSSHCapacity'
   shared-product:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.checks), 'shared')
@@ -175,6 +108,9 @@ jobs:
           else
             bash script/check.sh frontend
           fi
+      - name: Compile Darwin arm64 pure Go against the frontend bundle
+        if: contains(fromJSON(needs.scope.outputs.checks), 'go')
+        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build ./...
   shared-race:
     needs: scope
     if: contains(fromJSON(needs.scope.outputs.checks), 'go')
@@ -250,7 +186,7 @@ jobs:
   # Keep the existing required check name. Failed/cancelled/missing jobs must
   # fail this gate. The selection defines which jobs may be skipped.
   product:
-    needs: [scope, shared-product, shared-race, linux-upgrade, macos-product, windows-product]
+    needs: [scope, shared-product, shared-race, linux-upgrade, windows-product]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -274,6 +210,5 @@ jobs:
           CI_SHARED_RESULT: ${{ needs.shared-product.result }}
           CI_SHARED_RACE_RESULT: ${{ needs.shared-race.result }}
           CI_LINUX_UPGRADE_RESULT: ${{ needs.linux-upgrade.result }}
-          CI_MACOS_RESULT: ${{ needs.macos-product.result }}
           CI_WINDOWS_RESULT: ${{ needs.windows-product.result }}
         run: node script/ci-scope.mjs --gate

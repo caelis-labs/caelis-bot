@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
 import {copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
-import {join, resolve} from 'node:path';
+import {join, matchesGlob, resolve} from 'node:path';
 import {classifyChanges, requireResults} from './ci-scope.mjs';
 
 function metadata(version = '0.6.0') {
@@ -38,7 +38,7 @@ test('the version fast path compares real dependency and manifest content', () =
     data => {data['package.json'].version = 'not-semver';},
   ]) {
     const {checks} = scope(files, modify);
-    for (const job of ['shared', 'macos', 'windows', 'linux-upgrade']) assert.ok(checks.includes(job));
+    for (const job of ['shared', 'windows', 'linux-upgrade']) assert.ok(checks.includes(job));
   }
   assert.ok(scope([...files, 'internal/bot/bot.go']).checks.includes('go'));
   for (const read of [() => {throw new Error('missing');}, () => '{broken']) {
@@ -53,36 +53,36 @@ test('scoped checks compose without coupling unrelated platform fixtures', () =>
     [['script/windows-task-order.test.mjs'], ['frontend', 'shared']],
     [['frontend/public/models/example.glb'], ['art', 'frontend', 'shared']],
     [['script/asset-pack-link.test.mjs'], ['art', 'frontend', 'shared', 'windows']],
-    [['internal/telegram/proxy_darwin.go'], ['macos', 'macos-go']],
+    [['internal/telegram/proxy_darwin.go'], ['go', 'shared']],
     [['script/development-signing.sh', 'script/app-identity.sh'], ['identity']],
-    [['internal/backend/codex/socket.go'], ['go', 'macos', 'macos-go', 'macos-worker', 'shared', 'windows']],
-    [['script/telegram-keychain.test.mjs'], ['macos', 'macos-keychain']],
-    [['internal/weixin/secret_darwin.m'], ['macos', 'macos-go', 'macos-keychain']],
-    [['script/hotkey-native-registry_darwin.h'], ['macos', 'macos-hotkey']],
-    [['internal/desktop/hotkey_darwin.m'], ['macos', 'macos-go', 'macos-hotkey']],
-    [['script/capture-native-test.m'], ['macos', 'macos-capture']],
-    [['script/build.sh', 'script/signing.test.mjs'], ['macos', 'macos-signing', 'release-fixtures']],
-    [['script/build-worker-report-bot.mjs'], ['macos', 'macos-worker', 'shared', 'worker']],
-    [['script/ssh-auth-fixture/go.mod'], ['macos', 'ssh']],
+    [['internal/backend/codex/socket.go'], ['go', 'shared', 'windows', 'worker']],
+    [['script/telegram-keychain.test.mjs'], []],
+    [['internal/weixin/secret_darwin.m'], ['go', 'shared']],
+    [['script/hotkey-native-registry_darwin.h'], []],
+    [['internal/desktop/hotkey_darwin.m'], ['go', 'shared']],
+    [['script/capture-native-test.m'], []],
+    [['script/build.sh', 'script/signing.test.mjs'], ['identity', 'release-fixtures']],
+    [['script/build-worker-report-bot.mjs'], ['shared', 'worker']],
+    [['script/ssh-auth-fixture/go.mod'], []],
     [['internal/desktop/runtime_windows.go', 'cmd/caelis-terminal/main_windows.go'], ['windows']],
     [['script/package-nsis-windows.ps1', 'script/package.sh'], ['release-fixtures']],
     [['internal/backend/codex/owned_tools_linux_test.go'], ['go', 'shared']],
     [['internal/websurface/routes.go'], ['frontend', 'go', 'shared', 'worker']],
-    [['internal/managedupdate/manager.go'], ['go', 'linux-upgrade', 'macos', 'macos-go', 'shared', 'windows']],
+    [['internal/managedupdate/manager.go'], ['go', 'linux-upgrade', 'shared', 'windows']],
     [['script/prepare-linux-qa.mjs'], ['linux-upgrade', 'release-fixtures']],
     [['resources/caelis-runtime/release.json'], ['linux-runtime', 'shared', 'windows', 'windows-host']],
     [['.github/workflows/windows-preview.yml'], ['release-fixtures', 'workflow']],
     [['release-please-config.json', 'script/update.test.mjs'], ['release-fixtures']],
     [['internal/botskills/skills/bot-core/SKILL.md', 'internal/botworkspace/personal-agent.md'],
-      ['frontend', 'go', 'macos', 'macos-go', 'shared', 'windows', 'windows-host', 'worker']],
-    [['internal/backend/codex/transport.go'], ['go', 'macos', 'macos-go', 'shared', 'windows', 'worker']],
-    [['internal/backend/codex/process_darwin.go'], ['macos', 'macos-go', 'macos-worker']],
-    [['internal/machines/ssh.go'], ['go', 'macos', 'macos-go', 'shared', 'ssh', 'windows']],
-    [['internal/backend/ssh.go'], ['go', 'macos', 'macos-go', 'shared', 'ssh', 'windows', 'windows-host', 'worker']],
+      ['frontend', 'go', 'shared', 'windows', 'windows-host', 'worker']],
+    [['internal/backend/codex/transport.go'], ['go', 'shared', 'windows', 'worker']],
+    [['internal/backend/codex/process_darwin.go'], ['go', 'shared']],
+    [['internal/machines/ssh.go'], ['go', 'shared', 'windows']],
+    [['internal/backend/ssh.go'], ['go', 'shared', 'windows', 'windows-host', 'worker']],
     [['frontend/src/WindowsCapture.tsx', 'internal/desktop/capture.go', 'internal/desktop/capture_darwin.m',
       'internal/desktop/capture_windows_test.go', 'script/capture-editor.test.mjs', 'script/capture-native-test.m',
       'internal/desktop/task_dock_darwin.h', 'internal/i18n/locales/en/settings.json'],
-      ['frontend', 'go', 'macos', 'macos-capture', 'macos-go', 'shared', 'windows']],
+      ['frontend', 'go', 'shared', 'windows']],
   ]) {
     for (const order of [paths, paths.toReversed()]) {
       assert.deepEqual(scope([...order, 'docs/release.md']).checks, expected, paths.join(', '));
@@ -101,7 +101,7 @@ test('only changes confined to the external smoke test names can narrow a Makefi
     'internal/backend/codex/subscription.go', 'internal/botskills/skills/bot-core/references/tasks.md',
     'resources/caelis-runtime/release.json', 'protocol/caelis/openapi.json', 'frontend/src/RuntimeSettings.tsx'];
   assert.deepEqual(classifyChanges(paths, () => base, () => head).checks,
-    ['frontend', 'go', 'linux-runtime', 'macos', 'macos-go', 'shared', 'windows', 'windows-host', 'worker']);
+    ['frontend', 'go', 'linux-runtime', 'shared', 'windows', 'windows-host', 'worker']);
   for (const changed of [head + '\ncheck-extra:\n', head.replace('test-ssh-auth:', 'disabled:'),
     head.replace('TestNewCase', '$(RUN)'), head.replace('-timeout 480s', '-timeout 1s'), '']) {
     assert.deepEqual(classifyChanges(paths, () => base, () => changed), scope([]));
@@ -109,42 +109,31 @@ test('only changes confined to the external smoke test names can narrow a Makefi
   assert.deepEqual(classifyChanges(paths, () => base, () => {throw Error('deleted');}), scope([]));
 });
 
-test('native fixture sources and deployment inputs retain their consumers', () => {
+test('Windows Host and Linux upgrade inputs retain their consumers', () => {
   const native = [
-    ['macos-hotkey', ['script/hotkey-native-test.sh', 'script/hotkey-native-test.m', 'script/hotkey-native-registry_darwin.h',
-      'internal/desktop/hotkey_darwin.m', 'internal/desktop/hotkey_darwin.h', 'internal/desktop/shortcut.go']],
-    ['macos-capture', ['script/capture-native-test.sh', 'script/capture-native-test.m',
-      ...['capture', 'capture_image', 'permission_capture'].flatMap(name => ['m', 'h'].map(ext => 'internal/desktop/' + name + '_darwin.' + ext))]],
-    ['macos-keychain', ['internal/telegram/secret_darwin.m', 'internal/weixin/secret_darwin.m', 'script/telegram-keychain.test.mjs']],
-    ['macos-signing', ['script/verify-signature.sh', 'script/verify-native-dependencies.sh', 'script/sign-release.sh']],
-    ['ssh', ['internal/testsupport/sshd/fixture.go', 'internal/sshtransport/process_unix.go', 'internal/backend/api/ssh.go']],
     ['windows-host', ['script/windows-workspace.ps1', 'internal/backend/caelis/idle_conversation_integration_test.go', 'internal/localstate/private_windows.go']],
     ['linux-upgrade', ['internal/headless/run.go', 'internal/websurface/managed_updates.go', 'internal/app/update_runtime.go', 'script/build-managed-headless.sh']],
   ];
   for (const [check, inputs] of native) {
     for (const path of inputs) assert.ok(scope([path]).checks.includes(check), path);
   }
-  for (const path of ['resources/macos/Info.plist', 'script/env.sh', 'go.mod']) {
-    for (const check of scope([]).checks.filter(c => c.startsWith('macos-'))) assert.ok(scope([path]).checks.includes(check));
-  }
 });
 
 test('the required gate rejects failed, missing, cancelled and unexpectedly skipped jobs', () => {
-  const jobs = ['shared', 'go', 'linux-upgrade', 'macos', 'windows'];
-  const all = {shared:'success', go:'success', 'linux-upgrade':'success', macos:'success', windows:'success'};
+  const jobs = ['shared', 'go', 'linux-upgrade', 'windows'];
+  const all = {shared:'success', go:'success', 'linux-upgrade':'success', windows:'success'};
   const selection = scope([]).checks;
   requireResults(selection, 'success', all);
-  requireResults(['macos', 'macos-go'], 'success', {...all, shared:'skipped', go:'skipped', 'linux-upgrade':'skipped', windows:'skipped'});
   requireResults([], 'success', Object.fromEntries(jobs.map(job => [job, 'skipped'])));
   for (const status of ['failure', 'cancelled', '', 'skipped']) {
     assert.throws(() => requireResults(selection, status, all));
     for (const job of jobs) assert.throws(() => requireResults(selection, 'success', {...all, [job]: status}));
   }
-  assert.throws(() => requireResults(selection, 'success', {shared:'success', go:'success', macos:'success', windows:'success'}));
+  assert.throws(() => requireResults(selection, 'success', {shared:'success', go:'success', windows:'success'}));
   assert.throws(() => requireResults(selection, 'success', {...all, preview:'success'}));
   assert.throws(() => requireResults([], 'success', all));
-  assert.throws(() => requireResults(jobs, 'success', all), /Empty CI job/);
-  for (const missingParent of ['macos-hotkey', 'macos-worker', 'ssh', 'windows-host', 'worker', 'frontend', 'linux-runtime', 'art']) {
+  assert.throws(() => requireResults(['shared'], 'success', {...all, go:'skipped', 'linux-upgrade':'skipped', windows:'skipped'}), /Empty CI job/);
+  for (const missingParent of ['macos', 'macos-go', 'ssh', 'windows-host', 'worker', 'frontend', 'linux-runtime', 'art']) {
     assert.throws(() => requireResults([missingParent], 'success', Object.fromEntries(jobs.map(job => [job, 'skipped']))));
   }
   for (const bad of [null, ['unknown'], ['shared', 'shared']]) {
@@ -193,37 +182,65 @@ test('the CLI includes deleted paths and both sides of a rename', t => {
     cwd, env: {...process.env, CI_BASE_SHA: sha, GITHUB_OUTPUT: output},
   });
   run(base);
-  assert.equal(readFileSync(output, 'utf8'), 'kind=scoped\nchecks=["macos","macos-capture","macos-go","macos-hotkey","windows"]\n');
+  assert.equal(readFileSync(output, 'utf8'), 'kind=scoped\nchecks=["go","shared","windows"]\n');
   writeFileSync(output, '');
   run('');
   assert.equal(readFileSync(output, 'utf8'), 'kind=full\nchecks=' + JSON.stringify(scope([]).checks) + '\n');
 });
 
-test('tracked platform files retain their native Go check', () => {
+test('tracked platform files retain their required Go check', () => {
   const paths = execFileSync('git', ['ls-files', '-z', 'internal', 'cmd'], {encoding: 'utf8'}).split('\0');
-  for (const [pattern, check] of [[/_darwin(?:_test)?\.(go|m|h)$/, 'macos-go'], [/_windows(?:_(?:live_)?test)?\.go$/, 'windows']]) {
+  for (const [pattern, check] of [[/_darwin(?:_test)?\.(go|m|h)$/, 'go'], [/_windows(?:_(?:live_)?test)?\.go$/, 'windows']]) {
     const platform = paths.filter(path => pattern.test(path));
     assert.ok(platform.length > 0);
     for (const path of platform) assert.ok(scope([path]).checks.includes(check), path);
   }
 });
 
-test('workflow gates each native command and keeps the portable Worker on Linux', () => {
+test('native PR and main filters match direct inputs, independent of the portable fallback', () => {
+  const yaml = readFileSync('.github/workflows/macos-native.yml', 'utf8').replaceAll('\r\n', '\n');
+  assert.match(yaml, /on:\n  pull_request:\n    paths:/);
+  assert.match(yaml, /  push:\n    branches: \[main\]\n    paths:/);
+  assert.match(yaml, /  workflow_dispatch:\n/);
+  assert.match(yaml, /group: macos-native-\$\{\{ github.ref \}\}\n  cancel-in-progress: true/);
+  const filters = yaml.split('    paths:\n').slice(1).map(block =>
+    [...block.split(/\n  \w/)[0].matchAll(/^      - '([^']+)'$/gm)].map(match => match[1]));
+  assert.equal(filters.length, 2);
+  assert.deepEqual(filters[0], filters[1]);
+  const native = path => filters[0].reduce((selected, pattern) =>
+    matchesGlob(path, pattern.replace(/^!/, '')) ? !pattern.startsWith('!') : selected, false);
+  const tracked = execFileSync('git', ['ls-files', '-z', 'internal', 'cmd'], {encoding:'utf8'}).split('\0');
+  for (const path of [...tracked.filter(path => /_darwin|\.(m|h)$/.test(path)),
+    'internal/backend/caelis/runtime_compatible_upgrade_test.go', 'internal/desktop/shortcut.go', 'internal/sshtransport/process_unix.go', 'internal/backend/codex/socket.go',
+    'resources/macos/Info.plist', 'script/ci-macos-native.sh', 'script/hotkey-native-test.sh',
+    'script/capture-native-test.m', 'script/telegram-keychain.test.mjs', 'script/verify-signature.sh',
+    'script/ci-worker-report.sh', 'script/ssh-auth-fixture/go.mod', '.github/workflows/release.yml',
+    '.github/workflows/macos-native.yml']) assert.ok(native(path), path);
+  for (const path of ['Makefile', 'main.go', 'go.mod', 'go.sum', 'internal/app/app.go', 'internal/tasks/task.go',
+    'internal/backend/codex/subscription.go', 'frontend/src/RuntimeSettings.tsx', 'resources/caelis-runtime/release.json',
+    'internal/desktop/capture_windows.go', 'internal/unknown/new.go', '.github/workflows/ci.yml', 'docs/release.md', 'docs/example_darwin.md']) {
+    assert.equal(native(path), false, path);
+  }
+  assert.match(yaml, /runs-on: macos-latest/);
+  assert.doesNotMatch(yaml, /continue-on-error|secrets\.|needs:/);
+  assert.match(yaml, /run: bash script\/ci-macos-native.sh[\s\S]*run: bash script\/ci-worker-report.sh/);
+  assert.match(yaml, /run: make check-updater/);
+  const driver = readFileSync('script/ci-macos-native.sh', 'utf8');
+  for (const command of ['set -euo pipefail', 'darwin arm64 1', 'xcrun --sdk macosx', 'macOS cgo flags',
+    'node script/check-native-go.mjs', 'script/telegram-keychain.test.mjs', 'script/signing.test.mjs',
+    'bash script/hotkey-native-test.sh', 'bash script/capture-native-test.sh --fixture-only',
+    'make test-ssh-auth', 'CAELIS_BOT_TEST_SSHD=1 go test -race -count=1 ./internal/machines']) {
+    assert.ok(driver.includes(command), command);
+  }
+});
+
+test('workflow gates the Darwin cross-build and keeps the portable Worker on Linux', () => {
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8').replaceAll('\r\n', '\n');
-  const mac = workflow.split('\n  macos-product:')[1].split('\n  shared-product:')[0];
   const linux = workflow.split('\n  shared-product:')[1].split('\n  shared-race:')[0];
-  assert.match(mac, /runs-on: macos-latest\n/);
-  assert.match(mac, /darwin arm64 1/);
-  assert.match(mac, /xcrun --sdk macosx/);
+  assert.doesNotMatch(workflow, /macos|CI_MACOS/i);
+  assert.match(linux, /if: .*'go'\)\n        run: GOOS=darwin GOARCH=arm64 CGO_ENABLED=0 go build \.\/\.\.\./);
   assert.doesNotMatch(workflow, /continue-on-error:/);
   for (const [job, plan, command] of [
-    [mac, 'macos-go', 'node script/check-native-go.mjs'],
-    [mac, 'macos-hotkey', 'bash script/hotkey-native-test.sh'],
-    [mac, 'macos-keychain', 'node --test script/telegram-keychain.test.mjs'],
-    [mac, 'macos-signing', 'node --test script/signing.test.mjs'],
-    [mac, 'macos-capture', 'bash script/capture-native-test.sh --fixture-only'],
-    [mac, 'macos-worker', 'bash script/ci-worker-report.sh'],
-    [mac, 'ssh', 'make test-ssh-auth'],
     [linux, 'worker', 'bash script/ci-worker-report.sh'],
     [linux, 'linux-runtime', 'stage-headless'],
   ]) {
@@ -275,12 +292,11 @@ test('PR workflow has only scoped product jobs; publishing owns package creation
   const workflow = readFileSync('.github/workflows/ci.yml', 'utf8').replaceAll('\r\n', '\n');
   assert.doesNotMatch(workflow, /^  (?:macos|windows)-preview:/m);
   assert.doesNotMatch(workflow, /inputs\.preview|windowsPreview|CI_PREVIEW/);
-  assert.match(workflow, /needs: \[scope, shared-product, shared-race, linux-upgrade, macos-product, windows-product\][\s\S]*?if: always\(\)/);
+  assert.match(workflow, /needs: \[scope, shared-product, shared-race, linux-upgrade, windows-product\][\s\S]*?if: always\(\)/);
   for (const [job, check] of [
     ['shared-product', 'shared'],
     ['shared-race', 'go'],
     ['linux-upgrade', 'linux-upgrade'],
-    ['macos-product', 'macos'],
     ['windows-product', 'windows'],
   ]) {
     assert.ok(workflow.includes(`  ${job}:\n    needs: scope\n    if: contains(fromJSON(needs.scope.outputs.checks), '${check}')`), `missing gated job ${job}`);
