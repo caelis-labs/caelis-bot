@@ -6,12 +6,26 @@ const server = await createServer({server:{middlewareMode:true,hmr:false},appTyp
 after(()=>server.close());
 const {createRuntimeSettingsClient} = await server.ssrLoadModule('/src/settings/runtime/client.ts');
 const {modelSourceStatus,setupStatusKey,botSessionStatusKey} = await server.ssrLoadModule('/src/settings/runtime/setup-status.ts');
+const {retiredAccount,providerBrand,connectedModels}=await server.ssrLoadModule('/src/settings/runtime/model-label.ts');
 const {connectModels}=await server.ssrLoadModule('/src/settings/runtime/connect-models.ts');
 const {validCustomLimits,customConnectionReady,onboardingEffort,modelDescription,defaultModel, selectionSummary, changeModelParameters, advertisedSpeedTiers, advertisedSpeedValue, tierName, chooseModel, validSelection, groupLegacyModels, acceptConnectionProgress, safeWebURL} = await server.ssrLoadModule('/src/settings/runtime/state.ts');
 const {createPreviewClient} = await server.ssrLoadModule('/src/settings/runtime/preview/client.ts');
 const {workerPickerValue,encodeModel}=await server.ssrLoadModule('/src/settings/runtime/connections-loader.ts');
 const model={model:'p/a',name:'A',description:'',default:true,defaultEffort:'high',efforts:['high','low'],serviceTiers:[{id:'priority',name:'Fast',description:''}]};
 const selection={model:'p/a',effort:'high',serviceTier:'priority'};
+
+test('retired Caelis accounts do not alias ChatGPT, Codex Runtime, ACP or a gateway',()=>{
+ const state={settings:{runtime:'caelis'},installation:{installed:true},state:'ready'};
+ assert.equal(setupStatusKey({...state,state:'login'}),'runtime.relogin');
+ assert.equal(botSessionStatusKey(state,{connection:'login'},true),'runtime.relogin');
+ assert.equal(botSessionStatusKey({...state,settings:{runtime:'codex'}},{connection:'login'},true),'runtime.loginCodex');
+ for(const selector of ['provider:openai-codex@default/openai-codex/gpt-5','codex/gpt-5','openai-codex/gpt-5'])assert.equal(retiredAccount('caelis',selector),true);
+ for(const selector of ['magpie@local/codex/gpt-5','acp:codex/gpt-5','chatgpt/gpt-5'])assert.equal(retiredAccount('caelis',selector),false);
+ assert.equal(retiredAccount('codex','codex/gpt-5'),false);
+ assert.equal(providerBrand('chatgpt@default'),'chatgpt');
+ const groups=['codex','openai-codex','chatgpt'].map(id=>({kind:'provider',id,models:[{id:id+'/'+id}]}));
+ assert.deepEqual(connectedModels(groups,'account','chatgpt','').map(m=>m.model),['chatgpt']);
+});
 
 test('empty gateway wire catalogs remain an empty model list, not a renderer exception',async()=>{
  const client=createRuntimeSettingsClient(async method=>{
@@ -262,7 +276,7 @@ test('auth read outage retains challenge and refresh reads the original flow wit
   if(fail)throw Error('offline');
   return {...auth,sequence:5,stage:'complete',authorization:null};
  });
- await client.startConnection({kind:'account',choice:'openai-codex'},new AbortController().signal,notify);
+ await client.startConnection({kind:'account',choice:'chatgpt'},new AbortController().signal,notify);
  const retained=await observed;
  assert.equal(retained.stage,'authorization');assert.deepEqual(retained.authorization,auth.authorization);assert.equal(retained.observationUnavailable,true);
  fail=false;
@@ -277,7 +291,7 @@ test('auth observation rejects delayed lower sequences and preserves real unknow
  const updates=[{...initial,sequence:2,stage:'models',authorization:null},{...initial,sequence:5,stage:'unknown'}],shown=[],calls=[];
  let finish;const done=new Promise(resolve=>finish=resolve);
  const client=createRuntimeSettingsClient(async(method,...args)=>{calls.push([method,...args]);return method==='StartRuntimeConnection'?initial:updates.shift()});
- await client.startConnection({kind:'account',choice:'openai-codex'},new AbortController().signal,v=>{shown.push(v);if(v.stage==='unknown')finish()});
+ await client.startConnection({kind:'account',choice:'chatgpt'},new AbortController().signal,v=>{shown.push(v);if(v.stage==='unknown')finish()});
  await done;
  assert.equal(shown[0].stage,'authorization');assert.equal(shown[0].sequence,4);
  assert.equal(shown[1].stage,'unknown');assert.deepEqual(shown[1].authorization,initial.authorization);

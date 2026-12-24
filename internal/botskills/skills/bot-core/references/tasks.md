@@ -82,6 +82,11 @@ ACP source in its model picker before the caller lists that target again. The ta
 the selected model and its parameters when it starts. If it rejects a profile,
 check that source or report that the requested model is unavailable.
 
+If an old Caelis Codex account connection has expired, direct the user to
+Connections & Models to sign in to ChatGPT under Caelis and select an offered
+model. Keep Codex Runtime and Codex CLI agents separate. Never initiate sign-in
+as part of model discovery.
+
 Use `sources[].quota` only as an optional snapshot for that environment at
 `observedAt`. Report the shared pool once. For Antigravity it covers Gemini
 Models only. Give each available 5-hour or weekly `remainingPercent` with

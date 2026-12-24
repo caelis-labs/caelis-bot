@@ -23,6 +23,7 @@ import {getEffortName,selectionSummary} from './state';
 import {ConnectionWizard} from './ConnectionWizard';
 import {TeamSettings} from './TeamSettings';
 import {createRuntimeSettingsClient,ConfigurationError} from './client';
+import {retiredAccount} from './model-label';
 import {modelSourceStatus} from './setup-status';
 import {residentModelAvailable} from './onboarding-models';
 import {refreshConnection,readSelections,encodeModel as encode,workerPickerValue,runtimeIDs,type RuntimeID,type RuntimeView} from './connections-loader';
@@ -253,6 +254,11 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   setDetailSource(undefined);setEditor({scope,id:++nextEditor.current});void refreshSource(pickerSource(scope));
  };
  const sourceStatus=(runtime:ID)=>modelSourceStatus(views[runtime]?.state,!!failures[runtime]||refreshingIDs.includes(runtime));
+ const needsSignIn=(runtime:string,selector:string)=>{
+  const source=views.caelis;
+  return retiredAccount(runtime,selector)&&source&&['ready','models'].includes(source.state.state)&&
+   !source.state.catalogStale&&!failures.caelis&&!source.models.some(m=>m.model===selector);
+ };
  const summary=(scope:'conversation'|'work')=>{
   const required=scope==='conversation'?[0,1]:[2];
   const loaded=required.every(i=>selectionFields.includes(i)),failed=required.some(i=>selectionErrors.includes(i));
@@ -260,15 +266,16 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
   const value=modelValue(scope), found=scope==='work'?workerModels.find(m=>m.runtime===runtime&&m.selector===worker.model):botModels.find(m=>m.model===value.model);
   const explicitModel=scope==='conversation'?value.model:worker.model;
   const sourceModel=scope==='work'?worker.model:value.model?decode(value.model)[1]:'';
-  const label=runtime==='conversation'?t('runtime.followConversationModel'):found?.name||sourceModel||t(runtime?'runtime.default':'runtime.selectModel');
+  const retired=needsSignIn(runtime,sourceModel);
+  const label=retired?'ChatGPT':runtime==='conversation'?t('runtime.followConversationModel'):found?.name||sourceModel||t(runtime?'runtime.default':'runtime.selectModel');
   const source=runtime&&runtime!=='conversation'?runtime:'';
   const provider=source==='caelis'&&sourceModel.startsWith('acp:')?t('settings.acpViaCaelis'):source?name(source):'';
   const connection=sourceStatus(runtime as ID);
-  const status=connection==='runtime.connected'&&explicitModel&&!found?t('runtime.modelUnavailable'):'';
+  const status=retired?t('connections.retiredAccount'):connection==='runtime.connected'&&explicitModel&&!found?t('runtime.modelUnavailable'):'';
   const loading=!failed&&(!loaded||!!sourceModel&&!!source&&!views[source as ID]&&!failures[source as ID]);
   const title=loading?t('common.loading'):runtime||loaded?label:t('settings.runtimeStatusFailed');
   const detail=[explicitModel?selectionSummary({...value,model:explicitModel},scope==='work'?workerModels:botModels,t).detail:'',status].filter(Boolean).join(' · ');
-  const hint=status||(explicitModel&&getEffortName(value.effort||'',t));
+  const hint=retired?t('runtime.relogin'):status||(explicitModel&&getEffortName(value.effort||'',t));
   const description=[title,provider,detail].filter(Boolean).join(' · ');
   return <ModelSummary title={title} hint={hint||''} source={source} loading={loading} disabled={!loaded&&!failed} description={description} open={button=>openPicker(scope,button)}/>;
  };
@@ -307,8 +314,8 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
 
   {route.page==='home'?<>
    <SettingGroup title={t('settings.connectionBasics')}>
-    <SettingRow label={t('settings.connectionBotModel')} description={t('settings.connectionBotHint')}>{summary('conversation')}</SettingRow>
-    <SettingRow label={t('settings.connectionWorkModel')} description={t('settings.connectionWorkHint')}>{summary('work')}</SettingRow>
+    <SettingRow label={t('settings.connectionBotModel')} description={t(needsSignIn(botID,bot.model||views.caelis?.state.selectedModel||'')?'connections.retiredAccount':'settings.connectionBotHint')}>{summary('conversation')}</SettingRow>
+    <SettingRow label={t('settings.connectionWorkModel')} description={t(needsSignIn(workerID,worker.model)?'connections.retiredAccount':'settings.connectionWorkHint')}>{summary('work')}</SettingRow>
    </SettingGroup>
    <SettingGroup title={t('settings.connectionRuntimes')}>{runtimeIDs.map(runtime=>{
     return <button type="button" key={runtime} className="connection-navigation-row model-source-row" onClick={()=>go({page:'runtime',id:runtime})}>
@@ -332,6 +339,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
    {route.page==='runtime'&&id==='codex'&&view&&view.state.state!=='catalog_pending'&&<CodexRuntimePanel state={view.state} busy={busy||codexInstall.running} error={codexAuthError} checking={operation==='check-update'} onAction={(act,fields)=>apply(act,fields)} onDetect={()=>void refresh(true,[id])}/> }
    {route.page==='runtime'&&id!=='antigravity'&&!refreshFailed&&(!view||view.state.state==='catalog_pending')&&<p role="status" className="settings-note">{t('runtime.detecting')}</p>}
    {route.page==='runtime'&&id==='caelis'&&view&&view.state.state!=='catalog_pending'&&<BuiltinRuntimePanel state={view.state} busy={busy} checking={operation==='check-update'} onAction={act=>void apply(act)} onDetect={()=>void refresh(true,[id])}>
+    {needsSignIn('caelis',view.state.selectedModel||'')&&<p role="status" className="settings-note">{t('connections.retiredAccount')}</p>}
     {config?<ProfileList config={config} busy={busy} fresh={fresh} add={()=>go({page:'providers',id})} remove={remove}/>:error?<button onClick={()=>{setError('');invalidateSource(id);void refresh(true,[id])}}>{t('settings.runtimeTryAgain')}</button>:<p role="status">{t('common.loading')}</p>}
     <SettingGroup title={t('settings.connectionAdvanced')}>
      <button className="connection-navigation-row" disabled={!config} onClick={()=>go({page:'team',id})}><strong>{t('runtime.teamSettings')}</strong><SettingsChevron/></button>

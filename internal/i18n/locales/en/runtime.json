@@ -277,7 +277,7 @@
   "onboardingInstallRequired": "Not found on this device. Install it to continue.",
   "onboardingInstallAction": "Install",
   "providerCustom": "Custom service",
-  "providerHintCodex": "Connect models with your ChatGPT account",
+  "providerHintChatGPT": "Sign in to ChatGPT, then choose a model available to your account.",
   "providerHintGrok": "Connect models with your Grok account",
   "providerHintDeepseek": "Use your DeepSeek API key",
   "providerHintXiaomi": "Use a MiMo API key or Token Plan",

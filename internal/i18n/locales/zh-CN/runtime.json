@@ -276,7 +276,7 @@
   "onboardingInstallRequired": "尚未在本机找到，需要安装后继续。",
   "onboardingInstallAction": "开始安装",
   "providerCustom": "自定义服务",
-  "providerHintCodex": "使用 ChatGPT 账号连接模型",
+  "providerHintChatGPT": "登录 ChatGPT 后，从账户可用的模型中选择。",
   "providerHintGrok": "使用 Grok 账号连接模型",
   "providerHintDeepseek": "使用 DeepSeek API Key",
   "providerHintXiaomi": "使用 MiMo API Key",

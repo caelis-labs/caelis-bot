@@ -1406,6 +1406,35 @@ Use this fixture only when asked about private Notebook skill discovery.
 		}
 		sid := s.state.Session.SessionId
 		items := s.Snapshot().Items
+		// A replacement stream initially serves one turn. Wait for its actual
+		// sync (the local snapshot can still be the pre-restart view), then
+		// traverse the same bounded history API used by the conversation.
+		checkTranscript := func() {
+			t.Helper()
+			waitAcceptance(t, ctx, func() bool {
+				s.mu.Lock()
+				defer s.mu.Unlock()
+				v := s.state.Views[sid]
+				return v != nil && v.CommandCaughtUp
+			})
+			view := s.Snapshot()
+			for len(view.Items) < len(items) && view.HasEarlier {
+				if err := s.LoadEarlier(ctx); err != nil {
+					t.Fatal(err)
+				}
+				view = s.Snapshot()
+			}
+			if len(view.Items) != len(items) {
+				t.Fatalf("restart transcript count %d, want %d", len(view.Items), len(items))
+			}
+			for i, item := range items {
+				got := view.Items[i]
+				if got.ID != item.ID || got.Kind != item.Kind || got.Text != item.Text {
+					t.Fatalf("restart changed transcript row %d (%s/%s)", i, item.Kind, got.Kind)
+				}
+			}
+			t.Logf("after sync, verified %d original transcript rows", len(items))
+		}
 		_ = s.Close(ctx)
 		hostFixture.stopForeground(t)
 		hostFixture.start(t, ctx)
@@ -1414,7 +1443,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if e != nil || after.Revision != before.Revision || s.state.Session.SessionId != sid {
 			t.Fatal("restart lost configuration or binding", e)
 		}
-		waitAcceptance(t, ctx, func() bool { return len(s.Snapshot().Items) == len(items) })
+		checkTranscript()
 		if !reflect.DeepEqual(after.Profile.ExecutionConfig, before.Profile.ExecutionConfig) {
 			t.Fatal("restart changed execution configuration")
 		}
@@ -1443,7 +1472,7 @@ Use this fixture only when asked about private Notebook skill discovery.
 		if len(after.Profile.SkillRoots) != 0 || !slices.Equal(after.Profile.SkillDirs, []string{filepath.Join(vault.Path(), ".agents", "skills")}) || !hasNativeMCPServer(after.Profile.McpServers, fixtureMCPName()) {
 			t.Fatal("reconnect restored a disabled plugin selection or lost private Notebook Skills", after.Profile)
 		}
-		waitAcceptance(t, ctx, func() bool { return len(s.Snapshot().Items) == len(items) })
+		checkTranscript()
 	}) {
 		return
 	}

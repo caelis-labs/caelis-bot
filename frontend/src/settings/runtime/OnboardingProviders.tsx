@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { OpenAiLogoIcon } from '@phosphor-icons/react/dist/csr/OpenAiLogo';
 import { TerminalIcon } from '@phosphor-icons/react/dist/csr/Terminal';
 import { PlugsConnectedIcon } from '@phosphor-icons/react/dist/csr/PlugsConnected';
 import { SettingsChevron } from '../../SettingsIcons';
@@ -9,8 +10,8 @@ import { SetupBack } from '../../SetupBack';
 import type { ConnectChoice, ConnectionKind, RuntimeSettingsClient } from './types';
 
 type Provider = ConnectChoice & { kind: ConnectionKind };
-export const providerNames: Record<string,string> = { codex:'Codex',grok:'Grok',deepseek:'DeepSeek',xiaomi:'Xiaomi MiMo',magpie:'Magpie',ollama:'Ollama' };
-const hints = {codex:'runtime.providerHintCodex',grok:'runtime.providerHintGrok',deepseek:'runtime.providerHintDeepseek',xiaomi:'runtime.providerHintXiaomi',magpie:'runtime.providerHintMagpie',ollama:'runtime.providerHintOllama',custom:'runtime.providerHintCustom'} as const;
+export const providerNames: Record<string,string> = { chatgpt:'ChatGPT',codex:'Codex CLI',grok:'Grok',deepseek:'DeepSeek',xiaomi:'Xiaomi MiMo',magpie:'Magpie',ollama:'Ollama' };
+const hints = {chatgpt:'runtime.providerHintChatGPT',grok:'runtime.providerHintGrok',deepseek:'runtime.providerHintDeepseek',xiaomi:'runtime.providerHintXiaomi',magpie:'runtime.providerHintMagpie',ollama:'runtime.providerHintOllama',custom:'runtime.providerHintCustom'} as const;
 const logos: Record<string,string> = { deepseek:'deepseek.ico',ollama:'ollama.png',xiaomi:'xiaomi.ico',grok:'grok.svg',magpie:'magpie.png' };
 function resolveProviderLogo(id: string): string | undefined {
  const key = id.trim().toLowerCase();
@@ -21,7 +22,7 @@ function resolveProviderLogo(id: string): string | undefined {
 export function ProviderLogo({id}:{id:string}) {
  const key = id.trim().toLowerCase();
  const logo = resolveProviderLogo(key);
- return <span className="onboarding-provider-logo" aria-hidden="true">{logo?<img src={`/icons/provider-logos/${logo}`} alt=""/>:(key==='codex'||key.includes('codex'))?<TerminalIcon size={24}/>:<PlugsConnectedIcon size={24}/>}</span>;
+ return <span className="onboarding-provider-logo" aria-hidden="true">{key==='chatgpt'?<OpenAiLogoIcon size={24}/>:logo?<img src={`/icons/provider-logos/${logo}`} alt=""/>:(key==='codex'||key.includes('codex'))?<TerminalIcon size={24}/>:<PlugsConnectedIcon size={24}/>}</span>;
 }
 export function OnboardingProviders({client,onSelect,disabled,onBack}:{client:RuntimeSettingsClient;onSelect:(kind:ConnectionKind,id:string)=>void;disabled:boolean;onBack?:()=>void}) {
  const {t}=useI18n();

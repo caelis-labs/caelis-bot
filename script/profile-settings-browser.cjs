@@ -4,10 +4,15 @@ async page=>{
  url.searchParams.set('picker','1');
  const errors=[];
  page.on('pageerror',error=>errors.push(error.message));
+ const retired=new URL(url);
+ retired.searchParams.set('retiredAccount','1');
+ await page.goto(retired.href);
+ await page.getByText('Codex 连接已失效。请在 Caelis 登录 ChatGPT 并重新选模型。',{exact:true}).waitFor();
+ assert((await page.locator('.runtime-model-summary').first().innerText()).includes('ChatGPT'),'legacy account must prompt for ChatGPT sign-in');
  await page.addInitScript(()=>{
   const model=(id,name,profile)=>({id,name,profile,uses:[],unavailable:false});
   const connections=[
-   {kind:'provider',id:'openai-codex',name:'openai-codex',models:[model('openai-codex/gpt-5.4','GPT-5.4','provider:one')]},
+   {kind:'provider',id:'chatgpt',name:'chatgpt',models:[model('chatgpt/gpt-5.4','GPT-5.4','provider:one')]},
    {kind:'agent',id:'codex',name:'Codex CLI',models:[{...model('acp:codex:abc','ACP · codex — GPT-5.4','acp:codex:abc'),remote:'gpt-5.4'}]},
    {kind:'provider',id:'deepseek',name:'deepseek',models:[model('deepseek/deepseek-flash','DeepSeek Flash','provider:two')]},
    {kind:'agent',id:'antigravity',name:'Antigravity',models:[model('acp:antigravity:long','ACP · antigravity — Gemini 3 Pro Experimental Long Context Preview','acp:antigravity:long')]},
@@ -16,19 +21,20 @@ async page=>{
   const roles=['breeze','orbit','zenith','guardian','guardian-screen'].map((id,i)=>({id,modelIds:models.map(m=>m.model),selection:{model:i===4?'':models[[2,0,1,0][i]].model,effort:i===4?'':'high'},inherited:i===4}));
   let revision=1;
   window.writes=[];
-  const done={id:'test',revision:'2',sequence:2,stage:'complete'};
+  const done={id:'test',revision:'2',sequence:3,stage:'complete'};
   window.fixtureProfileMethods={
    ProfileConfiguration:()=>structuredClone({revision:String(revision),models,connections,team:{revision:String(revision),available:true,roles,models}}),
-   RuntimeConnectionCatalog:kind=>({choices:({'api-key':['deepseek','magpie','ollama','xiaomi','custom'],account:['codex','grok'],'installed-agent':['codex','antigravity']})[kind].map(id=>({id,name:id,custom:id==='custom'}))}),
+   RuntimeConnectionCatalog:kind=>({choices:({'api-key':['deepseek','magpie','ollama','xiaomi','custom'],account:['chatgpt','grok'],'installed-agent':['codex','antigravity']})[kind].map(id=>({id,name:id,custom:id==='custom'}))}),
    SetupCatalog:({action})=>action==='endpoints'?[{value:'https://example.invalid/v1'}]:['deepseek-pro','deepseek-reasoner'].map(value=>({value,label:value})),
    StartRuntimeConnection:({kind,choice,model:id})=>{
     if(kind==='agent')window.startedCLI=choice;
     if(window.failConnect)return {...done,stage:'failed',message:'连接失败'};
+    if(choice==='chatgpt')return {...done,sequence:1,revision:'1',stage:'authorization',authorization:{url:'https://example.invalid/authorize?state=private-test',canSubmit:false}};
     if(choice==='codex')return {...done,sequence:1,stage:'models',models:[{id:'gpt-5.5',name:'GPT-5.5'}]};
     connections[2].models.push(model(choice+'/'+id,id,'provider:'+id));revision++;return done;
    },
-   WaitRuntimeConnection:()=>new Promise(()=>{}),
-   AdvanceRuntimeConnection:({input})=>{connections[0].models.push(model('openai-codex/'+input.model,input.model,'provider:'+input.model));revision++;return done},
+   WaitRuntimeConnection:(_,after)=>new Promise(resolve=>{if(after===1)window.finishLogin=()=>resolve({...done,sequence:2,stage:'models',models:[{id:'gpt-5.5',name:'GPT-5.5'}]})}),
+   AdvanceRuntimeConnection:({input})=>{connections[0].models.push(model('chatgpt/'+input.model,input.model,'provider:'+input.model));revision++;return done},
    CancelRuntimeConnection:()=>{},
    ChangeProfileConfiguration:(_,change)=>{
     window.writes.push(change);
@@ -96,7 +102,7 @@ async page=>{
  await add.click();
  await grid.getByText('ChatGPT').waitFor();
  await shot('providers');
- await filter.fill('codex');assert(await grid.locator('button').count()===2,'ChatGPT and Codex CLI');
+ await filter.fill('codex');assert(await grid.locator('button').count()===1,'separate Codex CLI from ChatGPT');
  assert(!await page.evaluate(()=>window.startedCLI),'listing providers started an agent');
  await grid.getByText('Codex CLI').click();
  await options.first().waitFor();
@@ -111,6 +117,10 @@ async page=>{
  await page.locator('.profile-header button').click();
  await grid.getByText('ChatGPT').click();
  await page.locator('.provider-config-footer .primary').click();
+ await page.locator('.authorization-primary').waitFor();
+ assert(!await options.count()&&!await page.getByText(/private-test/).count(),'account models or private URL shown before login');
+ await shot('chatgpt');
+ await page.evaluate(()=>window.finishLogin());
  await options.nth(1).waitFor();
  assert(await options.first().isDisabled(),'existing account choice');
  await options.nth(1).click();
