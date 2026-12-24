@@ -13,6 +13,8 @@ func (s *Server) registerActions() {
 		// The Worker Manager owns the human follow-up receipt and execution
 		// fence for stop. Keep the Web composer lease at admission and use
 		// the original Worker ledger for reconciliation.
+		{Path: "/api/v1/tasks/worker-attachments", Function: b.SendWorkerAttachments, Composer: true, Local: true},
+		{Path: "/api/v1/tasks/worker-remove-files", Function: d.RemoveWorkerFiles, Composer: true, Local: true},
 		{Path: "/api/v1/tasks/worker-continue", Function: b.ContinueWorkerTask, Composer: true, Local: true},
 		{Path: "/api/v1/tasks/worker-steer", Function: b.SteerWorkerTask, Composer: true, Local: true},
 		{Path: "/api/v1/tasks/worker-receipt", Function: b.WorkerTaskReceipt, Composer: true, Local: true},

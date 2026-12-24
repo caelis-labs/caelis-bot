@@ -78,7 +78,10 @@ func (s *Session) sendWorkerSteer(ctx context.Context, in api.TaskMessage) (api.
 		projected.Outcome = outcome
 		return projected, err
 	}
-	if token != in.SteerToken || len(in.Files) != 0 || len(in.Attachments) != 0 || len(in.FileDigests) != 0 {
+	if token == in.SteerToken && len(in.Files) > 0 {
+		return projected, workerSteerRefusal("worker_attachments_unavailable")
+	}
+	if token != in.SteerToken || len(in.Attachments) != 0 || len(in.FileDigests) != 0 {
 		return projected, workerSteerRefusal("worker_turn_changed")
 	}
 	var head wire.SessionState

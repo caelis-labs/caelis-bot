@@ -958,6 +958,12 @@ func (s *Session) SendWork(ctx context.Context, in api.TaskMessage) (api.Task, e
 	if e != nil {
 		return projected, e
 	}
+	if api.IsWorkerUserMessage(ctx, in) && slices.ContainsFunc(parts, func(part wire.PromptContentPart) bool { return part.Type == "image" }) {
+		capability, _ := s.sessionImageInput(ctx, sid)
+		if capability.State == "unsupported" {
+			return projected, &api.WorkMessageRejection{Code: "worker_attachments_unavailable", Cause: errors.New("worker image input unsupported")}
+		}
+	}
 	w, e = s.beginWorkerSubmission(w, op, busy)
 	if e != nil {
 		return projected, e

@@ -13,6 +13,8 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
  "backend.WorkerTaskHistory":{"path":"/api/v1/tasks/worker-history","read":true},
  "backend.WorkerTaskObservation":{"path":"/api/v1/tasks/worker-observation","read":true},
  "backend.WorkerTaskUpdates":{"path":"/api/v1/tasks/worker-updates","read":true},
+ "backend.SendWorkerAttachments":{"path":"/api/v1/tasks/worker-attachments","read":false},
+ "desktop.RemoveWorkerFiles":{"path":"/api/v1/tasks/worker-remove-files","read":false},
  "backend.ContinueWorkerTask":{"path":"/api/v1/tasks/worker-continue","read":false},
  "backend.SteerWorkerTask":{"path":"/api/v1/tasks/worker-steer","read":false},
  "backend.WorkerTaskReceipt":{"path":"/api/v1/tasks/worker-receipt","read":false},

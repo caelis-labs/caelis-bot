@@ -457,3 +457,64 @@ func TestAcceptedPastedImageConsumesOnlyOriginalBatchAcrossRestart(t *testing.T)
 		t.Fatal("next send could repeat consumed image")
 	}
 }
+
+func TestWorkerDraftOwnershipAndClipboard(t *testing.T) {
+	s, _, _ := setup()
+	root := t.TempDir()
+	if err := s.configureSelection(filepath.Join(root, "draft-files.json")); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "notes.txt")
+	if err := os.WriteFile(path, []byte("notes"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	resident, err := s.stageFiles([]string{path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := pastePNG(t)
+	s.readClipboard = func() ([]string, []byte, error) { return nil, data, nil }
+	image, err := s.PasteWorkerAttachments("a")
+	if err != nil || !image.Handled || len(image.Files) != 1 {
+		t.Fatal(image, err)
+	}
+	id := image.Files[0].ID
+	if _, err = s.DraftImagePreview(id); err != nil {
+		t.Fatal(err)
+	}
+	s.readClipboard = func() ([]string, []byte, error) { return []string{path}, data, nil }
+	file, err := s.PasteWorkerAttachments("a")
+	if err != nil || len(file.Files) != 1 || file.Files[0].Image {
+		t.Fatal(file, err)
+	}
+	ids := []string{id, file.Files[0].ID}
+	s.RemoveWorkerFiles("b", ids)
+	if _, err = s.resolveWorkerFiles("b", ids); err == nil {
+		t.Fatal("cross-task read")
+	}
+	if _, err = s.resolveDraftFiles(ids); err == nil {
+		t.Fatal("resident resolved Worker draft")
+	}
+	for _, bad := range [][]string{{resident[0].ID}, {id, id}, {path}, {id, "missing"}} {
+		if _, err = s.resolveWorkerFiles("a", bad); err == nil {
+			t.Fatal("invalid batch resolved")
+		}
+	}
+	files, err := s.resolveWorkerFiles("a", ids)
+	if err != nil || len(files) != 2 || files[1].Path != path {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(files[0].Path); err != nil || !bytes.Equal(got, data) {
+		t.Fatal("wrong image")
+	}
+	s.RemoveWorkerFiles("a", ids)
+	if _, err = os.Stat(files[0].Path); !os.IsNotExist(err) {
+		t.Fatal("owned image retained")
+	}
+	if _, err = s.resolveWorkerFiles("a", ids); err == nil {
+		t.Fatal("removed selection reused")
+	}
+	if got := s.DraftFiles(); len(got) != 1 || got[0].Unavailable || got[0].ID != resident[0].ID {
+		t.Fatal("resident selection changed")
+	}
+}

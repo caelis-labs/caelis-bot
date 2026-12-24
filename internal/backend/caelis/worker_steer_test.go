@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -75,6 +76,16 @@ func TestWorkerSteerAdmission(t *testing.T) {
 	}
 	if got := service.ContinueWorkerTask(t.Context(), "task", "unbound-user", "message"); got.Outcome != "rejected" {
 		t.Fatal("generic busy prompt admitted")
+	}
+	path := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(path, []byte("note"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	backend.ConfigureWorkerDrafts(service, func(string, []string) ([]api.InputFile, error) {
+		return []api.InputFile{{Name: "note.txt", Path: path}}, nil
+	})
+	if got := service.SendWorkerAttachments(t.Context(), "task", "with-file", "caption", v.SteerToken, []string{"note"}); got.Outcome != "rejected" || got.Rejection != "worker_attachments_unavailable" {
+		t.Fatal("text-only steer dropped the file", got)
 	}
 	service.ConfigureWorkerQuestions(func(string) []api.QuestionCard { return []api.QuestionCard{{ShortID: "Q1", Binding: "original"}} }, nil)
 	blocked, err := service.WorkerTaskObservation(t.Context(), "task")

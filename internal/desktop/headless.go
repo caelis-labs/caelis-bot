@@ -42,6 +42,10 @@ func NewHeadlessProduct(root string, assets fs.FS) (*app.Application, *Service, 
 // The caller owns cleanup of its private upload directory; paths never come
 // from a browser or from model text.
 func (s *Service) StageWebUpload(directory, name string, input io.Reader) ([]DraftFile, error) {
+	return StageUpload(s, directory, name, input, "")
+}
+
+func StageUpload(s *Service, directory, name string, input io.Reader, task string) ([]DraftFile, error) {
 	if name == "" || name != filepath.Base(name) || strings.ContainsAny(name, "/\\\x00") || len(name) > 240 {
 		return nil, errors.New("invalid attachment name")
 	}
@@ -66,7 +70,7 @@ func (s *Service) StageWebUpload(directory, name string, input io.Reader) ([]Dra
 		return nil, errors.New("attachment could not be saved")
 	}
 	s.mu.Lock()
-	files, err := s.stageOwnedAttachments([]string{path}, nil, true)
+	files, err := s.stageOwnedAttachments([]string{path}, nil, true, task)
 	s.mu.Unlock()
 	if err != nil {
 		_ = os.Remove(path)
