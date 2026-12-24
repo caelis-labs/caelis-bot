@@ -1,16 +1,22 @@
 package weixin
 
 import (
+	"context"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/replyroute"
+	"github.com/caelis-labs/caelis-bot/internal/textchannel"
 )
 
 const wantTurnDivider = "\n\n────────\n\n"
@@ -586,6 +592,351 @@ func TestSameTurnMergeRespectsPartialSendUnknownAndRestartIdempotency(t *testing
 		assertDeliveryTexts(t, f, "先发一条", want)
 		if f.used() != 2 {
 			t.Fatalf("used = %d, want 2", f.used())
+		}
+	})
+}
+
+const realInlineStatusCardA2UI = "<a2ui>\nroot = Status([[\"done\",\"版本标签及 Release 草稿\"],[\"failed\",\"macOS 签名打包 Runner 分配超时\"]])\n</a2ui>"
+
+func testSameTurnScheduledProgressAndInlineStatusCardFinal(t *testing.T, projector *textchannel.CardProjector) {
+	t.Helper()
+	t.Run("single_message_when_fits", func(t *testing.T) {
+		f := newDeliveryFixture(t)
+		f.b.host.Cards = projector
+		const progress = "我会核对 v0.39.1 发布流水线和 Release 草稿状态。"
+		const finalHead = "v0.39.1 发布受阻，当前阶段如下："
+		const finalTail = "我会继续关注 Runner 恢复并同步后续进展。"
+		finalBody := finalHead + "\n\n" + realInlineStatusCardA2UI + "\n\n" + finalTail
+
+		sameSeenAt := f.now.UnixMicro() + 10
+		f.addScheduledTurn("sched-a2ui-status", sameSeenAt,
+			api.Item{ID: "a2ui-c", Text: progress},
+			api.Item{ID: "a2ui-f", Text: finalBody},
+		)
+
+		f.poll()
+		sent := f.sent()
+		if len(sent) != 1 || f.used() != 1 || f.b.state.Window.ProgressUsed != 0 {
+			t.Fatalf("wanted 1 merged send and 1 slot, got sends=%d used=%d progressUsed=%d bodies=%q", len(sent), f.used(), f.b.state.Window.ProgressUsed, sent)
+		}
+		body := sent[0]
+		if !fitsText(body) {
+			t.Fatalf("single merged body exceeded Weixin limit: units=%d bytes=%d", textUnits(body), len(body))
+		}
+		if strings.Contains(body, "<a2ui>") || strings.Contains(body, "</a2ui>") {
+			t.Fatalf("raw a2ui leaked into Weixin wire text: %q", body)
+		}
+		rest := body
+		for _, wantPart := range []string{
+			progress,
+			wantTurnDivider,
+			finalHead,
+			"**卡片**",
+			"版本标签及 Release 草稿",
+			"macOS 签名打包 Runner 分配超时",
+			finalTail,
+		} {
+			_, after, ok := strings.Cut(rest, wantPart)
+			if !ok {
+				t.Fatalf("missing or out-of-order %q in %q", wantPart, body)
+			}
+			rest = after
+		}
+
+		// Waiting past ordinaryDelay or restarting with duplicate snapshot must not send again.
+		f.advance(ordinaryDelay + 5*time.Second)
+		f.poll()
+		f.reopen()
+		f.poll()
+		assertDeliveryTexts(t, f, body)
+		if f.used() != 1 {
+			t.Fatalf("used after restart = %d, want 1", f.used())
+		}
+	})
+
+	t.Run("overlong_chunks_in_order_without_loss", func(t *testing.T) {
+		f := newDeliveryFixture(t)
+		f.b.host.Cards = projector
+		progress := "我会核对 " + strings.Repeat("进度详情", 450)
+		finalHead := "v0.39.1 发布受阻："
+		finalTail := strings.Repeat("后续说明", 450)
+		finalBody := finalHead + "\n\n" + realInlineStatusCardA2UI + "\n\n" + finalTail
+
+		sameSeenAt := f.now.UnixMicro() + 10
+		f.addScheduledTurn("sched-a2ui-overlong", sameSeenAt,
+			api.Item{ID: "a2ui-long-c", Text: progress},
+			api.Item{ID: "a2ui-long-f", Text: finalBody},
+		)
+
+		f.poll()
+		sent := f.sent()
+		if len(sent) < 2 {
+			t.Fatalf("expected >= 2 chunks for overlong progress+a2ui final, got %d", len(sent))
+		}
+		for i, part := range sent {
+			if !fitsText(part) {
+				t.Fatalf("chunk %d exceeded limit: units=%d bytes=%d", i, textUnits(part), len(part))
+			}
+			if strings.Contains(part, "<a2ui>") {
+				t.Fatalf("chunk %d leaked raw a2ui: %q", i, part)
+			}
+		}
+		joined := strings.Join(sent, "")
+		rest := joined
+		for _, wantPart := range []string{
+			progress,
+			wantTurnDivider,
+			finalHead,
+			"**卡片**",
+			"版本标签及 Release 草稿",
+			"macOS 签名打包 Runner 分配超时",
+			finalTail,
+		} {
+			_, after, ok := strings.Cut(rest, wantPart)
+			if !ok {
+				t.Fatalf("missing or out-of-order %q in joined chunks (len=%d)", wantPart, len(joined))
+			}
+			rest = after
+		}
+		if f.used() != len(sent) {
+			t.Fatalf("used = %d, want %d", f.used(), len(sent))
+		}
+	})
+}
+
+func TestSameTurnInlineA2UIStatusCardRaceAndDeferredProjectionSemantics(t *testing.T) {
+	statusProjector := textchannel.NewCardProjector(fstest.MapFS{"a2ui-channel.js": {Data: []byte(`var A2uiChannel = {projectChannelCard: source => {
+ if (source.includes('版本标签及 Release 草稿')) return '**已完成** · 版本标签及 Release 草稿\n**失败** · macOS 签名打包 Runner 分配超时';
+ return source;
+}};`)}})
+
+	testSameTurnScheduledProgressAndInlineStatusCardFinal(t, statusProjector)
+
+	t.Run("exhausted_window_defers_projection_and_refresh_merges_without_dropping_progress", func(t *testing.T) {
+		f := newDeliveryFixture(t)
+		f.b.host.Cards = statusProjector
+		cardPath := filepath.Join(t.TempDir(), "status.a2ui")
+		if err := os.WriteFile(cardPath, []byte(`root = Status([["done","版本标签及 Release 草稿"],["failed","macOS 签名打包 Runner 分配超时"]])`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		reads := 0
+		f.b.host.Artifact = func(id string) (string, error) {
+			if id != "status-card" {
+				t.Fatalf("unexpected artifact read: %s", id)
+			}
+			reads++
+			return cardPath, nil
+		}
+		f.b.mu.Lock()
+		f.b.state.Window.Used = windowSendLimit
+		f.b.mu.Unlock()
+
+		const progress = "我会核对发布状态。"
+		const finalHead = "v0.39.1 发布受阻："
+		sameSeenAt := f.now.UnixMicro() + 10
+		f.addScheduledTurn("sched-deferred-a2ui", sameSeenAt,
+			api.Item{ID: "def-c", Text: progress},
+			api.Item{ID: "def-f", Text: finalHead, Artifacts: []api.Artifact{{ID: "status-card", Name: "status.a2ui", A2UI: true}}},
+		)
+
+		// Exhausted window must not project or open owned card files.
+		f.poll()
+		if reads != 0 || len(f.sent()) != 0 {
+			t.Fatalf("exhausted window projected eagerly: reads=%d sent=%q", reads, f.sent())
+		}
+
+		// Restart + ordinary input must keep both held (no leak of progress, no drop of progress).
+		f.reopen()
+		f.snapshot.Items = nil
+		f.advance(time.Second)
+		f.window("ordinary-after-exhausted")
+		f.poll()
+		if reads != 0 || len(f.sent()) != 0 {
+			t.Fatalf("ordinary input leaked held progress or projected held final: reads=%d sent=%q", reads, f.sent())
+		}
+
+		// Explicit /r projects once and sends merged progress + divider + projected final.
+		f.reopen()
+		recoverDelivery(f, "refresh-deferred-a2ui")
+		sent := f.sent()
+		if reads != 1 || len(sent) != 1 || f.used() != 1 {
+			t.Fatalf("refresh deferred merge failed: reads=%d sent=%q used=%d", reads, sent, f.used())
+		}
+		want := progress + wantTurnDivider + finalHead + "\n\n**卡片**\n\n**已完成** · 版本标签及 Release 草稿\n**失败** · macOS 签名打包 Runner 分配超时"
+		if sent[0] != want {
+			t.Fatalf("merged deferred body = %q, want %q", sent[0], want)
+		}
+	})
+
+	t.Run("cancelled_mid_projection_resumes_and_merges_without_rereading_first_card", func(t *testing.T) {
+		f := newDeliveryFixture(t)
+		f.b.host.Cards = textchannel.NewCardProjector(fstest.MapFS{"a2ui-channel.js": {Data: []byte(echoCardFixture)}})
+		first := filepath.Join(t.TempDir(), "first.a2ui")
+		second := filepath.Join(t.TempDir(), "second.a2ui")
+		for _, p := range []string{first, second} {
+			if err := os.WriteFile(p, []byte(filepath.Base(p)), 0600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		firstReads := 0
+		f.b.host.Artifact = func(id string) (string, error) {
+			if id == "first" {
+				firstReads++
+				return first, nil
+			}
+			cancel()
+			return second, nil
+		}
+		sameSeenAt := f.now.UnixMicro() + 10
+		f.addScheduledTurn("sched-cancel-proj", sameSeenAt,
+			api.Item{ID: "cp-c", Text: "我会核对两张状态卡。"},
+			api.Item{ID: "cp-f", Text: "核对结果：", Artifacts: []api.Artifact{
+				{ID: "first", Name: "first.a2ui", A2UI: true},
+				{ID: "second", Name: "second.a2ui", A2UI: true},
+			}},
+		)
+		f.b.output(ctx, f.p)
+		if len(f.sent()) != 0 || f.used() != 0 || firstReads != 1 {
+			t.Fatalf("cancelled projection sent or skipped first card: sent=%q used=%d firstReads=%d", f.sent(), f.used(), firstReads)
+		}
+
+		// Restore artifact resolver, restart with cold snapshot, and deliver.
+		f.b.host.Artifact = func(id string) (string, error) {
+			if id == "first" {
+				firstReads++
+				return first, nil
+			}
+			return second, nil
+		}
+		f.reopen()
+		f.snapshot.Items = nil
+		f.poll()
+		sent := f.sent()
+		if firstReads != 1 || len(sent) != 1 || f.used() != 1 {
+			t.Fatalf("resumed projection re-read card 1 or failed merge: firstReads=%d sent=%q used=%d", firstReads, sent, f.used())
+		}
+		if !strings.HasPrefix(sent[0], "我会核对两张状态卡。"+wantTurnDivider+"核对结果：") ||
+			!strings.Contains(sent[0], "first.a2ui") || !strings.Contains(sent[0], "second.a2ui") {
+			t.Fatalf("unexpected resumed merged body: %q", sent[0])
+		}
+	})
+
+	t.Run("window_switch_during_projection_keeps_pairing_without_old_window_send", func(t *testing.T) {
+		f := newDeliveryFixture(t)
+		started, resume := make(chan struct{}), make(chan struct{})
+		var startOnce, release sync.Once
+		defer release.Do(func() { close(resume) })
+		f.b.host.Cards = textchannel.NewCardProjector(blockedCardAssets{
+			FS:      fstest.MapFS{"a2ui-channel.js": {Data: []byte(`var A2uiChannel = {projectChannelCard: source => '**已完成** · 版本标签及 Release 草稿\n**失败** · macOS 签名打包 Runner 分配超时'};`)}},
+			entered: started,
+			resume:  resume,
+		})
+		sameSeenAt := f.now.UnixMicro() + 10
+		f.addScheduledTurn("sched-slow-proj", sameSeenAt,
+			api.Item{ID: "sp-c", Text: "我会核对。"},
+			api.Item{ID: "sp-f", Text: "结果：\n\n" + realInlineStatusCardA2UI},
+		)
+
+		observed := make(chan struct{})
+		f.b.host.RecordInput = func(textchannel.Inbound, bool) { startOnce.Do(func() { close(observed) }) }
+		var calls atomic.Int32
+		stopPolling := make(chan struct{})
+		incoming := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if calls.Add(1) == 1 {
+				_, _ = w.Write([]byte(`{"ret":0,"get_updates_buf":"next-cursor","msgs":[{"message_id":"new-msg","from_user_id":"owner","to_user_id":"bot","message_type":1,"context_token":"new-token","item_list":[{"type":1,"text_item":{"text":"新消息"}}]}]}`))
+				return
+			}
+			select {
+			case <-r.Context().Done():
+			case <-stopPolling:
+			}
+		}))
+		defer func() {
+			close(stopPolling)
+			incoming.Close()
+		}()
+
+		donePoll := make(chan struct{})
+		go func() { defer close(donePoll); f.poll() }()
+		select {
+		case <-started:
+		case <-time.After(5 * time.Second):
+			t.Fatal("projection did not start")
+		}
+		ctx, stop := context.WithCancel(t.Context())
+		doneRecv := make(chan struct{})
+		go func() {
+			defer close(doneRecv)
+			f.b.receive(ctx, &protocol{base: incoming.URL, client: incoming.Client(), token: "fixture"})
+		}()
+		defer func() { stop(); <-doneRecv }()
+		select {
+		case <-observed:
+		case <-time.After(5 * time.Second):
+			release.Do(func() { close(resume) })
+			<-donePoll
+			t.Fatal("new input blocked during projection")
+		}
+		stop()
+		release.Do(func() { close(resume) })
+		<-donePoll
+		sent := f.sent()
+		f.mu.Lock()
+		contexts := append([]string(nil), f.contexts...)
+		f.mu.Unlock()
+		want := "我会核对。" + wantTurnDivider + "结果：\n\n**卡片**\n\n**已完成** · 版本标签及 Release 草稿\n**失败** · macOS 签名打包 Runner 分配超时"
+		if len(sent) != 1 || sent[0] != want || len(contexts) != 1 || contexts[0] != "new-token" || f.used() != 1 {
+			t.Fatalf("window switch during projection lost pairing or reused old context: sent=%q contexts=%q used=%d", sent, contexts, f.used())
+		}
+	})
+
+	t.Run("approvals_task_cards_and_tool_cards_stay_isolated_from_a2ui_final", func(t *testing.T) {
+		f := newDeliveryFixture(t)
+		f.b.host.Cards = statusProjector
+		toolCardPath := filepath.Join(t.TempDir(), "tool.a2ui")
+		if err := os.WriteFile(toolCardPath, []byte("独立工具卡片"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		f.b.host.Artifact = func(id string) (string, error) {
+			if id == "tool-card-id" {
+				return toolCardPath, nil
+			}
+			return "", os.ErrNotExist
+		}
+		f.approval("appr-a2ui")
+		sameSeenAt := f.now.UnixMicro() + 10
+		f.addScheduledTurn("sched-iso-a2ui", sameSeenAt,
+			api.Item{ID: "iso-task", Text: "独立任务卡", Task: &api.TaskPresentation{ID: "w-iso", Title: "独立任务卡", Status: "working"}},
+			api.Item{ID: "iso-tool", Kind: "tool", Text: "工具输出", Artifacts: []api.Artifact{{ID: "tool-card-id", Name: "tool.a2ui", A2UI: true}}},
+			api.Item{ID: "iso-c", Text: "我会核对状态。"},
+			api.Item{ID: "iso-f", Text: "v0.39.1 发布受阻：\n\n" + realInlineStatusCardA2UI},
+		)
+		f.poll()
+		f.advance(ordinaryDelay)
+		f.poll()
+		f.advance(ordinaryDelay)
+		f.poll()
+		f.advance(ordinaryDelay)
+		f.poll()
+
+		sent := f.sent()
+		if len(sent) != 4 {
+			t.Fatalf("expected 4 separate messages (approval, task, merged turn, tool card), got %d: %q", len(sent), sent)
+		}
+		if !strings.Contains(sent[0], "/approve A1") || strings.Contains(sent[0], "我会核对") {
+			t.Fatalf("approval mixed: %q", sent[0])
+		}
+		if sent[1] != "独立任务卡" {
+			t.Fatalf("task card mixed: %q", sent[1])
+		}
+		if !strings.HasPrefix(sent[2], "我会核对状态。"+wantTurnDivider+"v0.39.1 发布受阻：") ||
+			!strings.Contains(sent[2], "版本标签及 Release 草稿") || strings.Contains(sent[2], "独立工具卡片") {
+			t.Fatalf("merged turn reply wrong or mixed tool card: %q", sent[2])
+		}
+		if sent[3] != "**卡片**\n\n独立工具卡片" {
+			t.Fatalf("tool card wrong: %q", sent[3])
 		}
 	})
 }

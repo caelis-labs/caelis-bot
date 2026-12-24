@@ -100,6 +100,11 @@ func (b *Bridge) handleLocalCommand(ctx context.Context, p *protocol, in inbound
 		b.state.Window.Recover = true
 		b.rotateDeliveriesLocked()
 		for i := range b.state.Delivery.Queue {
+			if _, paired := b.pendingSameTurnProjectionTargetLocked(b.state.Delivery.Queue[i]); paired {
+				b.state.Delivery.Queue[i].Held = false
+			}
+		}
+		for i := range b.state.Delivery.Queue {
 			if b.state.Delivery.Queue[i].Priority == resultPriority {
 				b.state.Delivery.Queue[i].Held = false
 			}

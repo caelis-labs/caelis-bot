@@ -100,7 +100,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 		if token.Generation != 0 {
 			item.SeenAt = routes[key].at
 		}
-		plainTurnText := projected && item.Kind == "assistant" && item.Task == nil && body.projection == nil && item.TurnKey != ""
+		turnAssistant := item.Kind == "assistant" && item.Task == nil && item.TurnKey != ""
 		fileEntry := key + ":files"
 		for _, q := range d.Queue {
 			if q.Route == token && (q.Key == key || q.Key == fileEntry) {
@@ -127,7 +127,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 			if q.Route == token && q.Key == key && len(q.Parts) == 0 {
 				if item.Task != nil {
 					q.TaskCard = true
-				} else if plainTurnText {
+				} else if turnAssistant {
 					q.TurnKey = cmp.Or(q.TurnKey, item.TurnKey)
 				}
 			}
@@ -177,7 +177,7 @@ func (b *Bridge) observeDelivery(s api.Snapshot) map[string]deliveryBody {
 				body.text = item.Task.Title + "\n\n" + body.text
 			}
 			candidate := queuedDelivery{Route: token, Key: key, Body: body.text, Projection: body.projection, Priority: priority, Held: held, PublishedAt: item.SeenAt, PromptAt: promptAt, TaskCard: item.Task != nil}
-			if plainTurnText {
+			if turnAssistant {
 				candidate.TurnKey = item.TurnKey
 			}
 			if oldFiles || b.remainingProgressLocked() <= 0 {
