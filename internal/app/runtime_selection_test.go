@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,7 +15,24 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
+// Open is expected once for the initial provider. No selection may bind or connect it.
+type catalogProbeEngine struct {
+	*switchEngine
+	binds, connects atomic.Int32
+}
+
+func (e *catalogProbeEngine) ConfigureBotTools(tools *api.ToolConnection) error {
+	e.binds.Add(1)
+	return e.switchEngine.ConfigureBotTools(tools)
+}
+
+func (e *catalogProbeEngine) Connect(ctx context.Context) error {
+	e.connects.Add(1)
+	return e.switchEngine.Connect(ctx)
+}
+
 func TestMissingRuntimeCatalogDoesNotSelectOrExposeModels(t *testing.T) {
+	watchCatalogHost(t)
 	const model = "previous-model"
 	for _, tc := range []struct {
 		runtime   string
@@ -38,17 +55,27 @@ func TestMissingRuntimeCatalogDoesNotSelectOrExposeModels(t *testing.T) {
 	} {
 		t.Run(tc.runtime+"/"+tc.catalog.State, func(t *testing.T) {
 			root := t.TempDir()
+			engine := &catalogProbeEngine{switchEngine: &switchEngine{testEngine: newTestEngine(), id: "codex"}}
+			var opens atomic.Int32
 			// Complete selection diagnostics before TempDir cleanup can remove their directory.
 			// The product's asynchronous logger intentionally does not join writes on Close.
 			a, err := newApplication(root, Host{Diagnostics: diagnosticlog.New(filepath.Join(root, "Logs"))}, func(id string) (providerFactory, error) {
 				return providerFactory{ID: id, Open: func(providerConfig) (api.Engine, error) {
-					return &switchEngine{testEngine: newTestEngine(), id: id}, nil
+					if opens.Add(1) != 1 || id != "codex" {
+						return nil, errors.New("unexpected runtime open")
+					}
+					return engine, nil
 				}}, nil
 			})
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer a.Close()
+			defer func() {
+				a.Close()
+				if opens.Load() != 1 || engine.connects.Load() != 0 || a.started || engine.binds.Load() != 0 {
+					t.Errorf("unexpected runtime lifecycle: opens=%d binds=%d connects=%d started=%v", opens.Load(), engine.binds.Load(), engine.connects.Load(), a.started)
+				}
+			}()
 
 			profile := api.RuntimeSettings{Runtime: tc.runtime, CLIPath: filepath.Join(t.TempDir(), "missing-runtime")}
 			if err := a.setup.saveProfile(profile); err != nil {

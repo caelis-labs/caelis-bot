@@ -337,21 +337,29 @@ func TestModelsListIncludesStructuredQuotaAndDoesNotBlockOrBreakSelection(t *tes
 }
 
 func TestLiveAppModelSourceQuotas(t *testing.T) {
-	if os.Getenv("CAELIS_BOT_TEST_LIVE_QUOTA") == "" {
+	if os.Getenv("CAELIS_BOT_TEST_LIVE_QUOTA") != "1" {
 		t.Skip("set CAELIS_BOT_TEST_LIVE_QUOTA=1 to verify live Settings and models list quota reads")
 	}
+	t.Setenv("CODEX_HOME", liveDirectory(t, "CAELIS_BOT_TEST_CODEX_HOME"))
+	t.Setenv("GEMINI_HOME", liveDirectory(t, "CAELIS_BOT_TEST_GEMINI_HOME"))
+	binary := requiredTestPath(t, "CAELIS_BOT_TEST_CODEX_BINARY")
 	a, _ := fixtureApp(t, newTestEngine(), Host{})
 	defer a.Close()
+	for _, p := range []api.RuntimeSettings{{Runtime: "codex", CLIPath: binary}, {Runtime: acp.Antigravity, CLIPath: requiredTestPath(t, "CAELIS_BOT_TEST_AGY")}} {
+		if err := a.setup.saveProfile(p); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := a.Start(); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
 
-	idBefore := a.setup.codex.QuotaIdentity("")
+	idBefore := a.setup.codex.QuotaIdentity(binary)
 	tCodex := time.Now()
 	codexFirst, err := a.Backend.ModelSourceQuota(ctx, "codex")
-	idAfter := a.setup.codex.QuotaIdentity("")
+	idAfter := a.setup.codex.QuotaIdentity(binary)
 	if err != nil {
 		t.Fatal(err)
 	}

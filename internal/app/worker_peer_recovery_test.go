@@ -172,7 +172,7 @@ func TestForeignWorkerFactoryRetainsFailedOwnerAndPublishesRecoveredEndpoint(t *
 	journal := filepath.Join(fixtureRoot, "launches.jsonl")
 	binary := filepath.Join(fixtureRoot, "codex-fixture")
 	quote := func(v string) string { return "'" + strings.ReplaceAll(v, "'", "'\"'\"'") + "'" }
-	script := "#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin " + quote(executable) + " -test.run='^TestForeignWorkerNativeSocketChild$' -- " + quote(journal) + " \"$@\"\n"
+	script := "#!/bin/sh\nexec /usr/bin/env -i PATH=/usr/bin:/bin TMPDIR=" + quote(fixtureRoot) + " " + quote(executable) + " -test.run='^TestForeignWorkerNativeSocketChild$' -- " + quote(journal) + " \"$@\"\n"
 	if err := os.WriteFile(binary, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}

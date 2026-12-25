@@ -34,7 +34,13 @@ func TestLiveAntigravityBotDelegation(t *testing.T) {
 	agy := api.RuntimeSettings{Runtime: acp.Antigravity, CLIPath: binary}
 	settings := agy
 	if existing := os.Getenv("CAELIS_BOT_TEST_AGY_RESIDENT"); existing != "" {
-		settings = api.RuntimeSettings{Runtime: existing, CLIPath: os.Getenv("CAELIS_BOT_TEST_AGY_RESIDENT_BIN"), CaelisStore: os.Getenv("CAELIS_BOT_TEST_AGY_RESIDENT_STORE")}
+		settings = api.RuntimeSettings{Runtime: existing, CLIPath: requiredTestPath(t, "CAELIS_BOT_TEST_AGY_RESIDENT_BIN")}
+		switch existing {
+		case "caelis":
+			settings.CaelisStore = liveDirectory(t, "CAELIS_BOT_TEST_AGY_RESIDENT_STORE")
+		case "codex":
+			t.Setenv("CODEX_HOME", liveDirectory(t, "CAELIS_BOT_TEST_CODEX_HOME"))
+		}
 	}
 	if err := backend.SaveActiveRuntimeSettings(root, settings); err != nil {
 		t.Fatal(err)
