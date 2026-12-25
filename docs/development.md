@@ -589,6 +589,27 @@ update English Bot-facing guidance if capabilities, tools or workflows changed;
 otherwise record why no skill update is needed. Keep documentation factual and
 current; source tests and contracts carry detailed regression cases.
 
+### App test isolation
+
+`internal/app` runs ordinary tests with a temporary user profile, default
+Caelis Store, Codex home and private CLI lookup. Keep the initial provider
+open separate from connection and activation in catalog fixtures. A missing
+CLI alone cannot isolate an already running Host or Codex control socket.
+
+Use absolute executable paths and dedicated test directories for opt-in
+probes. Native Host fixtures still take `CAELIS_BOT_TEST_BINARY` and create
+their own Stores. For preconfigured probes, use these additional inputs:
+
+- `CAELIS_BOT_TEST_LOCAL_WORKERS=1` requires `CAELIS_BOT_TEST_LOCAL_CAELIS_STORE`,
+  `CAELIS_BOT_TEST_CODEX_HOME` and `CAELIS_BOT_TEST_CODEX_BINARY`.
+- `CAELIS_BOT_TEST_LIVE_QUOTA=1` requires the same Codex inputs plus
+  `CAELIS_BOT_TEST_GEMINI_HOME` and `CAELIS_BOT_TEST_AGY`.
+- An optional `CAELIS_BOT_TEST_AGY_RESIDENT` needs its explicit
+  `CAELIS_BOT_TEST_AGY_RESIDENT_BIN` and either `CAELIS_BOT_TEST_AGY_RESIDENT_STORE`
+  for Caelis or `CAELIS_BOT_TEST_CODEX_HOME` for Codex.
+- Windows `CAELIS_BOT_PERF_PROFILE` needs fixture profiles with explicit
+  CLI paths. Supply the same separate Store and Codex home as local Workers.
+
 ### ACP process checks
 
 Run the adapter fixtures with `go test ./internal/backend/acp`. To exercise

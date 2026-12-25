@@ -19,6 +19,8 @@ func TestLocalNativeDefaultSwitch(t *testing.T) {
 	if os.Getenv("CAELIS_BOT_TEST_LOCAL_WORKERS") != "1" {
 		t.Skip("set CAELIS_BOT_TEST_LOCAL_WORKERS for native acceptance")
 	}
+	store := liveDirectory(t, "CAELIS_BOT_TEST_LOCAL_CAELIS_STORE")
+	t.Setenv("CODEX_HOME", liveDirectory(t, "CAELIS_BOT_TEST_CODEX_HOME"))
 	root := t.TempDir()
 	if base := os.Getenv("CAELIS_BOT_TEST_LOCAL_EVIDENCE"); base != "" {
 		if e := os.MkdirAll(base, 0700); e != nil {
@@ -34,14 +36,18 @@ func TestLocalNativeDefaultSwitch(t *testing.T) {
 	defer cancel()
 	codexDir := filepath.Join(root, "codex")
 	caelisDir := filepath.Join(root, "caelis")
-	c, e := codex.NewWorkOwner(codex.SessionOptions{Directory: codexDir, StateFile: filepath.Join(codexDir, "bindings.json"), WorkRoot: filepath.Join(root, "Tasks"), Execution: api.ExecutionSettings{ApprovalMode: "auto"}})
+	c, e := codex.NewWorkOwner(codex.SessionOptions{
+		Binary:    requiredTestPath(t, "CAELIS_BOT_TEST_CODEX_BINARY"),
+		Directory: codexDir, StateFile: filepath.Join(codexDir, "bindings.json"),
+		WorkRoot: filepath.Join(root, "Tasks"), Execution: api.ExecutionSettings{ApprovalMode: "auto"},
+	})
 	if e != nil {
 		t.Fatal(e)
 	}
 	if e = c.Connect(ctx); e != nil {
 		t.Fatal("Codex connection", e)
 	}
-	a, e := caelis.NewWorkOwner(caelis.Options{Directory: caelisDir, Settings: api.RuntimeSettings{Runtime: "caelis", CaelisStore: os.Getenv("CAELIS_BOT_TEST_LOCAL_CAELIS_STORE")}})
+	a, e := caelis.NewWorkOwner(caelis.Options{Directory: caelisDir, Settings: api.RuntimeSettings{Runtime: "caelis", CaelisStore: store}})
 	if e != nil {
 		t.Fatal(e)
 	}

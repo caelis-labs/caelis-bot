@@ -33,6 +33,14 @@ func TestWindowsSetupInspectionTiming(t *testing.T) {
 			t.Fatal("profile read failed", id)
 		}
 		t.Logf("%s profile %.1fms", id, float64(time.Since(start).Microseconds())/1000)
+		if profile.Runtime != id || !filepath.IsAbs(profile.CLIPath) {
+			t.Fatal("expected explicit fixture runtime and CLI")
+		}
+		if id == "caelis" {
+			profile.CaelisStore = liveDirectory(t, "CAELIS_BOT_TEST_LOCAL_CAELIS_STORE")
+		} else {
+			t.Setenv("CODEX_HOME", liveDirectory(t, "CAELIS_BOT_TEST_CODEX_HOME"))
+		}
 		if e = a.setup.saveProfile(profile); e != nil {
 			t.Fatal("isolated profile write failed")
 		}
