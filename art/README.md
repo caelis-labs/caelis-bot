@@ -14,7 +14,7 @@ their original terms; see [ASSET-LICENSE.md](../ASSET-LICENSE.md).
 | --- | --- |
 | Caelis, sage dress | [Shipped model](caelis/shipped-sage-dress.blend), [interaction poses](caelis/interaction-poses.json), [source notice](../frontend/public/models/caelis-SOURCES.md). The [shared sculpt](caelis/sage-dress.blend) also supplies the Whale Girl generator. |
 | Caelis, Star Witch | [Editable scene](caelis/star-witch/star-witch.blend), [design and finished renders](caelis/star-witch/README.md), [generator](caelis/star-witch/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
-| Whale Girl, maid outfit (1.37.0) | [Shipped model](whale-girl/whale-girl.blend), [generator](whale-girl/model.py), [body clay](whale-girl/studies/body-clay-v1.blend), [reusable 1.18 face](whale-girl/reference/face-baseline-1.18.blend), [preview](whale-girl/preview.png), [attribution and license](whale-girl/LICENSE.md). |
+| Whale Girl, maid outfit (1.38.0) | [Shipped model](whale-girl/whale-girl.blend), [generator](whale-girl/model.py), [body clay](whale-girl/studies/body-clay-v1.blend), [reusable 1.18 face](whale-girl/reference/face-baseline-1.18.blend), [preview](whale-girl/preview.png), [attribution and license](whale-girl/LICENSE.md). |
 | Reusable skeletons | [Caelis 61-bone FK](rigs/caelis-humanoid-fk.blend), [22-bone rest](rigs/humanoid-rest.blend), [25- and 198-bone rest hierarchies](rigs/q-rest.blend). These libraries contain armatures only. The Q hierarchies reflect Blender Rigify Basic Human proportions. An earlier study used Julien Kaspar’s CC0 Body Female – Stylized mesh from Blender Human Base Meshes 1.4.1. |
 | Paper plane and branding | [Paper plane source](props/paper-plane.blend), [transparent avatar](brand/avatar-transparent.png) and [icon master](brand/app-icon-1024.png). Run `bash art/tools/prepare-brand-icons.sh` on macOS for the icon set. |
 
@@ -36,7 +36,20 @@ blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python ar
 blender -b --disable-autoexec art/whale-girl/whale-girl.blend --python-exit-code 1 --python art/whale-girl/check-body.py
 blender -b --disable-autoexec art/whale-girl/whale-girl.blend --python-exit-code 1 --python art/tools/export_glb.py -- .cache/art/whale-girl.glb
 node art/whale-girl/viewer/build.mjs .cache/art/whale-girl.html
+
+# With Playwright and Chromium available, render the exported GLB offline.
+node art/whale-girl/render.mjs .cache/art/proof .cache/art/whale-girl.glb
 ```
+
+The [turnaround](whale-girl/review/turnaround.png) and [desktop comparison](whale-girl/review/desktop.png)
+show the 1.37.0 and 1.38.0 GLBs under the same lighting at idle time zero.
+For an external Playwright installation set `PLAYWRIGHT_MODULE` to its module
+entry point and optionally `CHROME_CHANNEL=chrome` to use installed Chrome.
+The proof script uses the Bot lighting profile and the first idle frame.
+Compare the fixed-scale front, back and sides, then check `pet.png` at
+180 × 240 with the host's bounds fit. After review, copy `preview.png` into
+`art/whale-girl/` and `poster.png` into the corresponding portrait directory,
+and update the model, poster and notice hashes in the built-in manifest.
 
 [Motion authoring](whale-girl/motion.py) fits the figure and stocking weights to the
 final knee pivots. The host selects occasional idle clips using the variant's

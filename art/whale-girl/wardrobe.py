@@ -148,7 +148,9 @@ def organize_wardrobe(scene, linear):
     isolated = {}
     for obj in outfit.all_objects:
         for i,mat in enumerate(obj.data.materials):
-            if mat in base_materials:
+            # Keep the outfit dyes independent even when the fins use
+            # their own cel paint instead of the two fabric materials.
+            if mat in base_materials or mat.name in ("Midnight velvet","Pearl lace"):
                 if mat not in isolated:
                     isolated[mat] = mat.copy()
                     isolated[mat].name = "Maid / "+mat.name
