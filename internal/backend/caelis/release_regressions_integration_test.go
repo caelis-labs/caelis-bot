@@ -24,9 +24,10 @@ func TestCoreStatusReadPreservesIdle(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(model.serve))
 			defer server.Close()
 			h := newConfiguredCompactionProcess(t, ctx, compactionFixtureConfig(server.URL, false))
-			h.experiments(t, ctx, false, true)
+			hasIdle := h.configureCompaction(t, ctx, false, true)
 			s := h.session(t, ctx, compactionModelSelector(t, ctx, h.host, "native-fixture"))
 			seedCompactionTurns(t, ctx, s, h.root, false)
+			before := s.Snapshot().CurrentTurn
 			model.expectSummary()
 			path := "/sessions/" + idPath(s.ConversationState().Session) + "/status"
 			if diagnostics {
@@ -39,13 +40,25 @@ func TestCoreStatusReadPreservesIdle(t *testing.T) {
 			defer func() { writeCompactionEvidence(t, map[string]any{"status": status, "requests": model.observed()}) }()
 			select {
 			case <-model.summaryStarted:
+				if !hasIdle {
+					t.Fatal("status read triggered a retired idle summary")
+				}
 			case <-time.After(65 * time.Second):
-				t.Fatal("read-only status cancelled the eligible idle opportunity; no summary after 65 seconds")
+				if hasIdle {
+					t.Fatal("read-only status cancelled the eligible idle opportunity; no summary after 65 seconds")
+				}
 			case <-ctx.Done():
 				t.Fatal(ctx.Err())
 			}
-			waitAcceptance(t, ctx, func() bool { return fixtureCheckpointCount(h.settings.CaelisStore) == 1 })
-			t.Logf("status read preserved idle through canonical checkpoint; requests=%d", len(model.observed()))
+			if hasIdle {
+				waitAcceptance(t, ctx, func() bool { return fixtureCheckpointCount(h.settings.CaelisStore) == 1 })
+			} else if fixtureCheckpointCount(h.settings.CaelisStore) != 0 || len(model.observed()) != 2 {
+				t.Fatal("status read changed a settled session without idle compaction")
+			}
+			if current := s.Snapshot(); current.CurrentTurn != before || !current.CanSend {
+				t.Fatal("status read disturbed the idle foreground turn")
+			}
+			t.Logf("status read preserved idle state; idle control=%t requests=%d", hasIdle, len(model.observed()))
 		})
 	}
 }
@@ -55,6 +68,7 @@ func TestCoreCompatibleCachedInputContext(t *testing.T) {
 	model := &compactionHTTPModel{}
 	server := httptest.NewServer(http.HandlerFunc(model.serve))
 	defer server.Close()
+	offlineModelCatalog(t)
 	h := newCompactionProcess(t, ctx)
 	selector := h.connectModel(t, ctx, "custom-messages", "claude-fixture", server.URL)
 	h.experiments(t, ctx, false, false)

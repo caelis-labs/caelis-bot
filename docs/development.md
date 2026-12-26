@@ -551,9 +551,18 @@ workbench must show both the output and the interrupted turn.
 Set `CAELIS_BOT_TEST_PREVIOUS_BINARY` to the callback-capable v0.85.0 release
 to also verify that upgrading the same Store preserves the resident Session and
 settles the original pending callback receipt.
-For a worktree under the platform temporary directory, set
-`CAELIS_BOT_TEST_EFFECT_DIRECTORY` to a disposable writable directory outside
-that boundary so the Guardian file-write cases exercise native approval.
+To test a compatible upgrade on macOS, run
+`GOWORK=off go test -race -count=1 -run '^TestCompatibleRuntimeUpgrade$' ./internal/backend/caelis`
+separately with `CAELIS_BOT_TEST_PREVIOUS_BINARY` set to the prior pinned
+release. This covers a busy Host, resident and Worker bindings, the original
+receipt and a counted MCP effect across the transition.
+
+On macOS, use separate disposable directories outside the system scratch
+roots for `TMPDIR` and `CAELIS_BOT_TEST_EFFECT_DIRECTORY`. Core permits writes
+under `/tmp` (including `/private/tmp`). The execution sandbox case checks a
+write to the fixture HOME under `TMPDIR`, while Guardian checks writes under
+the effect directory.
+
 For the legacy callback upgrade and clock scheduling matrix (including loopback
 HTTP protocol, concurrent retries, burst coalescing, pagination interruption
 and restart recovery, read-only history, port conflicts and expiry), run:

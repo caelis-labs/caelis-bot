@@ -225,20 +225,36 @@ func compactionModelSelector(t *testing.T, ctx context.Context, host *client, na
 }
 func (h *compactionProcess) experiments(t *testing.T, ctx context.Context, async, idle bool) {
 	t.Helper()
+	if !h.configureCompaction(t, ctx, async, idle) && idle {
+		t.Skip("requires a Host with an independent idle compaction timer")
+	}
+}
+
+// Only older Hosts offer idle checkpoints. Async checkpoints during active
+// turns cannot substitute for them. Return whether the idle timer exists.
+func (h *compactionProcess) configureCompaction(t *testing.T, ctx context.Context, async, idle bool) bool {
+	t.Helper()
 	dir := filepath.Join(h.root, "preferences")
 	v, err := ReadRuntimeExperiments(ctx, h.settings, dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, choice := range []struct {
-		id string
-		on bool
-	}{{"async_compact", async}, {"idle_compact", idle}} {
-		v, err = ChangeRuntimeExperiments(ctx, h.settings, dir, api.RuntimeExperimentChange{ID: choice.id, Enabled: choice.on, ExpectedRevision: v.Revision})
+	if !v.Supported || !hasExperiment(v, "async_compact") {
+		t.Fatal("missing async compaction control")
+	}
+	hasIdle := hasExperiment(v, "idle_compact")
+	save := func(id string, enabled bool) {
+		t.Helper()
+		v, err = ChangeRuntimeExperiments(ctx, h.settings, dir, api.RuntimeExperimentChange{ID: id, Enabled: enabled, ExpectedRevision: v.Revision})
 		if err != nil || v.SaveState != "saved" {
-			t.Fatal("experiment save", v.SaveState, err)
+			t.Fatal("experiment save", id, v.SaveState, err)
 		}
 	}
+	save("async_compact", async)
+	if hasIdle {
+		save("idle_compact", idle)
+	}
+	return hasIdle
 }
 func (h *compactionProcess) session(t *testing.T, ctx context.Context, selector string) *Session {
 	return h.sessionWithTools(t, ctx, selector, nil)
@@ -341,8 +357,6 @@ func TestCoreCompactionSwitchMatrix(t *testing.T) {
 					v, e := s.Configuration(ctx)
 					return e == nil && v.LastRequest != nil && value(v.LastRequest.JobId) != "" && v.LastRequest.TurnId == ""
 				})
-				// GET session/status currently acquires Runtime and cancels pending idle.
-				// Reading our own synthetic journal avoids that observer effect.
 				waitAcceptance(t, ctx, func() bool { return fixtureCheckpointCount(h.settings.CaelisStore) == 1 })
 				if s.Snapshot().CurrentTurn != before || !s.Snapshot().CanSend {
 					t.Fatal("background job replaced foreground identity")
@@ -559,6 +573,35 @@ func fixtureCheckpointCount(store string) int {
 		return nil
 	})
 	return count
+}
+
+func TestCompactionControlsFollowHostCatalog(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		idle bool
+	}{
+		{"async_only", false},
+		{"independent_idle", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newExperimentFixture(t)
+			if !tc.idle {
+				f.mu.Lock()
+				f.features = []string{"async_compact"}
+				f.values.IdleCompact = nil
+				f.mu.Unlock()
+			}
+			h := compactionProcess{root: t.TempDir(), settings: f.settings}
+			if got := h.configureCompaction(t, t.Context(), false, true); got != tc.idle {
+				t.Fatalf("idle control offered=%t, want %t", got, tc.idle)
+			}
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if f.posts != len(f.features) || value(f.values.AsyncCompact) || value(f.values.IdleCompact) != tc.idle {
+				t.Fatalf("unexpected writes to %v: posts=%d values=%+v", f.features, f.posts, f.values)
+			}
+		})
+	}
 }
 
 func TestCoreExperimentCatalogCompatibility(t *testing.T) {
