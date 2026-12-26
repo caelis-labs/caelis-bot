@@ -82,8 +82,9 @@ func (s *Service) taskImageDataURL(copy api.TaskFileCopy, thumbnail bool) (strin
 	}
 	defer f.Close()
 	cachePath := ""
-	if thumbnail && copy.SHA256 != "" && s.workerFileRoot != "" {
-		dir := filepath.Join(s.workerFileRoot, "thumbs")
+	root, _ := s.workerFileSource()
+	if thumbnail && copy.SHA256 != "" && root != "" {
+		dir := filepath.Join(root, "thumbs")
 		if localstate.EnsurePrivateDirectory(dir) == nil {
 			cachePath = filepath.Join(dir, copy.SHA256+".thumb2")
 		}

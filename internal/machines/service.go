@@ -5,7 +5,6 @@ package machines
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
 	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
@@ -56,6 +55,8 @@ type Service struct {
 	peerApprovalFingerprint string
 	peerApprovalRevision    uint64
 	loadErr                 error
+	unavailableProfileID    string                      // deny a conflicting repair, never authorize a connection
+	unavailableRoutes       map[string]unavailableRoute // retained task ledger, never remote authority
 	mu                      sync.Mutex
 	cacheMu                 sync.RWMutex
 	root                    string
@@ -76,37 +77,24 @@ func OpenWithCredentialCleanup(root string, local api.WorkRuntime, cleanup func(
 	if !filepath.IsAbs(root) {
 		return nil, errors.New("machine store requires absolute path")
 	}
-	s := &Service{deleteLegacyCredential: cleanup, sshUses: map[string]int{}, root: root, local: local, cache: map[string][]api.WorkState{}, cacheRevision: map[string]uint64{}, state: disk{Version: 2, ProfileID: rand.Text(), Profiles: map[string]profile{}, Routes: map[string]string{}, Runtimes: map[string]string{}, Reservations: map[string]bool{}, ReservationKeys: map[string]string{}}}
+	s := &Service{
+		deleteLegacyCredential: cleanup, sshUses: map[string]int{}, root: root, local: local,
+		cache: map[string][]api.WorkState{}, cacheRevision: map[string]uint64{}, mutations: map[string]api.MachineMutationResult{},
+	}
 	s.ssh = sshtransport.New(filepath.Join(root, "SSH"))
-	s.registry = filepath.Join(root, "machines.json")
-	if _, err := os.Stat(filepath.Join(root, "machines-v2.json")); err == nil {
-		s.registry = filepath.Join(root, "machines-v2.json")
+	// The first v2 publication may still be queued when its previous
+	// owner times out. Wait for that path before consulting the v1 source.
+	s.registry = filepath.Join(root, "machines-v2.json")
+	err := s.restoreRegistry()
+	if os.IsNotExist(err) {
+		s.registry = filepath.Join(root, "machines.json")
+		err = s.restoreRegistry()
 	}
-	data, err := localstate.ReadAfterWrites(s.registry)
-	if err == nil {
-		if json.Unmarshal(data, &s.state) != nil || (s.state.Version != 1 && s.state.Version != 2) || s.state.ProfileID == "" || s.state.Profiles == nil || s.state.Routes == nil || s.state.Runtimes == nil {
-			s.loadErr = errors.New("machine store invalid")
-		}
-	} else if !os.IsNotExist(err) {
+	if os.IsNotExist(err) {
+		s.state = disk{Version: 2, ProfileID: rand.Text(), Profiles: map[string]profile{}, Routes: map[string]string{}, Runtimes: map[string]string{}}
+		s.state.initializeOptionalMaps()
+	} else {
 		s.loadErr = err
-	}
-	if s.loadErr == nil && s.state.Version == 1 {
-		// Keep the complete original v1 document, including legacy credentials and
-		// routes. The new registry never invents v2 authorization for these rows.
-		s.registry = filepath.Join(root, "machines-v2.json")
-		s.state = migratedLegacy(s.state)
-		s.legacyUnpublished = true
-	}
-	s.state.discardLocalReservations()
-	if s.state.Mutations == nil {
-		s.state.Mutations = map[string]api.MachineMutationResult{}
-	}
-	s.mutations = map[string]api.MachineMutationResult{}
-	if s.state.Reservations == nil {
-		s.state.Reservations = map[string]bool{}
-	}
-	if s.state.ReservationKeys == nil {
-		s.state.ReservationKeys = map[string]string{}
 	}
 	if err := os.MkdirAll(root, 0700); err != nil {
 		s.loadErr = err
@@ -162,31 +150,10 @@ func (s *Service) reloadLocked() {
 	if s.loadErr == nil || s.loadErr.Error() == "machine_save_unknown" {
 		return
 	}
-	b, err := os.ReadFile(s.registry)
-	var restored disk
-	if err != nil || json.Unmarshal(b, &restored) != nil || restored.Version != 2 || restored.ProfileID == "" || restored.Profiles == nil || restored.Routes == nil {
-		return
+	if err := s.restoreRegistry(); err == nil {
+		s.loadErr = nil
+		s.initializeLabelsLocked()
 	}
-	restored.discardLocalReservations()
-	if restored.Runtimes == nil {
-		restored.Runtimes = map[string]string{}
-	}
-	for id, machine := range restored.Routes {
-		if restored.Runtimes[id] == "" {
-			restored.Runtimes[id] = restored.Profiles[machine].View.Runtime
-		}
-		if !api.SupportedWorkerHarness(restored.Runtimes[id]) {
-			return
-		}
-	}
-	if restored.Mutations == nil {
-		restored.Mutations = map[string]api.MachineMutationResult{}
-	}
-	if restored.Reservations == nil {
-		restored.Reservations = map[string]bool{}
-	}
-	s.state, s.loadErr = restored, nil
-	s.initializeLabelsLocked()
 }
 
 func (s *Service) machineProfile(id string) (profile, bool) {

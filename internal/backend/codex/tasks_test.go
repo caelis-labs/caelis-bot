@@ -546,3 +546,62 @@ func TestLegacyCodexWorkerBindingWithInstructionsLoadsAndResumesWithoutDeveloper
 		t.Fatalf("saved task record still persisted retired instructions: %v %s", err, savedBytes)
 	}
 }
+
+func TestLostContinuationReceiptReleasesIdleAfterOriginalRead(t *testing.T) {
+	s, f, d, m := taskPair(t)
+	sendSynthetic(t, s, "original-parent")
+	id := newTask(t, m, "original-start").ID
+	finishTask(s, f, id, "completed")
+	if v, err := m.ReadTask(testContext(t), id); err != nil || v.Status != "completed" {
+		t.Fatal("initial completion", v.Status, err)
+	}
+	f.mu.Lock()
+	d.uncertain = true
+	f.mu.Unlock()
+	for _, request := range []string{"first-follow-up", "second-follow-up"} {
+		in := api.TaskMessage{ID: id, RequestID: request, Prompt: "synthetic"}
+		if got, err := m.SendTask(testContext(t), in); err == nil || got.Outcome != "unknown" {
+			t.Fatal("missing native reply not preserved", got.Outcome, err)
+		}
+		if m.NotebookIdle() {
+			t.Fatal("lost send inherited earlier completion")
+		}
+		if v, err := m.ReadTask(testContext(t), id); err != nil || v.Outcome != "accepted" || v.Status != "working" {
+			t.Fatal("original client message not observed", v.Status, err)
+		}
+		finishTask(s, f, id, "completed")
+		if v, err := m.ReadTask(testContext(t), id); err != nil || v.Status != "completed" {
+			t.Fatal("new turn not completed", v.Status, err)
+		}
+	}
+	path := filepath.Join(filepath.Dir(s.opts.StateFile), "product-tasks.json")
+	saved, err := os.ReadFile(path)
+	var ledger struct {
+		Records map[string]struct{ RequestOutcomes map[string]string }
+	}
+	if err != nil || json.Unmarshal(saved, &ledger) != nil {
+		t.Fatal("cannot read persisted product receipts", err)
+	}
+	for _, request := range []string{"first-follow-up", "second-follow-up"} {
+		if ledger.Records[id].RequestOutcomes[request] != "accepted" {
+			t.Errorf("missing durable original receipt for %s", request)
+		}
+	}
+	loaded := NewSession(s.opts)
+	defer loaded.cancelLife()
+	reopened, err := tasks.Open(path, s.workRoot(), "codex", loaded, loaded, loaded.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reopened.NotebookIdle() {
+		t.Error("confirmed inputs blocked maintenance after restart")
+	}
+	if err := reopened.PauseIfIdle(func() error { return nil }); err != nil {
+		t.Error("confirmed inputs blocked idle update", err)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d.starts != 1 || d.sends != 3 {
+		t.Fatalf("unexpected replay: %d threads, %d turns", d.starts, d.sends)
+	}
+}

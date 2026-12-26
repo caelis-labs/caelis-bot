@@ -31,9 +31,9 @@ func (m *Manager) PauseIfIdle(guard func() error) error {
 		return err
 	}
 	m.mu.Lock()
-	busy := false
+	busy := len(m.quarantined) != 0
 	for _, r := range m.state.Records {
-		if m.owns(r) && r.View.Machine == "" && (!terminal(r.View.Status) || r.ReportState == "dispatching") {
+		if m.owns(r) && r.View.Machine == "" && r.blocksIdle() {
 			busy = true
 			break
 		}
@@ -47,6 +47,25 @@ func (m *Manager) PauseIfIdle(guard func() error) error {
 	}
 	m.paused = true
 	return nil
+}
+
+// A terminal status can belong to the previous turn while the next input
+// still has no receipt. Neither updates nor maintenance may assume idle.
+func (r *record) blocksIdle() bool {
+	if r == nil || r.Activity == "active" || !terminal(r.View.Status) ||
+		r.View.InputPending || r.View.Outcome == "unknown" || r.View.Outcome == "unconfirmed" ||
+		r.ReportState == "dispatching" || r.hasUnsettledInput() {
+		return true
+	}
+	// An accepted continuation still needs its own execution. Only an
+	// explicit refusal leaves the previous completion authoritative.
+	for request, base := range r.ContinuationBases {
+		outcome := r.RequestOutcomes[request]
+		if base == r.Execution && outcome != "rejected" && outcome != "conflicted" {
+			return true
+		}
+	}
+	return false
 }
 
 func (m *Manager) ResumeAfterUpdate() { m.op.Lock(); m.paused = false; m.op.Unlock() }

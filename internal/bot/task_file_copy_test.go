@@ -45,13 +45,17 @@ func TestTaskFileToolProvidesActualReadableALocalCopy(t *testing.T) {
 
 func TestNotebookWorkerFileTool(t *testing.T) {
 	r, _, now := fixture(t)
+	// The workspace can become available through another resident after
+	// this one has already connected.
+	peer := r.ForProvider("caelis")
+	defer peer.Close()
 	root := t.TempDir()
 	vault, err := notebook.OpenVault(filepath.Join(root, "Notebook"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer vault.Close()
-	r.ConfigureNotebook(vault)
+	peer.ConfigureNotebook(vault)
 	source := filepath.Join(root, "worker-output")
 	data := []byte("verified bytes")
 	if err = os.WriteFile(source, data, 0600); err != nil {

@@ -15,6 +15,20 @@ import (
 func lifecycleQuestion() api.Item {
 	return api.Item{ID: "question", TurnKey: "turn", Kind: "assistant", AsyncCallID: "call", AsyncQuestions: []api.AsyncQuestion{{Title: "How?", Options: []string{"One", "Two"}}}}
 }
+
+func TestChatQuestionsIdleDefersWhileWriterIsBusy(t *testing.T) {
+	s, err := Open(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	idle := s.ChatQuestionsIdle()
+	s.mu.Unlock()
+	if idle || !s.ChatQuestionsIdle() {
+		t.Fatal("a busy answer writer must defer only the current idle check")
+	}
+}
+
 func TestDismissSurvivesRestartStaleIMAndNumberReuse(t *testing.T) {
 	root := t.TempDir()
 	s, _ := Open(root, nil)

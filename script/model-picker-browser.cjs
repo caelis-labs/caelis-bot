@@ -18,8 +18,9 @@ async page => {
  const tier=(scope,label)=>speed(scope).getByRole('radio',{name:label,exact:true});
  const selectSpeed=async(scope,label)=>{await tier(scope,label).click();};
  const screenshotPrefix='.cache/evidence/model-picker-'+page.context().browser().browserType().name()+'-'+mode;
- await summary.first().getByText('fixture/model').waitFor();
- assert((await probes()).length===0,'connections home read a runtime');
+ await summary.first().getByText('Saved Model',{exact:true}).waitFor();
+ const saved=await probes();
+ assert(saved.length===1&&saved[0][0]==='InspectSavedSetup'&&saved[0][1]==='codex','connections home must resolve only the saved model source once');
  assert(await page.locator('.connection-navigation-row').count()===3,'runtime environments are missing');
  assert(await page.locator('.connection-status-pill').count()===0,'runtime list showed a status badge');
  await page.screenshot({path:screenshotPrefix+'-environments.png',animations:'disabled'});
@@ -49,6 +50,23 @@ async page => {
  await page.mouse.move(thumb.x+thumb.width/2,rail.y+rail.height-4,{steps:5});
  await page.mouse.up();
  assert(await list.evaluate(node=>node.scrollTop>100),'visible scrollbar did not drag the list');
+ const checkRail=()=>page.waitForFunction(()=>{
+  const rows=document.querySelector('.runtime-model-picker .model-picker-rows');
+  const thumb=document.querySelector('.runtime-model-picker .model-picker-thumb');
+  if(!rows||!thumb||rows.scrollHeight<=rows.clientHeight)return false;
+  const track=thumb.parentElement.getBoundingClientRect(),box=thumb.getBoundingClientRect();
+  const height=track.height*Math.max(0.12,rows.clientHeight/rows.scrollHeight);
+  const offset=(track.height-height)*rows.scrollTop/(rows.scrollHeight-rows.clientHeight);
+  return Math.abs(box.height-height)<=0.5&&Math.abs(box.top-track.top-offset)<=0.5;
+ });
+ await checkRail();
+ const originalHeight=await list.evaluate(node=>node.clientHeight);
+ await page.setViewportSize({width:1040,height:410});
+ assert(await list.evaluate(node=>node.clientHeight)<originalHeight,'model list did not resize');
+ await checkRail();
+ await page.setViewportSize({width:1040,height:760});
+ assert(await list.evaluate(node=>node.clientHeight)===originalHeight,'model list did not restore its height');
+ await checkRail();
  await dialog.getByRole('button',{name:'Custom Speed Fixture'}).press('Home');
  assert(await dialog.getByRole('button',{name:'Saved Model'}).evaluate(node=>node===document.activeElement),'model list Home did not focus the first row');
  assert(await list.evaluate(node=>{

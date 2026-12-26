@@ -189,6 +189,7 @@ func (s *nativeServer) answer(m nativeMessage) {
 	}
 	action := result.Action
 	if p.Method == "item/tool/requestUserInput" {
+		action = "" // Only the original answer field can settle this question.
 		var answer struct {
 			Answers []string `json:"answers"`
 		}
@@ -204,6 +205,7 @@ func (s *nativeServer) answer(m nativeMessage) {
 		}
 	}
 	if p.Method == "item/commandExecution/requestApproval" {
+		action = "" // A generic "accept" is not the offered rule amendment.
 		var decision string
 		_ = json.Unmarshal(result.Decision, &decision)
 		if decision == "decline" || decision == "cancel" {

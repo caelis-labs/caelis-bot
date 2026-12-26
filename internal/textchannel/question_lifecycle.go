@@ -115,6 +115,33 @@ func (s *Store) WorkerQuestionCards(workID string) []api.QuestionCard {
 	return cards
 }
 
+func (s *Store) activeChatQuestionLocked(q asyncQuestion, now int64) bool {
+	if (q.WorkID != "" && !q.Presented) || s.state.AsyncActive[q.ItemID] != q.Fingerprint {
+		return false
+	}
+	card := api.QuestionCard{State: q.State, Reason: q.Reason, ExpiresAt: asyncDeadline(q)}
+	return card.InInteractionQueue(now)
+}
+
+// ChatQuestionsIdle is called under task and backend admission during a
+// scheduled restart. Never wait on an answer writer while holding those locks.
+func (s *Store) ChatQuestionsIdle() bool {
+	if !s.mu.TryLock() {
+		return false
+	}
+	defer s.mu.Unlock()
+	if s.resolveAnswerAdmissionLocked() != nil {
+		return false
+	}
+	now := time.Now().Unix()
+	for _, q := range s.state.AsyncQuestions {
+		if s.activeChatQuestionLocked(q, now) {
+			return false
+		}
+	}
+	return true
+}
+
 // ActiveChatQuestions includes original requests even when their transcript
 // page is unloaded. A Worker question joins this surface only after present.
 func (s *Store) ActiveChatQuestions() []api.QuestionCard {
@@ -128,11 +155,7 @@ func (s *Store) ActiveChatQuestions() []api.QuestionCard {
 	var live []entry
 	now := time.Now().Unix()
 	for id, q := range s.state.AsyncQuestions {
-		if (q.WorkID != "" && !q.Presented) || s.state.AsyncActive[q.ItemID] != q.Fingerprint {
-			continue
-		}
-		card := api.QuestionCard{State: q.State, Reason: q.Reason, ExpiresAt: asyncDeadline(q)}
-		if card.InInteractionQueue(now) {
+		if s.activeChatQuestionLocked(q, now) {
 			live = append(live, entry{id, q})
 		}
 	}

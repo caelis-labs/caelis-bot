@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -52,6 +53,35 @@ func (e *recoveryEngineFixture) RetryObservations() {
 }
 
 func (*recoveryEngineFixture) Close(context.Context) error { return nil }
+
+func TestRecoveryWaitingOnConfigurationCannotOutliveAdmission(t *testing.T) {
+	for _, handoff := range []string{"restart", "shutdown"} {
+		t.Run(handoff, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e := &recoveryEngineFixture{started: make(chan struct{}, 1), release: make(chan struct{})}
+				close(e.release)
+				s := NewService(e, nil, nil, nil, nil)
+				s.configurationMu.Lock()
+				done := make(chan error, 1)
+				go func() { done <- s.Connect(t.Context()) }()
+				synctest.Wait() // Waiting for configuration, before flight registration.
+				var err error
+				if handoff == "restart" {
+					err = s.PrepareRestart(func() error { return nil })
+				} else {
+					err = s.Shutdown()
+				}
+				s.configurationMu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := <-done; err == nil || e.calls != 0 {
+					t.Fatalf("connection started after %s: calls=%d, err=%v", handoff, e.calls, err)
+				}
+			})
+		})
+	}
+}
 
 func TestRecoveryConnectSharesFlightAndRejectsStaleOwner(t *testing.T) {
 	e := &recoveryEngineFixture{state: api.RecoveryState{Fence: "original-owner:7", Manual: true}, started: make(chan struct{}, 2), release: make(chan struct{})}
@@ -141,6 +171,23 @@ func TestRecoveryShutdownCancelsOriginalConnectionAttempt(t *testing.T) {
 	}
 }
 
+func TestShutdownCancelsRecoveryRetainedAfterRuntimeSwitch(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		original := &recoveryEngineFixture{started: make(chan struct{}, 1), release: make(chan struct{})}
+		s := NewService(original, nil, nil, nil, nil)
+		done := make(chan error, 1)
+		go func() { done <- s.Connect(t.Context()) }()
+		<-original.started
+		s.BindRuntime(RuntimeBinding{Engine: &recoveryEngineFixture{}})
+		if err := s.Shutdown(); err != nil {
+			t.Fatal(err)
+		}
+		if err := <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("retained recovery outlived shutdown: %v", err)
+		}
+	})
+}
+
 func TestOnlyExplicitSuccessfulRecoveryRenewsObservation(t *testing.T) {
 	e := &recoveryEngineFixture{state: api.RecoveryState{Fence: "original-owner:1"}, started: make(chan struct{}, 3), release: make(chan struct{})}
 	close(e.release)
@@ -181,7 +228,9 @@ func TestExplicitObservationRecoveryJoinsExistingConnectionFlight(t *testing.T) 
 	deadline := time.Now().Add(time.Second)
 	for time.Now().Before(deadline) {
 		s.recoveryMu.Lock()
-		joined = s.recoveryFlight != nil && s.recoveryFlight.retryObservations
+		_, epoch := s.engineObservation()
+		flight := s.recoveries[epoch]
+		joined = flight != nil && flight.retryObservations
 		s.recoveryMu.Unlock()
 		if joined {
 			break

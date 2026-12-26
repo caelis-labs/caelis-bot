@@ -4,6 +4,7 @@ import (
 	"context"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 // Register human ingress before waiting for files, native admission or an idle
@@ -53,7 +54,10 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 		return api.Receipt{}, api.ErrRecoveryPending
 	}
 	if r.paused {
-		if r.remoteRecoveryPending(in) {
+		// Resident pause and backend restart admission are separate gates.
+		// Neither has dispatched this input. A paired inbox can still keep it.
+		queued := ordinary && (in.ModelInputOverride == "" || in.UploadOnlyOverride) && replyroute.HasChannelSource(ctx)
+		if queued || r.remoteRecoveryPending(in) {
 			return api.Receipt{}, api.ErrRecoveryPending
 		}
 		return api.Receipt{ID: in.ID, Outcome: "rejected", Message: "应用正在更新，请稍后发送"}, nil

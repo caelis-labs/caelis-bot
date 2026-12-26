@@ -1,6 +1,6 @@
 // Local operation feedback is presentation only: never a conversation item or
 // an approval. IDs keep a dismissed/expired notice from clearing its successor.
-export type BubbleNotice = {id:number;message:string;pending:boolean};
+export type BubbleNotice = {id:number;message:string;pending:boolean;taskId?:string};
 export type BubbleNoticeAction =
  | {type:'show';notice:BubbleNotice}
  | {type:'clearPending'}
@@ -15,5 +15,6 @@ export function reduceBubbleNotice(current:BubbleNotice|null,action:BubbleNotice
 export function bubblePresentation(content:string,wanted:boolean,attention:boolean,notice:BubbleNotice|null) {
  // Approval/connection/recovery attention always retains the existing surface.
  const showNotice=!!notice&&!attention;
- return {content:showNotice?notice.message:content,wanted:showNotice||wanted,showNotice};
+ const taskId=showNotice&&notice.pending&&typeof notice.taskId==='string'&&notice.taskId.trim()?notice.taskId:undefined;
+ return {content:showNotice?notice.message:content,wanted:showNotice||wanted,showNotice,taskId};
 }

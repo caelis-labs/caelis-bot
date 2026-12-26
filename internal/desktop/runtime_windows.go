@@ -237,7 +237,7 @@ func runWindows(assets fs.FS, showError func(string)) (result error) {
 	native = application.New(application.Options{
 		Name: appName, Description: "A quiet desktop companion", Icon: appIcon,
 		Assets:                      application.AssetOptions{Handler: handler},
-		Services:                    []application.Service{application.NewService(s), application.NewService(core.Backend)},
+		Services:                    rendererServices(s, core.Backend),
 		Windows:                     opts,
 		DisableDefaultSignalHandler: true,
 		ShouldQuit: func() bool {

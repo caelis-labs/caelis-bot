@@ -282,6 +282,9 @@ func (s *Service) callWork(ctx context.Context, machine, runtime string, p profi
 func (s *Service) route(id string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if retained, ok := s.unavailableRoutes[id]; ok {
+		return retained.machine
+	}
 	return s.state.Routes[id]
 }
 func (s *Service) ReadWork(ctx context.Context, id string) (api.Task, error) {

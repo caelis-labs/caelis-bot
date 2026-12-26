@@ -30,6 +30,31 @@ type metadataWorkerReader struct {
 	name string
 }
 
+type rebindingWorkerReader struct {
+	metadataWorkerReader
+	rebind func()
+}
+
+func (f rebindingWorkerReader) ReadTaskFile(ctx context.Context, task, ref string) (api.WorkFileContent, error) {
+	f.rebind()
+	return f.metadataWorkerReader.ReadTaskFile(ctx, task, ref)
+}
+
+func TestWorkerFileReadKeepsOriginalBindingAcrossRecovery(t *testing.T) {
+	oldRoot, newRoot := t.TempDir(), t.TempDir()
+	s := NewService(nil, nil, nil, nil, nil)
+	s.ConfigureWorkerFiles(oldRoot, rebindingWorkerReader{metadataWorkerReader{"original.csv"}, func() {
+		s.ConfigureWorkerFiles(newRoot, metadataWorkerReader{"new.csv"})
+	}})
+	file, err := ResolveRemoteArtifactCopy(s, api.TaskArtifactID("owned-task", "native-file"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if file.Name != "original.csv" || filepath.Dir(filepath.Dir(file.Path)) != oldRoot {
+		t.Fatal("in-flight file read used the replacement binding")
+	}
+}
+
 func (f metadataWorkerReader) ReadTaskFile(_ context.Context, task, ref string) (api.WorkFileContent, error) {
 	if task != "owned-task" || ref != "native-file" {
 		return api.WorkFileContent{}, errors.New("file not owned")

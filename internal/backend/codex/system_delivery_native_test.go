@@ -3,6 +3,7 @@ package codex
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,7 +53,6 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 	parentStarted, releaseParent := make(chan struct{}), make(chan struct{})
 	var releaseOnce sync.Once
 	release := func() { releaseOnce.Do(func() { close(releaseParent) }) }
-	defer release()
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
 		mu.Lock()
@@ -80,6 +80,7 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 		emit(map[string]any{"type": "response.completed", "response": map[string]any{"id": id, "status": "completed", "output": []any{item}, "usage": map[string]any{"input_tokens": 100, "output_tokens": 5, "total_tokens": 105}}})
 	}))
 	defer provider.Close()
+	defer release()
 	config := fmt.Sprintf("model = \"delivery-fixture\"\nmodel_provider = \"delivery-fixture\"\n[model_providers.delivery-fixture]\nname = \"Local fixture\"\nbase_url = %q\nwire_api = \"responses\"\nrequires_openai_auth = false\nrequest_max_retries = 0\nstream_max_retries = 0\nsupports_websockets = false\n", provider.URL)
 	if err := os.WriteFile(filepath.Join(profile, "config.toml"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
@@ -108,6 +109,9 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 	if err := s.ConfigureBotTools(tools); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.WorkAdmission(ctx); !errors.Is(err, api.ErrRecoveryPending) {
+		t.Fatal("offline Worker owner failed to defer admission", err)
+	}
 	if err := s.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -115,11 +119,10 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 	defer resident.Close()
 	wait := func(previous uint64) {
 		expected := s.ConversationState().TurnKey
-		t.Logf("await native turn %s", expected)
 		for {
 			v, err := s.WaitSnapshot(ctx, previous)
 			if err != nil {
-				t.Fatalf("await turn %s: %v; snapshot=%+v", expected, err, s.Snapshot())
+				t.Fatalf("await native completion: %v, phase=%s", err, s.Snapshot().Phase)
 			}
 			previous = v.Revision
 			if v.CanSend && v.Phase == "completed" && s.ConversationState().TurnKey == expected {
@@ -131,8 +134,16 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := manager.StartTask(ctx, api.TaskStart{RequestID: "unactivated-worker", Prompt: "No new authorization."}); err == nil {
-		t.Fatal("unactivated Worker was admitted")
+	// The connected adapter checks readiness independently of the resident
+	// caption. Connecting alone must not create a Worker or a model turn.
+	if err := s.WorkAdmission(ctx); err != nil {
+		t.Fatal("connected Worker owner not ready", err)
+	}
+	mu.Lock()
+	idleCalls := len(requests)
+	mu.Unlock()
+	if idleCalls != 0 || len(manager.ListTasks()) != 0 {
+		t.Fatal("connection started work without a request")
 	}
 	if receipt, err := resident.SubmitUser(ctx, api.Submission{ID: "native-original-authorization", Text: "Complete the synthetic assignment through a Worker."}, nil); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal(receipt, err)
@@ -223,7 +234,7 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 	reportCount := len(s.binding.HostReportTurns)
 	s.mu.Unlock()
 	if reportCount != previousReports+1 {
-		t.Fatalf("policy did not deliver one original notice: reports=%d previous=%d current=%+v", reportCount, previousReports, s.ConversationState())
+		t.Fatalf("policy did not deliver one original notice: reports=%d previous=%d", reportCount, previousReports)
 	}
 	wait(previous)
 	if s.ContinuityObservation().Turns != 64 {
@@ -233,7 +244,7 @@ func TestNativeUnifiedSystemDelivery(t *testing.T) {
 		t.Fatal("invitation replaced native session")
 	}
 	if !s.Snapshot().Quiet {
-		t.Fatalf("model deferral was not quiet: %+v", s.Snapshot())
+		t.Fatal("model deferral was not quiet")
 	}
 	for _, item := range s.Snapshot().Items {
 		if item.Kind == "assistant" && item.Text == api.SilentReminder {

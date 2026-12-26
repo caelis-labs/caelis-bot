@@ -179,7 +179,7 @@ export const Call={ByName:async(name,...args)=>{
    await new Promise(resolve=>{window.fixtureReleaseSave=resolve});
    window.fixtureReleaseSave=undefined;
   }
-  if(window.fixtureSaveFailure===args[1])throw Error(window.fixtureSaveError||'private payload /private/token.txt key=secret');
+  if(window.fixtureSaveFailure===args[1])throw window.fixtureSaveError||Error('private payload /private/token.txt key=secret');
   if(args[0]==='conversation'){chatRuntime=args[1];chatModel=args[2];}
   else{workerRuntime=args[1];workerModel=args[2];}
   if(window.fixtureHoldSaveReply===args[1]){

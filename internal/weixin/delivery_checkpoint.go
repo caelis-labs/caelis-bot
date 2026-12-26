@@ -2,6 +2,7 @@ package weixin
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +18,7 @@ import (
 const (
 	inlineCheckpointVersion  = 1
 	payloadCheckpointVersion = 2
+	receiptCheckpointVersion = 3
 	weixinCheckpointLimit    = 4 << 20
 	deliveryPayloadLimit     = 16 << 20
 	inlineDeliveryBytes      = 4 << 10
@@ -29,7 +31,14 @@ type deliveryPayload struct {
 	BodyIsPart bool                `json:"bodyIsPart,omitempty"`
 }
 
-func encodeCheckpoint(doc document) (json.RawMessage, map[string]json.RawMessage, error) {
+type checkpoint struct {
+	data     json.RawMessage
+	payloads map[string]json.RawMessage
+	receipts *receiptIndex
+}
+
+func encodeCheckpoint(doc document, previous *receiptSnapshot) (checkpoint, error) {
+	paged := doc.Version == receiptCheckpointVersion || previous != nil && (len(doc.Inputs) != 0 || len(doc.Outputs) != 0)
 	doc.Version = inlineCheckpointVersion
 	doc.Delivery.Queue = slices.Clone(doc.Delivery.Queue)
 	payloads := make(map[string]json.RawMessage)
@@ -52,38 +61,56 @@ func encodeCheckpoint(doc document) (json.RawMessage, map[string]json.RawMessage
 		q := &doc.Delivery.Queue[i]
 		if q.Projection != nil {
 			if err := externalize(q); err != nil {
-				return nil, nil, err
+				return checkpoint{}, err
 			}
 		}
 	}
-	data, err := json.Marshal(doc)
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(data)+1 <= weixinCheckpointLimit {
-		return data, payloads, nil
+	// Keep profiles readable by older versions until the original checkpoint
+	// would overflow. Once migrated, avoid serializing the whole ledger twice.
+	if !paged {
+		data, err := json.Marshal(doc)
+		if err != nil || len(data)+1 <= weixinCheckpointLimit {
+			return checkpoint{data: data, payloads: payloads}, err
+		}
 	}
 	// Keep ordinary replies and frozen parts inline for older readers. A
 	// projected backlog can still use sidecars when its inline form exceeds
-	// the checkpoint cap. Only a v2 checkpoint may depend on those files.
+	// the checkpoint cap. Readers from before v2 cannot load sidecars.
+	changed := false
 	for i := range doc.Delivery.Queue {
 		q := &doc.Delivery.Queue[i]
 		if q.Projected && q.Payload == "" && (len(q.Body) > inlineDeliveryBytes || len(q.Parts) > 1) {
 			if err := externalize(q); err != nil {
-				return nil, nil, err
+				return checkpoint{}, err
 			}
+			changed = true
 		}
 	}
-	data, err = json.Marshal(doc)
-	if err != nil || len(data)+1 > weixinCheckpointLimit {
-		return nil, nil, errors.New("weixin_state_unavailable")
+	if changed && !paged {
+		data, err := json.Marshal(doc)
+		if err != nil || len(data)+1 <= weixinCheckpointLimit {
+			return checkpoint{data: data, payloads: payloads}, err
+		}
 	}
-	return data, payloads, nil
+	index, err := previous.encode(doc, payloads)
+	if err != nil {
+		return checkpoint{}, err
+	}
+	doc.Inputs, doc.Outputs = nil, nil
+	doc.Version, doc.Receipts = receiptCheckpointVersion, index
+	data, err := json.Marshal(doc)
+	if err != nil || len(data)+1 > weixinCheckpointLimit {
+		return checkpoint{}, errors.New("weixin_state_unavailable")
+	}
+	return checkpoint{data: data, payloads: payloads, receipts: index}, nil
 }
 
 func validDeliveryPayloadID(id string) bool {
+	if len(id) != 64 {
+		return false
+	}
 	_, err := hex.DecodeString(id)
-	return len(id) == 64 && err == nil && id == strings.ToLower(id)
+	return err == nil && id == strings.ToLower(id)
 }
 
 func (b *Bridge) deliveryPayloadDir() string {
@@ -96,12 +123,15 @@ func (b *Bridge) loadDeliveryPayloads() error {
 		if q.Payload == "" {
 			continue // Read inline fields from legacy checkpoints.
 		}
-		if !validDeliveryPayloadID(q.Payload) || q.Body != "" || q.Projection != nil || len(q.Parts) != 0 {
+		if q.Body != "" || q.Projection != nil || len(q.Parts) != 0 {
 			return errors.New("weixin_delivery_payload_unavailable")
 		}
-		payload, err := readDeliveryPayload(filepath.Join(b.deliveryPayloadDir(), q.Payload+".json"), q.Payload)
-		if err != nil {
+		var payload deliveryPayload
+		if err := b.readPayload(q.Payload, deliveryPayloadLimit, &payload); err != nil {
 			return err
+		}
+		if payload.Body == "" && payload.Projection == nil && len(payload.Parts) == 0 {
+			return errors.New("weixin_delivery_payload_unavailable")
 		}
 		q.Body, q.Projection, q.Parts, q.Payload = payload.Body, payload.Projection, payload.Parts, ""
 		if payload.BodyIsPart {
@@ -111,19 +141,32 @@ func (b *Bridge) loadDeliveryPayloads() error {
 	return nil
 }
 
-func readDeliveryPayload(path, id string) (deliveryPayload, error) {
-	var payload deliveryPayload
+func (b *Bridge) readPayload(id string, limit int64, target any) error {
+	if !validDeliveryPayloadID(id) {
+		return errors.New("weixin_delivery_payload_unavailable")
+	}
+	_, err := readCheckpointFile(filepath.Join(b.deliveryPayloadDir(), id+".json"), id, limit, target)
+	return err
+}
+
+// The root's first read establishes its digest. Referenced files and later
+// handoffs must match their recorded digest. A nil target verifies bytes only.
+func readCheckpointFile(path, expected string, limit int64, target any) (string, error) {
 	file, err := os.Open(path)
 	if err != nil {
-		return payload, err
+		return "", err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(file, deliveryPayloadLimit+1))
-	if err != nil || len(data) > deliveryPayloadLimit ||
-		textDigest(string(bytes.TrimSuffix(data, []byte("\n")))) != id || json.Unmarshal(data, &payload) != nil {
-		return payload, errors.New("weixin_delivery_payload_unavailable")
+	data, err := io.ReadAll(io.LimitReader(file, limit+1))
+	if err != nil || int64(len(data)) > limit {
+		return "", errors.New("weixin_delivery_payload_unavailable")
 	}
-	return payload, nil
+	sum := sha256.Sum256(bytes.TrimSuffix(data, []byte("\n")))
+	digest := hex.EncodeToString(sum[:])
+	if expected != "" && digest != expected || target != nil && json.Unmarshal(data, target) != nil {
+		return "", errors.New("weixin_delivery_payload_unavailable")
+	}
+	return digest, nil
 }
 
 // Publish immutable bodies before the checkpoint references them. An earlier
@@ -164,6 +207,9 @@ func (b *Bridge) confirmDeliveryPayloads(dir string, payloads map[string]json.Ra
 	for id, body := range payloads {
 		if b.deliveryPayloads[id] {
 			continue
+		}
+		if body == nil {
+			return errors.New("weixin_unconfirmed_payload")
 		}
 		if err := localstate.WriteConfirmed(filepath.Join(dir, id+".json"), body); err != nil {
 			return err

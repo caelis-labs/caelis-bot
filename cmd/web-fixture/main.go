@@ -78,7 +78,7 @@ func (e *engine) Submit(_ context.Context, in api.Submission, files []api.InputF
 		}
 		if strings.Contains(in.Text, "审批") {
 			e.mu.Lock()
-			e.state.Approvals = append(e.state.Approvals, api.Approval{ID: in.ID + "-approval", Owner: "bot", Title: "允许测试操作？", Description: "这是无外部效果的验收请求。", Status: "pending", Choices: []api.Choice{{ID: "allow", Label: "允许一次", Scope: "once"}, {ID: "deny", Label: "拒绝", Scope: "once"}}})
+			e.state.Approvals = append(e.state.Approvals, api.Approval{ID: in.ID + "-approval", Owner: "conversation", Title: "允许测试操作？", Description: "这是无外部效果的验收请求。", Status: "pending", Choices: []api.Choice{{ID: "allow", Label: "允许一次", Scope: "once"}, {ID: "deny", Label: "拒绝", Scope: "once"}}})
 			e.state.Phase = "approval"
 			e.save()
 			e.mu.Unlock()

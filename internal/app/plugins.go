@@ -3,14 +3,35 @@ package app
 import (
 	"context"
 	"errors"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
+
+// Runtime generations are local to an adapter. The same number on another
+// resident says nothing about its connected MCP directory.
+type pluginDirectory struct {
+	engine     api.Engine
+	generation uint64
+}
+
+func (a *Application) pluginDirectory() pluginDirectory {
+	d := pluginDirectory{engine: a.currentEngine()}
+	if inspector, ok := d.engine.(api.PluginInspector); ok {
+		d.generation = inspector.BotPluginGeneration()
+	}
+	return d
+}
+
+type pluginDetailKey struct {
+	directory           pluginDirectory
+	revision            uint64
+	id, version, server string
+}
 
 type pluginDetailCacheEntry struct {
 	detail  plugins.ServerDetail
@@ -71,7 +92,8 @@ func (a *Application) PluginServerDetail(ctx context.Context, id, server string,
 		}
 		return plugins.ServerDetail{State: "not_configured", Tools: []plugins.Tool{}}, nil
 	}
-	if runtime := a.currentEngine().Snapshot(); runtime.ConnectionIssue == "workspace_trust" {
+	directory := a.pluginDirectory()
+	if runtime := directory.engine.Snapshot(); runtime.ConnectionIssue == "workspace_trust" {
 		return plugins.ServerDetail{State: "trust_blocked", Tools: []plugins.Tool{}, Error: runtime.Message}, nil
 	}
 	a.mu.Lock()
@@ -87,12 +109,7 @@ func (a *Application) PluginServerDetail(ctx context.Context, id, server string,
 		}
 		return plugins.ServerDetail{State: "pending", Tools: []plugins.Tool{}}, nil
 	}
-	inspector, hasInspector := a.currentEngine().(api.PluginInspector)
-	var generation uint64
-	if hasInspector {
-		generation = inspector.BotPluginGeneration()
-	}
-	key := fmt.Sprintf("%d/%d/%s/%s/%s", snapshot.Revision, generation, id, item.Version, server)
+	key := pluginDetailKey{directory, snapshot.Revision, id, item.Version, server}
 	a.pluginDetailMu.Lock()
 	if cached, ok := a.pluginDetailCache[key]; !refresh && ok && time.Now().Before(cached.expires) {
 		a.pluginDetailMu.Unlock()
@@ -100,28 +117,34 @@ func (a *Application) PluginServerDetail(ctx context.Context, id, server string,
 	}
 	a.pluginDetailMu.Unlock()
 	detail := plugins.ServerDetail{State: "not_started", Tools: []plugins.Tool{}}
-	if hasInspector {
+	if inspector, ok := directory.engine.(api.PluginInspector); ok {
 		var err error
 		detail, err = inspector.BotPluginServer(ctx, plugins.RuntimeName(id, server))
 		if err != nil {
 			return plugins.ServerDetail{State: "failed", Error: "Could not read the Bot Runtime MCP directory", Tools: []plugins.Tool{}}, nil
 		}
 	}
-	if detail.State == "not_started" {
-		if catalog := a.plugins.ProbeServer(ctx, id, server); catalog.State == "connected" {
-			// A standalone preview cannot establish the resident Runtime's health.
-			detail.Tools, detail.Truncated, detail.Preview = catalog.Tools, catalog.Truncated, true
+	current := func() bool {
+		return a.pluginDirectory() == directory && a.plugins.Snapshot().Revision == snapshot.Revision
+	}
+	if detail.State == "not_started" || detail.State == "connected" && needsToolMetadata(detail.Tools) {
+		// A slow directory read may have outlived this resident or package.
+		// Check before starting a separate connection as well as after it.
+		if !current() {
+			return plugins.ServerDetail{State: "unknown", Tools: []plugins.Tool{}}, nil
 		}
-	} else if detail.State == "connected" && needsToolMetadata(detail.Tools) {
-		// Older Core status may omit descriptions. Read metadata only when
-		// this detail is explicitly opened,
-		// and never expose a tool absent from the Runtime's active directory.
 		if catalog := a.plugins.ProbeServer(ctx, id, server); catalog.State == "connected" {
-			detail.Tools = append([]plugins.Tool(nil), detail.Tools...)
-			enrichToolMetadata(detail.Tools, catalog.Tools)
+			if detail.State == "not_started" {
+				// A standalone preview cannot establish the resident Runtime's health.
+				detail.Tools, detail.Truncated, detail.Preview = catalog.Tools, catalog.Truncated, true
+			} else {
+				// Enrich older Core status only for tools the Runtime published.
+				detail.Tools = append([]plugins.Tool(nil), detail.Tools...)
+				enrichToolMetadata(detail.Tools, catalog.Tools)
+			}
 		}
 	}
-	if a.plugins.Snapshot().Revision != snapshot.Revision {
+	if !current() {
 		return plugins.ServerDetail{State: "unknown", Tools: []plugins.Tool{}}, nil
 	}
 	if len(detail.Tools) > 128 {
@@ -137,7 +160,7 @@ func (a *Application) PluginServerDetail(ctx context.Context, id, server string,
 			a.pluginDetailCache = nil
 		}
 		if a.pluginDetailCache == nil {
-			a.pluginDetailCache = make(map[string]pluginDetailCacheEntry)
+			a.pluginDetailCache = make(map[pluginDetailKey]pluginDetailCacheEntry)
 		}
 		a.pluginDetailCache[key] = pluginDetailCacheEntry{detail: detail, expires: time.Now().Add(15 * time.Second)}
 		a.pluginDetailMu.Unlock()
@@ -362,30 +385,38 @@ func (a *Application) PluginOAuthCancel(_ context.Context, id string) (plugins.S
 // syncPluginIndex reconciles only Runtime-confirmed connected services. It
 // never publishes a raw package declaration or a failed/unknown connection.
 func (a *Application) syncPluginIndex(ctx context.Context) error {
-	if a.plugins == nil || a.skillPath == "" {
+	a.mu.Lock()
+	skillPath, closed := a.skillPath, a.closed
+	a.mu.Unlock()
+	if a.plugins == nil || skillPath == "" || closed {
 		return nil
 	}
-	a.pluginIndexMu.Lock()
+	if err := lockwait.Lock(ctx, &a.pluginIndexMu); err != nil {
+		return err
+	}
 	defer a.pluginIndexMu.Unlock()
-	path := filepath.Join(filepath.Dir(filepath.Dir(a.skillPath)), "mcp-tools.json")
-	inspector, ok := a.currentEngine().(api.PluginInspector)
+	path := filepath.Join(filepath.Dir(filepath.Dir(skillPath)), "mcp-tools.json")
+	directory := a.pluginDirectory()
+	inspector, ok := directory.engine.(api.PluginInspector)
 	if !ok {
 		return plugins.WriteIndex(path, nil)
 	}
 	selection := a.plugins.Selection()
-	generation := inspector.BotPluginGeneration()
 	connected := make([]plugins.IndexServer, 0, len(selection.Servers))
 	for _, server := range selection.Servers {
 		name := plugins.RuntimeName(server.PackageID, server.Name)
 		probeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 		detail, err := inspector.BotPluginServer(probeCtx, name)
 		cancel()
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		if err != nil || detail.State != "connected" {
 			continue
 		}
 		connected = append(connected, plugins.IndexServer{PackageID: server.PackageID, Name: server.Name, RuntimeName: name, Tools: detail.Tools})
 	}
-	if a.plugins.Selection().Revision != selection.Revision || inspector.BotPluginGeneration() != generation {
+	if a.plugins.Selection().Revision != selection.Revision || a.pluginDirectory() != directory {
 		return plugins.WriteIndex(path, nil)
 	}
 	return plugins.WriteIndex(path, connected)

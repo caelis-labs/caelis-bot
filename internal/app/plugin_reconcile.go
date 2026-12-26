@@ -1,30 +1,32 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/lockwait"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
 )
 
 func (a *Application) queuePluginIndex() {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if a.closed {
-		a.mu.Unlock()
 		return
 	}
-	a.workers.Add(1)
-	a.mu.Unlock()
-	go func() {
-		defer a.workers.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	// Disabling a package can also invalidate a previously saved index
+	// before the Runtime has started.
+	parent := cmp.Or(a.runtimeCtx, context.Background())
+	a.workers.Go(func() {
+		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 		defer cancel()
-		if err := a.syncPluginIndex(ctx); err != nil && a.host.ReportError != nil {
+		if err := a.syncPluginIndex(ctx); err != nil && parent.Err() == nil && a.host.ReportError != nil {
 			a.host.ReportError(err)
 		}
-	}()
+	})
 }
 
 func (a *Application) workspaceMCPChanged() bool {
@@ -34,23 +36,21 @@ func (a *Application) workspaceMCPChanged() bool {
 
 func (a *Application) queueWorkspaceExtensions() {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if !a.started || a.closed {
-		a.mu.Unlock()
 		return
 	}
-	a.workers.Add(1)
-	a.mu.Unlock()
-	go func() {
-		defer a.workers.Done()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	parent := cmp.Or(a.runtimeCtx, context.Background())
+	a.workers.Go(func() {
+		ctx, cancel := context.WithTimeout(parent, 5*time.Second)
 		defer cancel()
-		if err := a.consumeWorkspacePluginRequest(ctx); err != nil && a.host.ReportError != nil {
+		if err := a.consumeWorkspacePluginRequest(ctx); err != nil && parent.Err() == nil && a.host.ReportError != nil {
 			a.host.ReportError(err)
 		}
-		if a.workspaceMCPChanged() {
+		if parent.Err() == nil && a.workspaceMCPChanged() {
 			a.queuePluginReconcile()
 		}
-	}()
+	})
 }
 
 func (a *Application) pluginSelection() plugins.Selection {
@@ -68,24 +68,33 @@ func pluginProjectionPending(engine api.Engine) bool {
 // Package and credential writes confirm first. Runtime assembly follows on a
 // separate worker and never changes the original management result.
 func (a *Application) queuePluginReconcile() {
+	a.schedulePluginReconcile(true)
+}
+
+// Cancelling a handoff is not a new management or recovery signal. Only
+// wake work that was queued before or during the pause.
+func (a *Application) resumePluginReconcile() {
+	a.schedulePluginReconcile(false)
+}
+
+func (a *Application) schedulePluginReconcile(newSignal bool) {
 	a.mu.Lock()
+	defer a.mu.Unlock()
 	if !a.started || a.closed {
-		a.mu.Unlock()
 		return // Start reads the latest confirmed selection before connecting.
 	}
 	a.pluginSyncMu.Lock()
-	a.pluginSyncPending = true
-	a.pluginSyncError = false
-	if a.pluginSyncRunning {
-		a.pluginSyncMu.Unlock()
-		a.mu.Unlock()
+	defer a.pluginSyncMu.Unlock()
+	if newSignal {
+		a.pluginSyncPending = true
+		a.pluginSyncError = false
+	}
+	if a.updatePrepared || !a.pluginSyncPending || a.pluginSyncRunning {
 		return
 	}
 	a.pluginSyncRunning = true
-	a.workers.Add(1)
-	a.pluginSyncMu.Unlock()
-	a.mu.Unlock()
-	go a.reconcilePlugins()
+	parent := cmp.Or(a.runtimeCtx, context.Background())
+	a.workers.Go(func() { a.reconcilePlugins(parent) })
 }
 
 func (a *Application) observePluginReadiness(connection string, priorConnection *string, priorRecoveryPending *bool) {
@@ -115,11 +124,25 @@ func (a *Application) finishFailedPluginReconcile() bool {
 	return false
 }
 
-func (a *Application) reconcilePlugins() {
-	defer a.workers.Done()
+// A queued worker can lose pluginAdmission to update preflight. Put the
+// signal back under the same locks as resume so cancellation cannot miss it.
+func (a *Application) pausePluginReconcile() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if !a.updatePrepared {
+		return false
+	}
+	a.pluginSyncMu.Lock()
+	a.pluginSyncPending = true
+	a.pluginSyncRunning = false
+	a.pluginSyncMu.Unlock()
+	return true
+}
+
+func (a *Application) reconcilePlugins(parent context.Context) {
 	for {
 		a.pluginSyncMu.Lock()
-		if !a.pluginSyncPending {
+		if !a.pluginSyncPending || parent.Err() != nil {
 			a.pluginSyncRunning = false
 			a.pluginSyncMu.Unlock()
 			return
@@ -127,7 +150,13 @@ func (a *Application) reconcilePlugins() {
 		a.pluginSyncPending = false
 		a.pluginSyncMu.Unlock()
 
-		a.pluginAdmission.Lock()
+		if lockwait.Lock(parent, &a.pluginAdmission) != nil {
+			continue
+		}
+		if a.pausePluginReconcile() {
+			a.pluginAdmission.Unlock()
+			return
+		}
 		engine := a.currentEngine()
 		selection := a.pluginSelection()
 		a.pluginSyncMu.Lock()
@@ -137,7 +166,7 @@ func (a *Application) reconcilePlugins() {
 			a.pluginAdmission.Unlock()
 			continue
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 		adapter, ok := engine.(api.PluginConfigurator)
 		if !ok {
 			a.pluginAdmission.Unlock()
@@ -184,7 +213,10 @@ func (a *Application) reconcilePlugins() {
 			a.pluginSyncMu.Lock()
 			a.pluginSyncPending = true
 			a.pluginSyncMu.Unlock()
-			time.Sleep(2 * time.Second)
+			select {
+			case <-parent.Done():
+			case <-time.After(2 * time.Second):
+			}
 			continue
 		}
 		if err == nil && !dispatched {
@@ -226,8 +258,9 @@ func (a *Application) reconcilePlugins() {
 		a.pluginDetailMu.Lock()
 		a.pluginDetailCache = nil
 		a.pluginDetailMu.Unlock()
-		indexCtx, indexCancel := context.WithTimeout(context.Background(), 5*time.Second)
-		if err := a.syncPluginIndex(indexCtx); err != nil && a.host.ReportError != nil {
+		indexCtx, indexCancel := context.WithTimeout(parent, 5*time.Second)
+		if err := a.syncPluginIndex(indexCtx); err != nil && a.host.ReportError != nil &&
+			!(parent.Err() == context.Canceled && errors.Is(err, context.Canceled)) {
 			a.host.ReportError(err)
 		}
 		indexCancel()

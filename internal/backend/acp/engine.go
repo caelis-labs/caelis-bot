@@ -203,9 +203,10 @@ func New(options Options, retained bool) (*Engine, error) {
 }
 
 func readSession(path string) (*session, error) {
-	s := &session{path: path, savedSession: savedSession{Version: 1, Phase: "idle", Operations: map[string]operation{}}}
+	s := &session{path: path}
 	data, err := localstate.ReadAfterWrites(path)
 	if os.IsNotExist(err) {
+		s.savedSession = savedSession{Version: 1, Phase: "idle", Operations: map[string]operation{}}
 		return s, nil
 	}
 	if err != nil {

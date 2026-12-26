@@ -56,6 +56,7 @@ window.runModelPickerFixture=async(stage,onboarding)=>{
  }
  if(stage==='capture'){
   let scope;
+  const scrollSamples=[];
   if(onboarding){
    (await wait(()=>[...document.querySelectorAll('.onboarding-routes button')].find(item=>item.textContent.includes('Codex')))).click();
    scope=await wait(()=>document.querySelector('.runtime-onboarding'));
@@ -75,16 +76,32 @@ window.runModelPickerFixture=async(stage,onboarding)=>{
    const rows=scope.querySelector('.model-picker-rows');
    const thumb=await wait(()=>scope.querySelector('.model-picker-thumb'));
    check(rows.scrollHeight>rows.clientHeight&&thumb.getBoundingClientRect().height>0,'overflow thumb missing');
+   // Check the rendered thumb in the native scroll event, before a later paint
+   // could hide a stale frame. The dialog may still be scaling into view.
+   const sampleScroll=()=>{
+    const track=thumb.parentElement.getBoundingClientRect(),box=thumb.getBoundingClientRect();
+    const top=rows.scrollTop,max=rows.scrollHeight-rows.clientHeight;
+    scrollSamples.push({top,max,offset:box.top-track.top,expected:(track.height-box.height)*top/max});
+   };
+   const checkScroll=count=>{
+    const sample=scrollSamples.at(-1);
+    check(scrollSamples.length===count&&sample.top===rows.scrollTop&&Math.abs(sample.offset-sample.expected)<=0.5,
+     'native scroll and thumb diverged: '+JSON.stringify(scrollSamples));
+   };
+   rows.addEventListener('scroll',sampleScroll,{once:true});
    rows.scrollTop=rows.scrollHeight;
    await settle();
-   check(parseFloat(thumb.style.top)>0,'thumb did not follow native scroll position');
+   check(parseFloat(thumb.style.top)>0&&rows.scrollTop===rows.scrollHeight-rows.clientHeight,'thumb did not follow native scroll position');
+   checkScroll(1);
    const last=model('Custom Speed Fixture');
    last.focus();
+   rows.addEventListener('scroll',sampleScroll,{once:true});
    last.dispatchEvent(new KeyboardEvent('keydown',{key:'Home',bubbles:true,cancelable:true}));
    await settle();
    const bounds=rows.getBoundingClientRect(),first=model('Saved Model').getBoundingClientRect();
    check(document.activeElement===model('Saved Model')&&first.top>=bounds.top-0.5&&first.bottom<=bounds.bottom+0.5,
     'Home focus='+document.activeElement?.textContent+' scrollTop='+rows.scrollTop);
+   checkScroll(2);
   }
   document.activeElement?.blur();
   selected.click();
@@ -105,7 +122,7 @@ window.runModelPickerFixture=async(stage,onboarding)=>{
     check(text.getBoundingClientRect().width<=label.getBoundingClientRect().width,'provider name clipped: '+label.textContent);
    }
   }
-  return {width:innerWidth,theme:document.documentElement.dataset.mode,selected:model('Additional codex').textContent,
+  return {scrollSamples,width:innerWidth,theme:document.documentElement.dataset.mode,selected:model('Additional codex').textContent,
    speed:tier(scope,'priority').getAttribute('aria-label'),overflowRail:!!scope.querySelector('.model-picker-thumb')};
  }
  if(onboarding){

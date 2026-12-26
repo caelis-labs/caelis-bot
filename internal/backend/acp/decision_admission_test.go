@@ -95,7 +95,7 @@ func TestACPPartialDecisionWriteDoesNotBlockRuntimeSwitch(t *testing.T) {
 				service := backend.NewService(e, nil, nil, nil, nil)
 				service.ConfigureWorkerInteractions(retainedDecisionFixture{engine: e, taskID: s.Task.ID})
 				result := make(chan error, 1)
-				go func() { result <- service.DecideWorkerApproval(t.Context(), decision) }()
+				go func() { result <- backend.DecideWorkerApproval(t.Context(), service, decision) }()
 
 				// Keep the peer connected with only the first byte consumed.
 				var prefix [1]byte

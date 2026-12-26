@@ -56,20 +56,28 @@ type TaskOperationReader interface {
 	ReconcileTaskRequest(context.Context, string, string) (WorkOperation, error)
 }
 
+// WorkerApprovalStatus never contains a destination, native action, or
+// decision choices. A user can open an original website without deciding it.
+type WorkerApprovalStatus struct {
+	ID           string `json:"id"`
+	Status       string `json:"status"`
+	URLChallenge bool   `json:"urlChallenge,omitempty"`
+}
+
 // WorkerTaskObservation is the renderer-safe output view. Native owner facts,
 // complete pending requests and async reply identities stay in the host ports.
 type WorkerTaskObservation struct {
-	Task            Task           `json:"task"`
-	Items           []Item         `json:"items"`
-	Revision        string         `json:"revision"`
-	ActiveTurnKey   string         `json:"activeTurnKey,omitempty"`
-	Approvals       []Approval     `json:"approvals,omitempty"`
-	Questions       []QuestionCard `json:"questions,omitempty"`
-	CanContinue     bool           `json:"canContinue,omitempty"`
-	SteerToken      string         `json:"steerToken,omitempty"`
-	StopToken       string         `json:"stopToken,omitempty"`
-	PendingFollowup string         `json:"pendingFollowup,omitempty"`
-	FollowupReceipt *Receipt       `json:"followupReceipt,omitempty"`
+	Task            Task                   `json:"task"`
+	Items           []Item                 `json:"items"`
+	Revision        string                 `json:"revision"`
+	ActiveTurnKey   string                 `json:"activeTurnKey,omitempty"`
+	Approvals       []WorkerApprovalStatus `json:"approvals,omitempty"`
+	Questions       []QuestionCard         `json:"questions,omitempty"`
+	CanContinue     bool                   `json:"canContinue,omitempty"`
+	SteerToken      string                 `json:"steerToken,omitempty"`
+	StopToken       string                 `json:"stopToken,omitempty"`
+	PendingFollowup string                 `json:"pendingFollowup,omitempty"`
+	FollowupReceipt *Receipt               `json:"followupReceipt,omitempty"`
 }
 
 // WorkerTaskChanges carries the original bounded window's order and only the

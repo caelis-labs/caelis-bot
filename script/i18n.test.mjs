@@ -4,7 +4,66 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { english, chinese } from '../frontend/src/i18n/catalogs.ts';
 import { formatMessage, newerLanguage, translator } from '../frontend/src/i18n/core.ts';
+import { attachmentErrorKey, composerErrorKey } from '../frontend/src/presentation-errors.ts';
+import { modelPickerErrorKey, runtimeActionErrorKey } from '../frontend/src/settings/runtime/model-picker-errors.ts';
 import { validateCatalogs, checkCatalogs } from './i18n-catalogs.mjs';
+
+test('attachment and setup errors preserve exact native guidance but never display response excerpts',()=>{
+ for(const locale of ['en','zh-CN']){
+  const file=formatMessage(locale,'native.fileTooLarge'),path=formatMessage(locale,'host.programLocationRequiresFullPath');
+  assert.equal(attachmentErrorKey(new Error(file),'chat.pickFilesFailed'),'native.fileTooLarge');
+  assert.equal(attachmentErrorKey(file,'chat.attachmentUpdateFailed'),'native.fileTooLarge');
+  assert.equal(attachmentErrorKey(file+' SYNTHETIC_BAD_BODY','chat.pasteFailed'),'chat.pasteFailed');
+  assert.equal(attachmentErrorKey(path,'chat.pickFilesFailed'),'chat.pickFilesFailed');
+  assert.equal(runtimeActionErrorKey(new Error(path)),'host.programLocationRequiresFullPath');
+  assert.equal(runtimeActionErrorKey(new SyntaxError(path+' SYNTHETIC_BAD_BODY')),'runtime.actionUnconfirmed');
+ }
+ const failure=Object.assign(new Error('SYNTHETIC_BAD_BODY'),{code:'setup_blocked_runtime_recovery_required'});
+ assert.equal(runtimeActionErrorKey(failure),'settings.codexInstallBlocked');
+ failure.code='setup_blocked_runtime_not_ready';
+ assert.equal(runtimeActionErrorKey(failure),'host.completeRuntimeConnectionFirst');
+ assert.equal(modelPickerErrorKey(failure),'settings.pairRuntimeUnavailable');
+});
+
+test('native setup refusals and Web receipts share only the classified next steps',()=>{
+ const message='SYNTHETIC_BAD_BODY';
+ const native=Code=>Object.assign(new Error(message,{cause:{Code,Message:message}}),{name:'RuntimeError'});
+ for(const [code,key,modelKey] of [
+  ['runtime_recovery_required','settings.codexInstallBlocked','settings.codexInstallBlocked'],
+  ['runtime_not_ready','host.completeRuntimeConnectionFirst','settings.pairRuntimeUnavailable'],
+  ['worker_runtime_unavailable','host.completeRuntimeConnectionFirst','settings.pairRuntimeUnavailable'],
+ ]){
+  const receipt=Object.assign(new Error(message),{code:'setup_blocked_'+code});
+  assert.equal(runtimeActionErrorKey(native(code)),key);
+  assert.equal(runtimeActionErrorKey(receipt),key);
+  assert.equal(modelPickerErrorKey(native(code)),modelKey);
+  assert.equal(modelPickerErrorKey(receipt),modelKey);
+ }
+ for(const error of [
+  new Error('runtime_recovery_required'),
+  new Error('setup_blocked_runtime_recovery_required'),
+  new Error(message,{cause:{Code:'runtime_recovery_required',Message:message}}),
+  native('unrecognized'),
+  Object.assign(native('runtime_recovery_required'),{code:'operation_unconfirmed'}),
+  Object.assign(native('runtime_recovery_required'),{cause:{Code:'runtime_recovery_required'},message:'setup_blocked_runtime_recovery_required'}),
+ ]){
+  assert.equal(runtimeActionErrorKey(error),'runtime.actionUnconfirmed');
+  assert.equal(modelPickerErrorKey(error),'runtime.modelSaveUnconfirmed');
+ }
+});
+
+test('composer uses explicit error codes for next steps and preserves unresolved saves and stops',()=>{
+ const failure=code=>Object.assign(new Error('SYNTHETIC_BAD_BODY'),{code});
+ const malformed=new SyntaxError('SYNTHETIC_BAD_BODY');
+ assert.equal(composerErrorKey(malformed,'saveDraft'),'chat.draftSaveFailed');
+ assert.equal(composerErrorKey(malformed,'interrupt'),'chat.interruptPending');
+ assert.equal(composerErrorKey(failure('previous_operation_resolved'),'interrupt'),'chat.interruptPending');
+ assert.equal(composerErrorKey(failure('operation_rejected'),'interrupt'),'chat.interruptFailed');
+ assert.equal(composerErrorKey(failure('operation_unconfirmed'),'notSent'),'chat.sendPending');
+ assert.equal(composerErrorKey(failure('previous_operation_resolved'),'notSent'),'chat.previousOperationResolved');
+ assert.equal(composerErrorKey(failure('composer_owned_elsewhere'),'saveDraft'),'chat.composerOwnedElsewhere');
+ assert.equal(composerErrorKey(new Error('composer_owned_elsewhere'),'notSent'),'chat.messageNotSent');
+});
 
 test('all shared catalogs have matching keys, forms and placeholders',()=>{
  checkCatalogs();

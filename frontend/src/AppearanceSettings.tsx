@@ -28,7 +28,7 @@ export function AppearanceSettings(){
  const running=useRef(false),alive=useRef(true);
  const receive=(next:ContentState)=>{acceptAppearance(next.appearance);if(alive.current)setState(old=>!old||next.appearance.revision>=old.appearance.revision?next:old);};
  useEffect(()=>{alive.current=true;const refresh=()=>{void recoverRead(()=>desktop<ContentState>('ContentState')).then(next=>{receive(next);if(alive.current)setError('');}).catch(()=>{if(alive.current)setError(loadFailed());});};refresh();window.addEventListener('appearance-changed',refresh);return()=>{alive.current=false;window.removeEventListener('appearance-changed',refresh);};},[]);
- const run=async(method:string,...args:unknown[])=>{
+ const run=async(method:'SelectAppearance'|'ImportContent'|'RemoveContent',...args:unknown[])=>{
   if(running.current)return;
   running.current=true;setBusy(true);setError('');
   try{receive(await desktop<ContentState>(method,...args));}

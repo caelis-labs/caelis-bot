@@ -833,3 +833,18 @@ func approvalByAction(approvals []api.Approval, action string) api.Approval {
 	}
 	return api.Approval{}
 }
+
+func TestExistingSessionRequiresOriginalOperationLedger(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.json")
+	for _, data := range []string{`{"Version":1,"Phase":"idle"}`, `{"Operations":{},"Phase":"working"}`, "null"} {
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := readSession(path); err == nil {
+			t.Error("accepted a partial binding without its version or operations")
+		}
+		if original, err := os.ReadFile(path); err != nil || string(original) != data {
+			t.Fatal("replaced the original binding", err)
+		}
+	}
+}

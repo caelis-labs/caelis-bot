@@ -80,52 +80,22 @@ func (s *Session) Revision() uint64 {
 
 // Native observers and pet polling do not need hydrated older messages.
 func (s *Session) RecentSnapshot() api.Snapshot {
-	var v api.Snapshot
 	if cached := s.cached.Load(); cached != nil {
-		v = *cached
-	} else {
-		v = s.Snapshot()
+		return cached.RecentView()
 	}
-	v.Items = api.RecentItems(v.Items, v.CurrentTurn)
-	b, _ := json.Marshal(v)
-	var out api.Snapshot
-	_ = json.Unmarshal(b, &out)
-	out.RuntimeOwner = v.RuntimeOwner
-	out.InputSources = append([]api.InputSource(nil), v.InputSources...)
-	out.ChatOwner = v.ChatOwner
-	out.LastReceipt.ChatOwner = v.LastReceipt.ChatOwner
-	out.ScheduledSources = append([]api.ScheduledSource(nil), v.ScheduledSources...)
-	out.ReportSources = append([]api.ReportSource(nil), v.ReportSources...)
-	return out
+	return s.Snapshot().RecentView()
 }
 
 // ComposerSnapshot never traverses or serializes the transcript. Only interaction
 // authority and value-only reference metadata cross the quick-input boundary.
 func (s *Session) ComposerSnapshot() api.Snapshot {
 	if s.mu.TryLock() {
-		v := s.composerLocked()
+		v := s.state.ComposerView()
 		s.cachedComposer.Store(&v)
 		s.mu.Unlock()
 	}
 	if v := s.cachedComposer.Load(); v != nil {
-		b, _ := json.Marshal(v)
-		var out api.Snapshot
-		_ = json.Unmarshal(b, &out)
-		return out
+		return v.Clone()
 	}
 	return api.Snapshot{Connection: "offline", Items: []api.Item{}, Approvals: []api.Approval{}}
-}
-func (s *Session) composerLocked() api.Snapshot {
-	v := s.state
-	v.Items = []api.Item{}
-	v.Reviews = []api.Review{}
-	v.References = append([]api.Reference{}, v.References...)
-	approvals := v.Approvals
-	v.Approvals = []api.Approval{}
-	for _, a := range approvals {
-		if a.Status != "resolved" {
-			v.Approvals = append(v.Approvals, api.Approval{Status: a.Status})
-		}
-	}
-	return v
 }

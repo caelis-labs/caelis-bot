@@ -244,9 +244,10 @@ and use its `localPath` in the desktop reply. The task-file ID is for Worker
 tools and delegation. Web and messaging channels keep their own file delivery
 rules.
 
-Remote login and URL requests retain their original user card. Some target-only
-web flows are unsupported; do not invent a proxy or ask for task approval on the
-other Bot. See [Interactions](interactions.md).
+For remote login, ask the user to open the website from the original task
+when available. Keep the Worker decision separate. Never relay login URLs or
+secrets in chat, invent a proxy, or ask the other Bot to approve the task.
+See [Interactions](interactions.md).
 
 ## Manage observation surfaces
 

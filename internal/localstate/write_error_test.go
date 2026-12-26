@@ -34,23 +34,23 @@ func TestWriteFailurePreservesCauseAndRedactsPrivatePath(t *testing.T) {
 
 func TestWriteTimeoutKeepsOriginalWriterAdmission(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "state.json")
-	gate := make(chan struct{}, 1)
-	gate <- struct{}{}
-	writers.Store(path, gate)
-	defer writers.Delete(path)
+	gate, err := acquireWriter(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	before := time.Now()
-	err := Write(path, map[string]string{"state": "new"})
+	err = Write(path, map[string]string{"state": "new"})
 	var failure *WriteError
 	if !errors.Is(err, context.DeadlineExceeded) || !errors.As(err, &failure) || failure.Stage != "queue" || failure.Elapsed < 2*time.Second || failure.Completion != nil {
 		t.Fatalf("missing bounded-wait diagnostic: %v", err)
 	}
-	if time.Since(before) < 2*time.Second || len(gate) != 1 {
+	if time.Since(before) < 2*time.Second || len(gate.slot) != 1 {
 		t.Fatal("timeout released another writer's admission")
 	}
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("timed-out admission performed a write")
 	}
-	<-gate
+	gate.release()
 	if err := Write(path, map[string]string{"state": "after-original-completion"}); err != nil {
 		t.Fatal(err)
 	}
@@ -320,6 +320,7 @@ func TestLateWriterOwnsOnlyItsDocumentUntilCompletion(t *testing.T) {
 		if _, err := ReadAfterWrites(path); !errors.Is(err, context.DeadlineExceeded) || DescribeFailure(err).Stage != "readback_queue" {
 			t.Error("same path recovery", err)
 		}
+		checkGateReferences(t, path, 1)
 		second := make(chan error, 1)
 		go func() {
 			second <- Write(path, PrepareWrite(func() (any, error) {
@@ -340,5 +341,7 @@ func TestLateWriterOwnsOnlyItsDocumentUntilCompletion(t *testing.T) {
 		if b, err := ReadAfterWrites(path); err != nil || string(b) != "2\n" {
 			t.Fatalf("final checkpoint %q %v", b, err)
 		}
+		synctest.Wait()
+		checkGateReferences(t, path, 0)
 	})
 }

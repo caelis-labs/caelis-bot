@@ -29,6 +29,18 @@ func freshWindow(b *Bridge, id string) {
 	b.state.Window = sendWindow{OwnerID: b.state.OwnerID, InputID: id, ContextToken: "ctx", InputAt: b.now().UnixMilli()}
 }
 
+// The resident approval is user-facing even when a Worker requests the
+// same choices first. Only the resident can own a short code in Weixin.
+func conversationApprovalSnapshot(card api.Approval) api.Snapshot {
+	worker := card
+	worker.ID, worker.Owner, worker.TaskID, worker.TurnKey = "worker-only", "task", "worker", "worker-turn"
+	return api.Snapshot{
+		Connection: "ready",
+		Approvals:  []api.Approval{worker, card},
+		Items:      []api.Item{{ID: "owner-user", Kind: "user", TurnKey: "source-turn", RequestID: "prior-owner-input"}},
+	}
+}
+
 func TestTextApprovalWorksWhileResidentSubmitIsGated(t *testing.T) {
 	var sent atomic.Int32
 	var texts []string
@@ -54,7 +66,7 @@ func TestTextApprovalWorksWhileResidentSubmitIsGated(t *testing.T) {
 	defer server.Close()
 	root := t.TempDir()
 	control, err := textchannel.Open(root, func(_ context.Context, d api.Decision) error {
-		if d.ID != "worker-approval" || d.Choice != "allow-once" {
+		if d.ID != "resident-approval" || d.Choice != "allow-once" {
 			t.Errorf("wrong decision: %#v", d)
 		}
 		sent.Add(1)
@@ -63,8 +75,8 @@ func TestTextApprovalWorksWhileResidentSubmitIsGated(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := api.Approval{ID: "worker-approval", Owner: "task", TaskID: "worker", TurnKey: "worker-turn", Status: "pending", Choices: []api.Choice{{ID: "allow-once", Label: "允许", Scope: "once"}, {ID: "deny", Label: "拒绝"}}}
-	snapshot := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a}, Items: []api.Item{{ID: "owner-user", Kind: "user", TurnKey: "source-turn", RequestID: "prior-owner-input"}, {ID: "task-start:worker", Kind: "assistant", TurnKey: "source-turn", Text: "Worker", Status: "completed", Task: &api.TaskPresentation{ID: "worker", Title: "Worker", Status: "working"}}}}
+	a := api.Approval{ID: "resident-approval", Owner: "conversation", TurnKey: "source-turn", Status: "pending", Choices: []api.Choice{{ID: "allow-once", Label: "允许", Scope: "once"}, {ID: "deny", Label: "拒绝"}}}
+	snapshot := conversationApprovalSnapshot(a)
 	b, err := Open(root, Host{Snapshot: func() api.Snapshot { return nativeInputSnapshot(snapshot) }, Recovery: func() api.RecoveryState { return api.RecoveryState{InProgress: true} }, TextControl: control, RecordInput: func(in textchannel.Inbound, secret bool) {
 		if secret {
 			t.Error("ordinary command marked secret")
@@ -93,7 +105,7 @@ func TestTextApprovalWorksWhileResidentSubmitIsGated(t *testing.T) {
 	if sent.Load() != 1 || len(texts) != 1 {
 		t.Fatalf("decision/receipt: %d %#v", sent.Load(), texts)
 	}
-	snapshot.Approvals[0].Status = "resolved"
+	snapshot.Approvals[1].Status = "resolved"
 	b.output(t.Context(), p)
 	if len(texts) != 1 {
 		t.Fatalf("terminal mirror: %#v", texts)
@@ -196,7 +208,7 @@ func TestWeixinQuotedDigitCannotApprove(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	approval := api.Approval{ID: "native", Owner: "bot", Status: "pending", Choices: []api.Choice{{ID: "once", Label: "允许一次"}}}
+	approval := api.Approval{ID: "native", Owner: "conversation", Status: "pending", Choices: []api.Choice{{ID: "once", Label: "允许一次"}}}
 	if _, _, err := control.Card(approval); err != nil {
 		t.Fatal(err)
 	}
@@ -249,8 +261,8 @@ func TestMultiQuestionWeixinTextCompletesOneNativeRequest(t *testing.T) {
 	root := t.TempDir()
 	var decisions []api.Decision
 	control, _ := textchannel.Open(root, func(_ context.Context, d api.Decision) error { decisions = append(decisions, d); return nil })
-	a := api.Approval{ID: "original-worker", Owner: "task", TaskID: "worker", TurnKey: "worker-turn", Status: "pending", Choices: []api.Choice{{ID: "answer", Label: "提交回答"}}, Questions: []api.Question{{ID: "topic", Title: "主题", Type: "text", Required: true}, {ID: "depth", Title: "深度", Type: "select", Required: true, Options: []api.Choice{{ID: "brief", Label: "简要"}, {ID: "full", Label: "完整"}}}}}
-	snapshot := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a}, Items: []api.Item{{ID: "owner-user", Kind: "user", TurnKey: "source-turn", RequestID: "prior-owner-input"}, {ID: "task-start:worker", Kind: "assistant", TurnKey: "source-turn", Text: "Worker", Status: "completed", Task: &api.TaskPresentation{ID: "worker", Title: "Worker", Status: "working"}}}}
+	a := api.Approval{ID: "original-resident", Owner: "conversation", TurnKey: "source-turn", Status: "pending", Choices: []api.Choice{{ID: "answer", Label: "提交回答"}}, Questions: []api.Question{{ID: "topic", Title: "主题", Type: "text", Required: true}, {ID: "depth", Title: "深度", Type: "select", Required: true, Options: []api.Choice{{ID: "brief", Label: "简要"}, {ID: "full", Label: "完整"}}}}}
+	snapshot := conversationApprovalSnapshot(a)
 	submits := 0
 	b, _ := Open(root, Host{Snapshot: func() api.Snapshot { return nativeInputSnapshot(snapshot) }, Recovery: func() api.RecoveryState { return api.RecoveryState{InProgress: true} }, Submit: func(context.Context, api.Submission, []api.InputFile) (api.Receipt, error) {
 		submits++
@@ -272,7 +284,7 @@ func TestMultiQuestionWeixinTextCompletesOneNativeRequest(t *testing.T) {
 	freshWindow(b, "weixin:bot:2")
 	b.state.Inbox = []inbound{{ID: "weixin:bot:2", Text: "/answer Q2 2", ContextToken: "ctx"}}
 	b.dispatch(t.Context(), p)
-	if len(decisions) != 1 || decisions[0].ID != "original-worker" || decisions[0].Answers["topic"][0] != "draft" || decisions[0].Answers["depth"][0] != "full" || submits != 0 {
+	if len(decisions) != 1 || decisions[0].ID != "original-resident" || decisions[0].Answers["topic"][0] != "draft" || decisions[0].Answers["depth"][0] != "full" || submits != 0 {
 		t.Fatalf("native completion: %#v, submit=%d", decisions, submits)
 	}
 }

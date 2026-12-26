@@ -62,16 +62,18 @@ func Open(ctx context.Context, dir, botID string) (s *Store, err error) {
 	if err = privateDir(dir); err != nil {
 		return nil, err
 	}
-	s = &Store{dir: dir, scope: "bot-" + hash(botID), index: index{Version: 1, BotID: botID, Receipts: []string{}}}
+	s = &Store{dir: dir, scope: "bot-" + hash(botID)}
 	s.space = mem.SpaceID(s.scope)
 	if info, e := os.Lstat(filepath.Join(dir, "index.json")); e == nil && !info.Mode().IsRegular() {
 		return nil, errors.New("个人空间索引不可重定向")
 	}
 	if b, e := os.ReadFile(filepath.Join(dir, "index.json")); e == nil {
-		if len(b) > 2<<20 || json.Unmarshal(b, &s.index) != nil || s.index.Version != 1 || s.index.BotID != botID {
+		if len(b) > 2<<20 || json.Unmarshal(b, &s.index) != nil || s.index.Version != 1 || s.index.BotID != botID || s.index.Receipts == nil {
 			return nil, errors.New("个人空间身份不匹配，请保留数据")
 		}
-	} else if !errors.Is(e, os.ErrNotExist) {
+	} else if errors.Is(e, os.ErrNotExist) {
+		s.index = index{Version: 1, BotID: botID, Receipts: []string{}}
+	} else {
 		return nil, e
 	}
 	if err = privateDir(filepath.Join(dir, "memory")); err != nil {

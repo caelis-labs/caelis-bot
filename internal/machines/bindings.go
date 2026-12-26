@@ -47,8 +47,41 @@ func (s *Service) BindWork(ctx context.Context, in api.TaskStart, id, runtime st
 	return s.bindLocked(ctx, in, id, runtime)
 }
 
+type unavailableRoute struct {
+	machine, runtime string
+}
+
+// RestoreRemoteWork handles a legacy ledger that names only the machine.
+// A fresh BindWork with an empty runtime is a reservation, never recovery.
+func (s *Service) RestoreRemoteWork(id, machine string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.loadErr != nil || s.state.Routes[id] == "" {
+		s.retainUnavailableRoute(id, machine, "")
+		return "", errors.New("original_machine_unavailable")
+	}
+	return s.bindLocked(context.Background(), api.TaskStart{Machine: machine}, id, s.state.Runtimes[id])
+}
+
+func (s *Service) retainUnavailableRoute(id, machine, runtime string) {
+	if id == "" || machine == "" || s.state.Routes[id] != "" {
+		return
+	}
+	if s.unavailableRoutes == nil {
+		s.unavailableRoutes = make(map[string]unavailableRoute)
+	}
+	if _, retained := s.unavailableRoutes[id]; !retained {
+		s.unavailableRoutes[id] = unavailableRoute{machine: machine, runtime: runtime}
+	}
+}
+
 func (s *Service) bindLocked(ctx context.Context, in api.TaskStart, id, runtime string) (string, error) {
 	if s.loadErr != nil {
+		// The task ledger can still identify a remote task while its machine
+		// registry is unavailable. That only fences fallback to local work.
+		if runtime != "" && s.state.ProfileID == "" {
+			s.retainUnavailableRoute(id, in.Machine, runtime)
+		}
 		return "", s.loadErr
 	}
 	if err := ctx.Err(); err != nil {

@@ -3,17 +3,29 @@ package backend
 import (
 	"context"
 	"errors"
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
 func (s *Service) ConfigureWorkerFiles(root string, reader api.TaskFileReader) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.workerFileRoot = root
 	s.workerFiles = reader
 }
+
+// Recovery may publish the file reader while a surface is already open.
+// Capture the pair together and release the service lock before any I/O.
+func (s *Service) workerFileSource() (string, api.TaskFileReader) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.workerFileRoot, s.workerFiles
+}
+
 func (s *Service) taskArtifact(id string) (string, bool, error) {
 	value, handled, err := s.taskArtifactCopy(id)
 	return value.Path, handled, err
@@ -28,26 +40,27 @@ func (s *Service) taskArtifactCopy(id string) (api.TaskFileCopy, bool, error) {
 	if !ok {
 		return api.TaskFileCopy{}, false, nil
 	}
-	if s.workerFiles == nil {
+	root, reader := s.workerFileSource()
+	if reader == nil {
 		return api.TaskFileCopy{}, true, errors.New("worker_file_unavailable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if p, ok := s.workerFiles.(api.TaskFileMaterializer); ok {
+	if p, ok := reader.(api.TaskFileMaterializer); ok {
 		v, err := p.MaterializeTaskFile(ctx, ref.TaskID, ref.ID, false)
 		if err == nil && (!validArtifactName(v.Name) || v.Path == "") {
 			err = errors.New("invalid_worker_file")
 		}
 		return v, true, err
 	}
-	v, err := s.workerFiles.ReadTaskFile(ctx, ref.TaskID, ref.ID)
+	v, err := reader.ReadTaskFile(ctx, ref.TaskID, ref.ID)
 	if err != nil {
 		return api.TaskFileCopy{}, true, err
 	}
 	if !validArtifactName(v.Name) || len(v.Data) > api.MaxWorkFileBytes {
 		return api.TaskFileCopy{}, true, errors.New("invalid_worker_file")
 	}
-	dir := filepath.Join(s.workerFileRoot, api.WorkFingerprint(struct {
+	dir := filepath.Join(root, api.WorkFingerprint(struct {
 		Task, ID string
 		Data     []byte
 	}{ref.TaskID, ref.ID, v.Data}))
@@ -67,7 +80,8 @@ func (s *Service) WorkerFileCopy(id string, refresh bool) (api.TaskFileCopy, err
 	if !ok {
 		return api.TaskFileCopy{}, errors.New("invalid_worker_file_reference")
 	}
-	p, ok := s.workerFiles.(api.TaskFileMaterializer)
+	_, reader := s.workerFileSource()
+	p, ok := reader.(api.TaskFileMaterializer)
 	if !ok {
 		return api.TaskFileCopy{}, errors.New("worker_file_copy_unavailable")
 	}

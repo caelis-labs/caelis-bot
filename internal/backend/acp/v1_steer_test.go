@@ -987,6 +987,16 @@ func TestAGYV1WorkerSteerTripleOverlapAndTurn2ReusedSession(t *testing.T) {
 	if got := waitReceiptResult(t, c1Done); got.ID != "turn2-c1" || got.Outcome != "sent" || got.Pending {
 		t.Fatal(got)
 	}
+	// A clean prompt write enables steering before the peer emits output.
+	// Synchronize on C1's actual notification before checking its projection.
+	waitFor(t, e, func(api.Snapshot) bool {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		s := e.workers[taskID]
+		return slices.ContainsFunc(s.Items, func(row api.Item) bool {
+			return row.TurnKey == s.Turn && row.ID == s.Turn+"/tool/c1-read"
+		})
+	})
 	live, err := service.WorkerTaskObservation(t.Context(), taskID)
 	if err != nil || live.Task.Status != "running" || !live.CanContinue || live.SteerToken == "" || live.StopToken == "" ||
 		live.FollowupReceipt == nil || live.FollowupReceipt.Pending || live.FollowupReceipt.Outcome != "sent" || live.FollowupReceipt.ID != "turn2-c1" ||
@@ -1128,7 +1138,7 @@ func TestAGYV1WorkerSteerPermissionAndElicitationBoundaries(t *testing.T) {
 
 				// Trigger permission or elicitation; steering MUST immediately close.
 				releaseReceipt(t, workspace, "p1.ask", "go")
-				var card api.Approval
+				var card api.WorkerApprovalStatus
 				waitFor(t, e, func(api.Snapshot) bool {
 					obs, _ := service.WorkerTaskObservation(t.Context(), taskID)
 					if len(obs.Approvals) == 1 && obs.Approvals[0].Status == "pending" && !obs.Task.CanPromptWhileActive && !obs.CanContinue {

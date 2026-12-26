@@ -5,10 +5,22 @@ package api
 import (
 	"context"
 	"os"
+	"slices"
 )
 
 // SilentReminder is the exact final response for a skipped scheduled activation.
 const SilentReminder = "[[CAELIS_REMINDER_SKIP]]"
+
+// WithoutWorkerApprovals keeps native Worker requests on the Bot interaction
+// port. Apply this after combining active and retained owners. Resident and
+// unclassified decisions keep their original user path.
+func (s Snapshot) WithoutWorkerApprovals() Snapshot {
+	worker := func(card Approval) bool { return card.Owner == "task" }
+	if slices.ContainsFunc(s.Approvals, worker) {
+		s.Approvals = slices.DeleteFunc(slices.Clone(s.Approvals), worker)
+	}
+	return s
+}
 
 type Snapshot struct {
 	// ProcessEpoch is an opaque Runtime-binding fence for snapshot revisions.
@@ -513,6 +525,9 @@ type Submission struct {
 	// ModelInputOverride carries an async answer or user-selected upload metadata.
 	// The visible user body remains Text and is retained under the original ID.
 	ModelInputOverride string `json:"-"`
+	// UploadOnlyOverride distinguishes metadata added to ordinary input
+	// from an answer that already had a private model envelope.
+	UploadOnlyOverride bool `json:"-"`
 	// AttachmentOffsets are host-owned byte positions in Text, one per input file.
 	AttachmentOffsets []int          `json:"-"`
 	ID                string         `json:"id"`

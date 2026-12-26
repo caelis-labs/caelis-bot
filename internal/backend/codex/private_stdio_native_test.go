@@ -23,6 +23,55 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 )
 
+// The App Server records the connecting client's name even on isolated
+// Worker threads. Only that exact metadata value is attribution. Check
+// every other field, including extra metadata, for leaked resident context.
+func isolatedWorkerRequest(raw []byte, archive string) bool {
+	var request map[string]any
+	if json.Unmarshal(raw, &request) != nil || request == nil {
+		return false
+	}
+	if meta, ok := request["client_metadata"].(map[string]any); ok && meta["originator"] == "caelis_bot" {
+		delete(meta, "originator")
+	}
+	redacted, err := json.Marshal(request)
+	if err != nil {
+		return false
+	}
+	body := string(redacted)
+	for _, marker := range []string{"caelis_bot", "bot-core", archive, "CODEX_NATIVE_SHARED_MEMORY", "CODEX_NATIVE_HISTORY_FOUND", "synthetic-only"} {
+		if strings.Contains(body, marker) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestWorkerRequestIsolatesResidentContext(t *testing.T) {
+	const archive = "/fixture/ChatHistory"
+	for _, body := range []string{`{"input":[]}`, `{"client_metadata":{"originator":"caelis_bot"},"input":[]}`} {
+		if !isolatedWorkerRequest([]byte(body), archive) {
+			t.Fatal("client attribution was mistaken for resident context")
+		}
+	}
+	for _, body := range []string{
+		`null`, `{`,
+		`{"client_metadata":{"originator":"mcp__caelis_bot"}}`,
+		`{"client_metadata":{"originator":"caelis_bot","extra":"caelis_bot"}}`,
+		`{"client_metadata":{"originator":"caelis_bot"},"tools":[{"name":"mcp__caelis_bot"}]}`,
+		`{"input":[{"originator":"caelis_bot"}]}`,
+		`{"instructions":"bot-core/SKILL.md"}`,
+		`{"instructions":"/fixture/ChatHistory/entry"}`,
+		`{"input":["CODEX_NATIVE_SHARED_MEMORY"]}`,
+		`{"input":["CODEX_NATIVE_HISTORY_FOUND"]}`,
+		`{"input":["synthetic-only"]}`,
+	} {
+		if isolatedWorkerRequest([]byte(body), archive) {
+			t.Errorf("missed resident context or invalid request: %s", body)
+		}
+	}
+}
+
 // Real installed App Server and stdio children, with deterministic local model
 // replies and one synthetic upload. The host never calls StartTask directly.
 func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
@@ -111,8 +160,8 @@ func TestNativePrivateStdioWorkerRoundTrip(t *testing.T) {
 			role = "worker"
 			workerInput = strings.Contains(body, "selected.txt")
 		}
-		if role == "worker" || role == "worker-followup" {
-			isolated = isolated && !strings.Contains(body, "caelis_bot") && !strings.Contains(body, "bot-core") && !strings.Contains(body, archive)
+		if role == "worker" || role == "worker-followup" || role == "peer-worker" {
+			isolated = isolated && isolatedWorkerRequest(raw, archive)
 		}
 		counts[role]++
 		n := counts[role]

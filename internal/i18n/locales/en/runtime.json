@@ -11,6 +11,7 @@
   "unbound": "Unbound",
   "configureModel": "Configure {label}",
   "actionFailed": "Operation could not be completed. Try again.",
+  "actionUnconfirmed": "Couldn’t confirm the result. Check the connection status before trying again.",
   "searchModels": "Search models",
   "searchModelsPlaceholder": "Search connected models",
   "availableModels": "Available models",

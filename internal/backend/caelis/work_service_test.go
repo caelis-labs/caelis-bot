@@ -476,3 +476,39 @@ func TestWorkerExecutionIdentityAdvancesBeforeTerminalResult(t *testing.T) {
 		t.Fatal("Caelis native generation drift", first, next)
 	}
 }
+
+func TestEarlierWorkerSendRemainsReadableAfterNextPrompt(t *testing.T) {
+	s := fixtureSession(t, func(w http.ResponseWriter, r *http.Request) {
+		t.Error("passive receipt lookup contacted Host")
+		http.NotFound(w, r)
+	})
+	addServiceWorker(s, "task", "work", nativeWorkHead("current"))
+	w := s.state.Workers["task"]
+	w.NativeScope = "original-owner"
+	first := workIntent{"task", "first-send", "send", "first-digest"}
+	next := workIntent{"task", "second-send", "send", "second-digest"}
+	w.PromptID = w.operationID("send", next.RequestID)
+	s.state.Workers["task"] = w
+	s.state.Operations[w.PromptID] = journal{Path: "/sessions/work/prompt", Work: &next, Outcome: "accepted"}
+	prior := w.operationID("send", first.RequestID)
+	s.state.Operations[prior] = journal{Path: "/sessions/work/steer", Work: &first, Outcome: "accepted"}
+	if err := s.saveLocked(); err != nil {
+		t.Fatal(err)
+	}
+	restored := New(Options{Directory: filepath.Dir(s.path)})
+	if restored.loadErr != nil || len(restored.WorkStates()) != 1 {
+		t.Fatal("lost original Worker on restart", restored.loadErr)
+	}
+	receipts := restored.WorkStates()[0].InputReceiptList()
+	for _, intent := range []workIntent{first, next} {
+		if !slices.Contains(receipts, api.WorkOperation{WorkOperationQuery: api.WorkOperationQuery(intent), Outcome: "accepted"}) {
+			t.Errorf("missing exact receipt for %s", intent.RequestID)
+		}
+	}
+	j := s.state.Operations[prior]
+	j.Path = "/sessions/other/prompt"
+	s.state.Operations[prior] = j
+	if len(s.WorkStates()[0].InputReceiptList()) != 1 {
+		t.Error("receipt crossed Worker binding")
+	}
+}

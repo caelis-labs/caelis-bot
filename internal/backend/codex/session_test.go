@@ -775,16 +775,22 @@ func TestAttachmentCopiesAndFormsValidateBeforeNativeDispatch(t *testing.T) {
 	}
 }
 func TestCorruptBindingNeverCreatesReplacementConversation(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "binding.json")
-	_ = os.WriteFile(path, []byte("not json"), 0600)
-	s := NewSession(SessionOptions{Directory: t.TempDir(), StateFile: path})
-	defer s.cancelLife()
-	s.start = func(context.Context, Options) (*Client, error) {
-		t.Fatal("started despite corrupt binding")
-		return nil, errors.New("invalid")
-	}
-	if s.Connect(testContext(t)) == nil {
-		t.Fatal("corrupt binding hidden")
+	for name, body := range map[string]string{"invalid": "not json", "missing-version": `{"threadId":"existing"}`, "null": "null"} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "binding.json")
+			if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+				t.Fatal(err)
+			}
+			s := NewSession(SessionOptions{Directory: t.TempDir(), StateFile: path})
+			defer s.cancelLife()
+			s.start = func(context.Context, Options) (*Client, error) {
+				t.Fatal("started despite corrupt binding")
+				return nil, errors.New("invalid")
+			}
+			if s.Connect(testContext(t)) == nil {
+				t.Fatal("corrupt binding hidden")
+			}
+		})
 	}
 }
 

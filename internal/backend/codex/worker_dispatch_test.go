@@ -110,19 +110,26 @@ func TestWorkerDispatchLostReply(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 			defer cancel()
 			seen := make(chan struct{})
+			releaseReply := make(chan struct{})
 			f.mu.Lock()
 			handle := f.handle
 			f.handle = func(msg wireMessage) (any, bool) {
 				value, handled := handle(msg)
 				if handled && msg.Method == method {
 					close(seen)
-					<-ctx.Done()
+					// A reply that races cancellation may legitimately win.
+					// Keep it off the wire until the caller observes the loss.
+					select {
+					case <-releaseReply:
+					case <-t.Context().Done():
+					}
 				}
 				return value, handled
 			}
 			f.mu.Unlock()
 			in := api.TaskStart{RequestID: "dispatch-timeout", Title: "Fixture", Prompt: "private fixture content"}
 			v, err := m.StartTask(ctx, in)
+			close(releaseReply)
 			if !errors.Is(err, context.DeadlineExceeded) || v.ID == "" || v.Outcome != "unknown" {
 				t.Fatal(v, err)
 			}

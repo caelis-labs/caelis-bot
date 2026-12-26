@@ -31,14 +31,21 @@ func TestNativeMCPInterruptDuringToolCall(t *testing.T) {
 	}
 	t.Setenv("CODEX_HOME", home)
 	var mu sync.Mutex
-	requests := 0
-	var requestBodies []string
+	var requests, reviews int
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(io.LimitReader(r.Body, 4<<20))
+		// The probe is outside the built-in Bot allowlist. Answer its native
+		// review separately from the fixture's single business turn.
+		payload := string(body)
+		review := strings.Contains(payload, "risk_level") && strings.Contains(payload, "user_authorization") &&
+			strings.Contains(payload, "dream_probe")
 		mu.Lock()
-		requests++
-		n := requests
-		requestBodies = append(requestBodies, string(body))
+		if review {
+			reviews++
+		} else {
+			requests++
+		}
+		n, sequence := requests, requests+reviews
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/event-stream")
 		emit := func(v any) {
@@ -46,10 +53,14 @@ func TestNativeMCPInterruptDuringToolCall(t *testing.T) {
 			fmt.Fprintf(w, "data: %s\n\n", b)
 			w.(http.Flusher).Flush()
 		}
-		id := fmt.Sprintf("dream-probe-%d", n)
+		id := fmt.Sprintf("dream-probe-%d", sequence)
 		emit(map[string]any{"type": "response.created", "response": map[string]any{"id": id, "status": "in_progress", "output": []any{}}})
 		var item map[string]any
-		if n == 1 {
+		if review {
+			const verdict = `{"risk_level":"low","user_authorization":"high","outcome":"allow","rationale":"The requested probe contacts only the local test interruptor."}`
+			item = map[string]any{"id": id, "type": "message", "role": "assistant", "status": "completed", "phase": "final_answer",
+				"content": []any{map[string]any{"type": "output_text", "text": verdict, "annotations": []any{}}}}
+		} else if n == 1 {
 			item = map[string]any{"id": "provider-item-dream", "type": "function_call", "namespace": "mcp__caelis_bot", "name": "dream_probe", "call_id": "provider-call-dream", "arguments": `{"handoff":"Original task and receipt."}`}
 		} else {
 			item = map[string]any{"id": "provider-item-later", "type": "message", "role": "assistant", "status": "completed", "phase": "final_answer", "content": []any{map[string]any{"type": "output_text", "text": "unexpected follow-up model step", "annotations": []any{}}}}
@@ -121,7 +132,6 @@ for line in sys.stdin:
 	if err := callDecode(ctx, s.client, "mcpServerStatus/list", map[string]any{"threadId": s.binding.ThreadID, "serverName": "caelis_bot"}, &status); err != nil {
 		t.Fatal("MCP fixture status", err)
 	}
-	t.Logf("MCP status: %+v", status)
 	if receipt, err := s.Submit(ctx, api.Submission{ID: "dream-fixture-input", Text: "Invoke dream probe."}, nil); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal(receipt, err)
 	}
@@ -130,29 +140,22 @@ for line in sys.stdin:
 		if err != nil {
 			t.Fatalf("turn/interrupt failed: %v", err)
 		}
-	case <-time.After(4 * time.Second):
+	case <-ctx.Done():
 		mu.Lock()
-		got := requests
-		bodies := append([]string(nil), requestBodies...)
+		got, checked := requests, reviews
 		mu.Unlock()
-		snapshot := s.Snapshot()
-		thread, _ := readThreadState(context.Background(), s.client, s.binding.ThreadID)
-		for i, body := range bodies {
-			t.Logf("request %d has MCP schema=%v, tool_search=%v", i, strings.Contains(body, "dream_probe"), strings.Contains(body, "tool_search"))
-			if at := strings.Index(body, "dream_probe"); at >= 0 {
-				start, end := max(0, at-150), min(len(body), at+250)
-				t.Logf("request %d MCP descriptor: %s", i, body[start:end])
-			}
-		}
-		t.Fatalf("native MCP call never reached interruptor: %v, requests=%d phase=%s message=%s items=%+v native=%+v", ctx.Err(), got, snapshot.Phase, snapshot.Message, snapshot.Items, thread.Turns)
+		t.Fatalf("native MCP call never reached interruptor: %v, requests=%d reviews=%d phase=%s", ctx.Err(), got, checked, s.Snapshot().Phase)
 	}
 	for {
 		state := s.ConversationState()
 		if terminal(state.Status) {
 			mu.Lock()
-			got := requests
+			got, checked := requests, reviews
 			mu.Unlock()
-			t.Logf("native turn status=%s requests=%d thread=%s turn=%s", state.Status, got, state.Session, state.Turn)
+			t.Logf("native turn status=%s requests=%d reviews=%d", state.Status, got, checked)
+			if state.Status != "interrupted" {
+				t.Fatalf("original turn did not end as interrupted: %s", state.Status)
+			}
 			if got != 1 {
 				t.Fatalf("native model continued after interrupt: %d requests", got)
 			}

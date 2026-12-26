@@ -28,6 +28,7 @@ import {AntigravitySetup} from './settings/runtime/AntigravitySetup';
 import {runtimeIDs} from './settings/runtime/connections-loader';
 import {advertisedSpeedValue, onboardingEffort, validSelection} from './settings/runtime/state';
 import {setupStatusKey} from './settings/runtime/setup-status';
+import {runtimeActionErrorKey} from './settings/runtime/model-picker-errors';
 
 const names: Record<string, string> = { caelis: 'built-in', codex: 'Codex', antigravity:'Antigravity' };
 const empty = (runtime: string): Profile => ({ runtime, cliPath: '', caelisStore: '' });
@@ -39,7 +40,7 @@ export function RuntimeSettings({ onboarding = false, onBack,onDone,active=true,
 
 export function RuntimePreparation({ onboarding = false, active=true, onBack,onDone, initialRuntime = '', onBusy, call = backend, host = desktop }: { onboarding?: boolean; active?:boolean; onBack?:()=>void; onDone?: () => void; initialRuntime?: string; onBusy?: (busy: boolean) => void; call?: typeof backend; host?: typeof desktop }) {
  const { t } = useI18n();
- const errorText = (e: unknown) => id==='antigravity'?t('runtime.antigravityCheckFailed'):e instanceof Error?e.message:t('runtime.actionFailed');
+ const errorText = (e: unknown) => t(id==='antigravity'?'runtime.antigravityCheckFailed':runtimeActionErrorKey(e));
  const [activeProfile, setActiveProfile] = useState<Profile | null>(null), [reconnectNeeded, setReconnectNeeded] = useState(false);
  const [overview, setOverview] = useState<SetupOverview | null>(null), [id, setID] = useState(initialRuntime);
  const [profile, setProfile] = useState<Profile>(empty('')), [state, setState] = useState<SetupState | null>(null);
@@ -69,7 +70,7 @@ export function RuntimePreparation({ onboarding = false, active=true, onBack,onD
  useEffect(() => { if (confirm) document.querySelector('.runtime-confirm')?.scrollIntoView({ block: 'nearest' }); }, [confirm]);
  useEffect(() => { onBusy?.(blocked || !!form || !!confirm || locationOpen); return () => onBusy?.(false); }, [blocked, form, confirm, locationOpen, onBusy]);
  const refreshOverview = async () => { const v = await call<SetupOverview>('SetupOverview'); if (alive.current) setOverview(v); return v; };
- useEffect(() => { alive.current = true; void refreshOverview().then(v => { if (!onboarding && !initialRuntime) setID(v.pending || (v.hasRuntimeChoice ? v.active : '')); }).catch(e => setError(errorText(e))); const close = () => {setForm('');setDraftModel('');setDraftParameters(undefined)}; window.addEventListener('settings-close', close); return () => { alive.current = false; epoch.current++; window.removeEventListener('settings-close', close); }; }, [onboarding]);
+ useEffect(() => { alive.current = true; void refreshOverview().then(v => { if (!onboarding && !initialRuntime) setID(v.pending || (v.hasRuntimeChoice ? v.active : '')); }).catch(() => setError(t('runtime.loadRuntimeFailed'))); const close = () => {setForm('');setDraftModel('');setDraftParameters(undefined)}; window.addEventListener('settings-close', close); return () => { alive.current = false; epoch.current++; window.removeEventListener('settings-close', close); }; }, [onboarding]);
  useEffect(() => {
   if (!id) return;
   const generation = ++epoch.current; setState(null); setDraftModel(''); setDraftParameters(undefined); setForm(''); setError(''); setNotice(''); setBusy('detect'); setPreparationFailed(false); working.current = true;

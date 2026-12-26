@@ -6,6 +6,23 @@ import {join} from 'node:path';
 import {readWebEpochProof,webEpochProof} from './frontend-tests.mjs';
 import {stripTypeScriptTypes} from 'node:module';
 import {ConversationOrder} from '../frontend/src/chat-observation.ts';
+import {websiteReceipt} from '../frontend/src/website-receipt.ts';
+
+test('reload keeps an unresolved website submission until its own receipt settles',()=>{
+ const submitted=websiteReceipt(null,'original');
+ assert.equal(submitted.outcome,'unknown');
+ for(const outcome of ['accepted','rejected']){
+  const foreign={requestId:'different',fingerprint:'digest',outcome};
+  assert.equal(websiteReceipt(submitted,'original',foreign),submitted);
+  const pending={...submitted,fingerprint:'digest'};
+  assert.equal(websiteReceipt(pending,'original',{...submitted,fingerprint:'conflict',outcome}),pending);
+  const settled={...pending,outcome};
+  assert.equal(websiteReceipt(pending,'original',settled),settled);
+  assert.equal(websiteReceipt(settled,'original',pending),settled);
+  assert.equal(websiteReceipt(settled,'original'),settled);
+  assert.deepEqual(websiteReceipt(settled,'another'),{...submitted,requestId:'another'});
+ }
+});
 
 // Run the actual browser transport with only TypeScript syntax removed. The
 // browser APIs and authenticated host response are fixtures, never a live Bot.

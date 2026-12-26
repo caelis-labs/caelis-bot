@@ -1,10 +1,13 @@
 package desktop
 
 import (
+	"context"
 	"encoding/json"
+	"slices"
+	"testing"
+
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
-	"testing"
 )
 
 func TestMissingWorkspaceFeedbackClearsTerminalWaiting(t *testing.T) {
@@ -25,6 +28,31 @@ func TestCloseConfirmationProjectionAndCancellation(t *testing.T) {
 	s.taskWindowChanged("owned", taskterminal.WindowEvent{Revision: 2, Phase: taskterminal.WindowIdle, State: taskterminal.WindowForeground, Err: taskterminal.ErrWindowCloseCancelled})
 	if d.failure != "" || d.opening != "" {
 		t.Fatal("cancel displayed as error or left prompt", d)
+	}
+}
+
+func TestTerminalNoticeRecallsOriginalWorkerWithoutChangingTerminal(t *testing.T) {
+	s, d := taskService(t)
+	s.workerTasks = func() []api.Task { return []api.Task{{ID: "a"}, {ID: "b"}} }
+	s.taskWindows = &taskControllerStub{
+		click:  func(context.Context, string) error { t.Fatal("notice toggled a terminal"); return nil },
+		choice: func(context.Context, string, string) error { t.Fatal("notice opened a terminal"); return nil },
+	}
+	var opened []string
+	s.openWorkerHistory = func(id string, toggle bool) { opened = append(opened, workerHistorySection(id, toggle)) }
+	s.taskWindowChanged("b", taskterminal.WindowEvent{Revision: 1, Phase: taskterminal.WindowOpening})
+	s.taskWindowChanged("a", taskterminal.WindowEvent{Revision: 2, Phase: taskterminal.WindowClosing})
+	if err := s.OpenWorkerTask(d.opening); err != nil {
+		t.Fatal(err)
+	}
+	s.taskWindowChanged("a", taskterminal.WindowEvent{Revision: 3, Phase: taskterminal.WindowIdle})
+	s.taskWindowChanged("a", taskterminal.WindowEvent{Revision: 2, Phase: taskterminal.WindowClosing})
+	if err := s.OpenWorkerTask(d.opening); err != nil {
+		t.Fatal(err)
+	}
+	s.taskWindowChanged("b", taskterminal.WindowEvent{Revision: 2, Phase: taskterminal.WindowIdle})
+	if d.opening != "" || !slices.Equal(opened, []string{"worker:a", "worker:b"}) {
+		t.Fatalf("unexpected terminal notice targets %q, pending %q", opened, d.opening)
 	}
 }
 

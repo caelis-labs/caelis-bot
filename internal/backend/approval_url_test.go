@@ -34,12 +34,12 @@ func (e *retainedURLFixture) RetainedApprovalURL(id string) (string, bool, error
 
 func TestApprovalURLReadAndDesktopOpenUseOriginalRetainedOwner(t *testing.T) {
 	resident := &approvalURLFixture{url: "http://localhost:9999/unrelated-resident"}
-	owner := &retainedURLFixture{handled: true, err: errors.New("remote_native_url_not_reachable")}
+	owner := &retainedURLFixture{handled: true, url: "http://127.0.0.1:4444/private", err: errors.New("remote_native_url_not_reachable")}
 	var opened []string
 	s := NewService(resident, nil, nil, func(url string) error { opened = append(opened, url); return nil }, nil)
 	s.ConfigureWorkerInteractions(owner)
-	if _, err := s.ApprovalURL("scoped-original-request"); !errors.Is(err, owner.err) {
-		t.Fatal("host URL reader lost original owner refusal", err)
+	if url, err := ApprovalURL(s, "scoped-original-request"); url != "" || !errors.Is(err, owner.err) {
+		t.Fatal("host URL reader exposed a refused destination or lost the original refusal", err)
 	}
 	if err := s.OpenApprovalURL("scoped-original-request"); !errors.Is(err, owner.err) {
 		t.Fatal("desktop URL navigation lost original owner refusal", err)
@@ -49,7 +49,7 @@ func TestApprovalURLReadAndDesktopOpenUseOriginalRetainedOwner(t *testing.T) {
 	}
 	owner.err = nil
 	owner.url = "https://approval.example.test/original-request"
-	u, err := s.ApprovalURL("scoped-original-request")
+	u, err := ApprovalURL(s, "scoped-original-request")
 	if err != nil || u != owner.url || len(opened) != 0 {
 		t.Fatal("read must return the checked original URL without navigating", u, err, opened)
 	}
@@ -68,12 +68,12 @@ func TestApprovalURLFallsBackOnlyForUnownedRetainedRequest(t *testing.T) {
 	owner := &retainedURLFixture{handled: false}
 	s := NewService(resident, nil, nil, nil, nil)
 	s.ConfigureWorkerInteractions(owner)
-	url, err := s.ApprovalURL("resident-original-request")
+	url, err := ApprovalURL(s, "resident-original-request")
 	if err != nil || url != resident.url || !reflect.DeepEqual(resident.calls, []string{"resident-original-request"}) {
 		t.Fatal("resident native navigator was not preserved", url, err, resident.calls)
 	}
 	resident.err = errors.New("original native request resolved")
-	if _, err := s.ApprovalURL("resident-original-request"); !errors.Is(err, resident.err) {
+	if url, err := ApprovalURL(s, "resident-original-request"); url != "" || !errors.Is(err, resident.err) {
 		t.Fatal("resolved native URL was exposed", err)
 	}
 }

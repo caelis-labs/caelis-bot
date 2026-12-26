@@ -31,7 +31,7 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
   const refresh=async()=>{
    if(disposed||inFlight||interacting.current||document.visibilityState==='hidden')return;
    inFlight=true;const generation=readGeneration.current;
-   try{const state=await desktop<State>(prefix+'ShortcutSettings');if(!disposed&&generation===readGeneration.current&&!interacting.current){loaded(state);failures=0;}}
+   try{const state=await desktop<State>(`${prefix}ShortcutSettings`);if(!disposed&&generation===readGeneration.current&&!interacting.current){loaded(state);failures=0;}}
    catch{if(!disposed&&generation===readGeneration.current&&++failures>=2)readFailed();}
    finally{inFlight=false;}
   };
@@ -41,7 +41,7 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
  },[prefix]);
  useEffect(()=>{if(recording)recorder.current?.focus();},[recording]);
  const cancel=()=>{setRecording(false);setMessage('');requestAnimationFrame(()=>edit.current?.focus());};
- const save=async(v:Shortcut)=>{readGeneration.current++;interacting.current=true;setBusy(true);setRecording(false);setMessage('');try{receive(await desktop<State>('Save'+prefix+'Shortcut',v));}catch{try{receive(await desktop<State>(prefix+'ShortcutSettings'));}catch{}setMessage(t('settings.shortcutChooseAnother'));}finally{interacting.current=false;setBusy(false);requestAnimationFrame(()=>edit.current?.focus());}};
+ const save=async(v:Shortcut)=>{readGeneration.current++;interacting.current=true;setBusy(true);setRecording(false);setMessage('');try{receive(await desktop<State>(`Save${prefix}Shortcut`,v));}catch{try{receive(await desktop<State>(`${prefix}ShortcutSettings`));}catch{}setMessage(t('settings.shortcutChooseAnother'));}finally{interacting.current=false;setBusy(false);requestAnimationFrame(()=>edit.current?.focus());}};
  return <div className="shortcut-setting">
   <SettingRow label={t(title)} description={message?<span role="status">{message}</span>:value.enabled&&(availability==='conflict'||availability==='unavailable')?<span className="shortcut-status" data-state={availability} role="status">{t(availability==='conflict'?'settings.shortcutConflictUnavailable':'settings.shortcutUnavailable')}</span>:undefined}>
    <div className="shortcut-inline" aria-busy={busy}>

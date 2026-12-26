@@ -32,6 +32,13 @@ processes, bytes, files and OS decisions; renderers receive opaque handles and t
 Supported, available, enabled and OS permission remain distinct. Unsupported operations
 fail before changing preferences. `GOWORK=off` excludes sibling private source trees.
 
+Both native hosts register only the backend and desktop `Renderer` receivers
+with Wails. Exporting a Go service method does not grant the UI access to it.
+For a new UI operation, extend the owning `rendererMethods` interface (or the
+platform-specific extension), then run `go run ./cmd/contract-gen` to refresh
+the TypeScript method names. Web upload, receipt and restart handlers keep
+their own authorization checks and do not extend the native bindings.
+
 macOS owns AppKit/Wails surfaces and shared service attachment. Windows uses WebView2,
 current-user Named Pipe/SID checks, private ACL credential files and owned Job Objects.
 Its FileStore is not Windows Credential Manager. Cross-builds and CI do not establish
@@ -45,6 +52,13 @@ approval scope and option IDs. Native identifiers stay internal; product handles
 to the original owner. Optional capabilities require typed discovery/native negotiation.
 A message, card, accepted dispatch or animation never establishes execution success.
 
+Codex and Caelis readers own their [snapshot copies](../internal/backend/api/snapshot_clone.go).
+The host keeps private routing, attachment and decision metadata in memory.
+Only serialization to a UI applies the public JSON contract. Recent reads
+select the current input boundary before copying. The composer drops history,
+private routing and approval details before copying. `InspectInput` borrows
+the published snapshot for the duration of a synchronous read only.
+
 Persist mutation intent, request identity and digest before dispatch. Accepted, rejected
 and unknown are distinct outcomes. Unknown effects reconcile their original receipt;
 they cannot be replayed with a new ID, moved to another Runtime or retried as new work.
@@ -52,6 +66,16 @@ Late replies are fenced by connection/binding generation. Terminal native events
 late responses; replayed/history items deduplicate facts without redispatching effects.
 Historical callback receipts retain their original catalog, configuration, tools version
 and invocation identity.
+
+Initialize required identity and receipt fields only when creating new state.
+Existing ledgers decode into empty values and validate their original schema
+before any migration or publication. An incomplete ledger cannot authorize
+dispatch. A quarantined task keeps its original record and still reserves
+the identifiers that can be read from it. Healthy tasks remain addressable.
+An adopted task may have no input history. Older inputs can predate native
+operation tracking. When a start or send operation exists, its identity
+must match the task and its input index. Stops have a separate identity.
+A missing input index entry cannot authorize replay of a surviving receipt.
 
 For a connected Caelis Host the resident and each Worker serialize their own
 native operations. Rebinding takes exclusive access. A foreground message
@@ -194,13 +218,12 @@ A new edit stays independent of the submitted one. A v1 rejection or loss
 discards unconfirmed provisional activity while retaining output of other
 confirmed inputs in the same turn.
 
-For live Worker requests outside Guardian scope, Worker list and observation
-include a pending user approval count. Interactions separately exposes a
-restricted status and the original card handle. The list joins the latest host
-observation to committed history by task and execution without reopening
-the owner or saving the transient wait. The native card retains the
-request. Stop admission fences further choices and pending notices for that
-execution before the cancellation write completes.
+The Worker list joins the latest host observation to committed history by
+task and execution without reopening the owner or saving the transient wait.
+For live requests outside Guardian scope, the delegating resident receives the
+native request through Interactions. The workbench sees the pending state.
+Stop admission fences further choices and pending notices for that execution
+before the cancellation write completes.
 
 [V2 prompts](https://github.com/agentclientprotocol/agent-client-protocol/blob/0514d64fa228df0b9def0446829d49046fc2e0f4/docs/protocol/v2/prompt-lifecycle.mdx)
 target the negotiated Session in every foreground state. An unknown state
@@ -482,6 +505,12 @@ reads the Runtime projection, including original details and offered options,
 and submits only an offered native option. Missing context or high-risk choices
 are discussed with the user in ordinary conversation. Runtime owns credential
 masking and protocol-level redaction.
+The conversation decision route requires a single pending user request
+across the active and retained owners. A missing observation during recovery
+cannot grant access to a Worker decision. An explicit refusal before dispatch
+releases the channel claim in the same checkpoint as the input receipt.
+An uncertain dispatch keeps its claim until the original owner settles it.
+
 No resident offers a model tool for replacing its Session. Memory review stays
 in the current Session and is
 independent of native compaction.
@@ -506,28 +535,28 @@ authority. A lost receipt requires reconciliation before any new action.
 Codex native questions and MCP forms and session-bound ACP forms travel as
 synchronous approvals. Asynchronous Worker fields use the original call,
 generation and per-field reply claim. Caelis automatic review stays native.
-A manual, sensitive, external, opaque or unsupported request gives the Bot
-only a host handle, task identity, pending state and bounded reason code.
-The original user card stays available. An unsupported bound ACP form can
-only be declined. An unbound request cannot be attached to another task.
+The Bot reads the Runtime projection, including its original fields and
+choices. The native adapter owns protocol redaction. An unsupported bound
+ACP form can only be declined. An unbound request cannot be attached to
+another task.
 
 Only an Antigravity v1 tagged run_command with matching args and rawInput
 can omit BypassSandbox. Its unknown value is distinct from false. A supported
 v2 command subject likewise makes no claim about sandboxing. The Bot reads
 structured fields without the original transport envelope.
 
-Bot coordinates independent Worker requests using the original choices and task context.
-The `decide` and `answer` branches accept `present:true` with just the original
-approval or question ID. This shows the existing card and keeps it pending.
-The approval notification preference binds to the exact request fingerprint.
-Presentation never submits input or changes who may respond. A later answer
-uses the original binding and the same claim as the user-facing channels.
-A permission with only a title and options keeps its native user card even when Bot
-receives the notice, so either can resolve the same request. Marked-secret, URL and
-opaque payloads retain the direct user path. Uncertain private reports
-cannot hide it. Where a resident runtime requests native review, Bot preserves the
-original decision path. Historical decided reviews are display facts and cannot
-become actionable cards.
+Only the delegating Bot can submit a Worker decision. It asks the user for
+missing context or high-risk authorization in ordinary conversation. Desktop,
+Web and messaging channels retain the resident's own approvals. The backend
+also rejects direct user decisions targeting a Worker, including retained
+remote handles. Workbench observations carry only the approval handle, status
+and availability of the original website action. History cannot authorize a
+decision. A lost response is reconciled against the original request.
+
+The `answer` branch accepts `present:true` with the original asynchronous
+question ID. This displays the existing question and keeps it pending. A later
+answer uses the original binding and the same claim as the user-facing channels.
+The `decide` branch accepts only choices offered by the original Runtime.
 
 ## Independent lifecycle and recovery
 
@@ -545,6 +574,13 @@ and answers retain their original targets. Both Sessions use the same Bot
 identity, task manager and Notebook. Startup reads the effective preferences.
 Legacy pending model selection records remain inert.
 Only first activation transfers unsent attachments to an empty target.
+
+The application owns a single task manager. Startup and bounded recovery
+publish it through the same path, including report delivery and tool bindings
+for every retained resident. Artifact reads follow the invoking conversation.
+Plugin listings and details are scoped to the original engine and generation.
+Background connection recovery rechecks the binding before publication and
+stops at restart admission or shutdown.
 
 Worker preferences are saved independently. New tasks bind the selected model
 and execution owner before dispatch. Existing tasks, continuations and receipts
@@ -738,7 +774,10 @@ newer to validate and write standalone MCP entries directly to
 `Notebook/.codex/config.toml` for Codex or `Notebook/.mcp.json` for Caelis.
 Bot defaults the application-owned Notebook to trusted through each Runtime's
 native configuration when its trust is undecided. An explicit untrusted choice
-is preserved. Native approvals still apply to discovered tools. Codex applies
+is preserved. Before writing trust, the Codex adapter durably records the
+pending change. Only a definitive rejection or a read confirming the exact
+trusted and enabled Notebook can clear an uncertain write. Inherited trust
+cannot confirm that write. Native approvals still apply to discovered tools. Codex applies
 changes at the app's existing reconciliation boundary through native reload.
 The native writer and bundled script save the Codex projection under the same
 workspace lock. A private-mode copy in `.codex/.caelis-bot-upgrade.toml`
@@ -810,7 +849,10 @@ Neither case permits replay.
 
 The desktop and Web workbenches join retained messages with the bounded observation
 from the original Worker. The adapters project typed tool rows, diff and
-command output when available. Tool expansion and reading position are
+command output when available. Timeline reads and native control updates
+advance independently. Each differential read sends at most 512 known rows
+and applies the returned order to the same task's retained rows.
+Tool expansion and reading position are
 presentation state. Approvals and answers use the existing interaction owner
 and ledger. Explicit follow-ups use the same Task Manager and original request
 receipt. A stop is fenced by the observed execution. Web follow-up, receipt
@@ -929,8 +971,9 @@ require original task scope, metadata/digest checks and a private copy before op
 readable offline. Adapter limits apply; cache cleanup protects active/unknown operations.
 
 [Original URL challenges](../internal/backend/api/work_url.go) revalidate the original
-pending native request before opening. Reachable HTTP(S) opens A's normal browser;
-opening, webpage effects and native consent are separate facts. Codex's bounded portal
+pending native request before opening from the associated task. Reachable
+HTTP(S) opens A's normal browser. Opening, webpage effects and the resident
+Bot's native decision have independent receipts. Codex's bounded portal
 supports B literal-loopback HTTP static forms with a supported POST on the exact original
 URL. The owner derives target/hidden values; A supplies only scoped field values and
 revision. It is not a general browser proxy. B-only hostname, multistep/GET/redirect/JS,
@@ -1038,8 +1081,22 @@ output already seen before dispatch. A switch retires old unsent parts silently 
 The original transport handles command feedback and existing approval callbacks.
 After a destination change Telegram may remove stale buttons on the confirmed
 original question message, using its recorded pairing and message ID.
+Repeated Telegram updates with a handled receipt never re-enter the current
+short-code resolver. Captions, forwarded messages and quotations are checked
+for private answers before the inbox is persisted or a file is fetched.
+Weixin keeps small ledgers inline. If receipt history would overflow the
+4 MiB checkpoint, v3 stores the original input and output identities in 64
+content-addressed buckets of up to 2 MiB each. The writer confirms the pages
+before publishing their index and collects unused files only after commit.
+A missing or damaged page blocks this channel and preserves the checkpoint.
+Unchanged polls reuse confirmed pages. An update handoff rechecks the root
+and referenced files on disk, including any changed generation. Keep the
+root and its payload directory together. Older readers cannot open v3.
 Channel limits keep their own budgets and do not redirect output.
 Authenticated ingress commits before cursor advance; accepted/unknown sends never replay.
+Both channels require a nonempty ID and state for each durable input. An
+empty or null receipt blocks that channel before dispatch can resume. Only
+an explicit deferral allows an indexed ordinary input to be submitted later.
 Callback/control/ordinary input and output loops remain independent. Telegram pairs one
 private chat with desktop confirmation and coalesces edits under rate limits. Weixin is
 a paired-owner private channel with an owner-input window, bounded allowance and expiry;
@@ -1216,9 +1273,16 @@ QA trust is explicit and separate from production; missing metadata is not a val
 
 Browser commands accept server-issued offers and original operation IDs, never arbitrary
 URLs, executable paths, shell strings or keys. Automatic checks and downloads require
-a subsequent user action to restart. Idle-scheduled installs wait for active work and
-pending decisions. The Web Install and restart action fences new inputs, stops the
-current Bot conversation and checkpoints original Worker owners and unresolved receipts.
+a subsequent user action to restart. Idle-scheduled installs wait for active work,
+pending decisions and live questions, including cards on unloaded transcript pages.
+Completion of a running Worker cannot clear a concurrent input whose own
+receipt is still unresolved. Idle maintenance waits for that receipt too.
+Restart preparation freezes new work on every retained resident and waits for
+connection changes to settle. A paired channel keeps the original ordinary input
+when a resident pause or restart gate refuses it before dispatch. Once dispatch
+is uncertain the channel reconciles the original receipt without resubmitting.
+Failed preparation restores admission. The Web Install and restart action stops the current Bot
+conversation and checkpoints original Worker owners and unresolved receipts.
 Codex and Caelis Workers with independent native owners keep running. An active ACP
 child that still needs the Bot's stdio connection must settle before it can detach.
 Both modes join channel loops and checkpoint their state. The launcher confirms health

@@ -152,6 +152,5 @@ func (s *Service) bindRuntimeLocked(b RuntimeBinding) {
 func (s *Service) finishRuntimeBinding() {
 	s.recoveryMu.Lock()
 	s.recoveryGeneration++
-	s.recoveryFlight = nil
 	s.recoveryMu.Unlock()
 }

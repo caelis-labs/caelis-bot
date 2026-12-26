@@ -73,9 +73,10 @@ type Engine interface {
 // residentState is shared by all provider Sessions of this Bot. In particular,
 // a tool completing on an outgoing Session still writes the same Bot records.
 type residentState struct {
-	daily dailyCycle
-	mu    sync.Mutex
-	state State
+	daily    dailyCycle
+	mu       sync.Mutex
+	state    State
+	notebook atomic.Pointer[notebook.Vault]
 }
 
 type Runtime struct {
@@ -94,7 +95,6 @@ type Runtime struct {
 	eventsErr        error
 	callbacks        *eventcallback.Service
 	callbackUnreg    func()
-	notebook         *notebook.Vault
 	idle             *idleConversation // configured before Start
 	nativeErr        error
 	stopped          bool
@@ -117,8 +117,9 @@ type Runtime struct {
 	cancel           context.CancelFunc
 }
 
-// ConfigureNotebook binds the resident's workspace before tool admission.
-func (r *Runtime) ConfigureNotebook(v *notebook.Vault) { r.notebook = v }
+// ConfigureNotebook publishes the shared workspace, including when it first
+// becomes available after one or more provider Sessions have connected.
+func (r *Runtime) ConfigureNotebook(v *notebook.Vault) { r.notebook.Store(v) }
 
 func (r *Runtime) ConfigureWorkerInteractions(port api.WorkerInteractionPort) {
 	r.mu.Lock()
@@ -135,14 +136,15 @@ func NewForRuntime(path, provider string, action func(string) error) (*Runtime, 
 	if provider == "" {
 		return nil, errors.New("提醒需要明确的运行时")
 	}
-	r := &Runtime{path: path, provider: provider, now: time.Now, action: action, wakeup: make(chan struct{}, 1), residentState: &residentState{state: State{Version: 1, PersonalVersion: 1, ID: rand.Text(), Schedules: []Schedule{}}}}
+	r := &Runtime{path: path, provider: provider, now: time.Now, action: action, wakeup: make(chan struct{}, 1), residentState: &residentState{}}
 	b, e := os.ReadFile(path)
 	if e == nil {
-		r.state = State{} // Existing files must supply identity; never fill missing fields with new defaults.
 		if json.Unmarshal(b, &r.state) != nil || r.state.Version != 1 || r.state.ID == "" || r.state.PersonalVersion > 1 || r.state.PersonalVersion < 0 {
 			return nil, errors.New("Bot 记录无法读取，请保留文件并重试")
 		}
-	} else if !errors.Is(e, os.ErrNotExist) {
+	} else if errors.Is(e, os.ErrNotExist) {
+		r.state = State{Version: 1, PersonalVersion: 1, ID: rand.Text(), Schedules: []Schedule{}}
+	} else {
 		return nil, e
 	}
 	// A process exit pauses missed activation. Repeating schedules resume at the

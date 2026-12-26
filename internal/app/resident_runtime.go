@@ -38,7 +38,6 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 		}
 		return false
 	})
-	resident.ConfigureNotebook(a.notebook)
 	resident.ConfigureReplyRoutes(a.replyRoutes)
 	resident.BindEngine(engine)
 
@@ -109,13 +108,7 @@ func (a *Application) bindResident(engine api.Engine, settings api.RuntimeSettin
 				// the host index after readiness without delaying the Runtime's
 				// completion notification or replaying any tool operation.
 				if a.plugins != nil && len(a.plugins.Selection().Servers) != 0 {
-					go func() {
-						ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-						defer cancel()
-						if err := a.syncPluginIndex(ctx); err != nil && a.host.ReportError != nil {
-							a.host.ReportError(err)
-						}
-					}()
+					a.queuePluginIndex()
 				}
 				a.mu.Lock()
 				vault := a.notebook
@@ -155,9 +148,7 @@ func (a *Application) watchTaskPresentation(manager *tasks.Manager) {
 }
 
 func (a *Application) observeResident(ctx context.Context, entry *residentRuntime) {
-	a.workers.Add(1)
-	go func() {
-		defer a.workers.Done()
+	a.workers.Go(func() {
 		observer := backend.NotificationObserver{Notify: a.host.Notify, Dismiss: a.host.DismissNotification, Locale: a.host.Locale}
 		var revision uint64
 		var priorConnection string
@@ -217,7 +208,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				}
 				snapshot.Items[i] = card
 			}
-			userSnapshot := withoutWorkerApprovals(a.approvalsForNotifications(snapshot))
+			userSnapshot := snapshot.WithoutWorkerApprovals()
 			if a.Weixin != nil {
 				a.Weixin.ObserveTurn(userSnapshot)
 			}
@@ -242,7 +233,7 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 			snapshot.Approvals = append(snapshot.Approvals, a.retainedWorkerApprovals()...)
 			// Worker approvals are delivered through the resident Bot interaction
 			// port. They never enter the user-facing conversation snapshot.
-			snapshot = withoutWorkerApprovals(a.approvalsForNotifications(snapshot))
+			snapshot = snapshot.WithoutWorkerApprovals()
 			if err := a.textControl.Reconcile(snapshot); err != nil && a.host.ReportError != nil {
 				a.host.ReportError(err)
 			}
@@ -259,10 +250,10 @@ func (a *Application) observeResident(ctx context.Context, entry *residentRuntim
 				}
 			}
 		}
-	}()
+	})
 }
 
-func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSettings) (*residentRuntime, error) {
+func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSettings) (entry *residentRuntime, err error) {
 	if err := requireAssistant(engine, settings.Runtime, a.locale()); err != nil {
 		return nil, err
 	}
@@ -270,6 +261,11 @@ func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSetting
 	active, manager, personal := a.companion, a.tasks, a.personal
 	a.mu.Unlock()
 	resident := active.ForProvider(settings.Runtime)
+	defer func() {
+		if err != nil {
+			resident.Close()
+		}
+	}()
 	resident.ConfigureDiagnostics(a.host.Diagnostics)
 	resident.ConfigureWorkerInteractions(residentInteractions{a, resident})
 	if personal != nil {
@@ -281,15 +277,12 @@ func (a *Application) preparePeer(engine api.Engine, settings api.RuntimeSetting
 		resident.ConfigureIdleConversation(a.Backend.BotConversationActivity)
 	}
 	if manager != nil {
+		a.importHostReports(engine, manager)
 		if err := resident.ConfigureTasks(manager, residentReports{a, engine, manager}); err != nil {
 			return nil, err
 		}
 	}
-	entry, err := a.bindResident(engine, settings, resident)
-	if err != nil {
-		resident.Close()
-	}
-	return entry, err
+	return a.bindResident(engine, settings, resident)
 }
 
 // The manager has one producer loop, on the selected resident. Receipt reads

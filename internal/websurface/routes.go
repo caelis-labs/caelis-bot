@@ -1,5 +1,7 @@
 package websurface
 
+import "github.com/caelis-labs/caelis-bot/internal/backend"
+
 // This is the complete network action allowlist. Adding a Go service method
 // does not expose it. Each entry has a fixed path, signature and access class.
 func (s *Server) registerActions() {
@@ -39,7 +41,7 @@ func (s *Server) registerActions() {
 		{Path: "/api/v1/machines/revoke-worker-peer", Function: b.RevokeWorkerPeer, Remote: true},
 		{Path: "/api/v1/diagnostics/read", Function: b.DiagnosticReport, Read: true},
 		{Path: "/api/v1/conversation/snapshot", Function: b.Snapshot, Read: true, Composer: false},
-		{Path: "/api/v1/conversation/approval-url", Function: b.ApprovalURL, Read: true, Composer: false},
+		{Path: "/api/v1/conversation/approval-url", Function: func(id string) (string, error) { return backend.ApprovalURL(b, id) }, Read: true},
 		{Path: "/api/v1/conversation/approval-page", Function: b.ApprovalPage, Read: true},
 		// Secret values stay transient; the original Worker adapter owns the
 		// durable op ID/digest/outcome. No duplicate Web execution journal.

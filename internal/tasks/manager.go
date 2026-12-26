@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -100,6 +99,7 @@ type Manager struct {
 	fileCopies           *workerfiles.Outputs
 	fileCopiesOnce       sync.Once
 	quarantined          map[string]*record
+	quarantinedJSON      []byte // original records, immutable after Open
 	inputResolver        func(context.Context, string) (api.WorkFileContent, error)
 	now                  func() time.Time
 	watchlistChanged     func([]api.TaskPreview)
@@ -167,35 +167,21 @@ func Open(path, root, provider string, work api.WorkRuntime, reports api.SystemD
 	if !filepath.IsAbs(path) || !filepath.IsAbs(root) || provider == "" || work == nil || reports == nil || snapshot == nil {
 		return nil, errors.New(i18n.Text(i18n.DefaultLocale, "host.taskHostConfigIncomplete", nil))
 	}
-	m := &Manager{now: time.Now, path: path, root: root, provider: provider, work: work, reports: reports, snapshot: snapshot, state: state{Version: 1, Records: map[string]*record{}}}
+	m := &Manager{now: time.Now, path: path, root: root, provider: provider, work: work, reports: reports, snapshot: snapshot}
 	if b, e := localstate.ReadAfterWrites(path); e == nil {
-		if json.Unmarshal(b, &m.state) != nil || m.state.Version != 1 || m.state.Records == nil {
-			return nil, errors.New(m.text("host.taskLedgerUnreadable"))
+		if err := m.loadLedger(b); err != nil {
+			return nil, err
 		}
-		m.quarantined = map[string]*record{}
-		for id, r := range m.state.Records {
-			if r != nil && r.FollowupBaseExecution != "" && r.UserFollowup != "" {
-				if r.ContinuationBases == nil {
-					r.ContinuationBases = map[string]string{}
-				}
-				r.ContinuationBases[r.UserFollowup] = r.FollowupBaseExecution
-				r.FollowupBaseExecution = ""
-			}
-			if r != nil && r.View.Status == "unavailable" {
-				r.View.Status = "unknown"
-			}
-			if r == nil || r.View.ID != id || r.Provider == "" {
-				m.quarantined[id] = r
-				delete(m.state.Records, id)
-			}
-		}
-		encoded, _ := json.MarshalIndent(m.state, "", "  ")
-		m.persisted = string(encoded)
-	} else if !errors.Is(e, os.ErrNotExist) {
+	} else if errors.Is(e, os.ErrNotExist) {
+		m.state = state{Version: 1, Records: map[string]*record{}}
+	} else {
 		return nil, e
 	}
 	m.write = m.save
 	if router, ok := work.(api.WorkRouter); ok {
+		legacy, _ := router.(interface {
+			RestoreRemoteWork(id, machine string) (string, error)
+		})
 		for id, r := range m.state.Records {
 			if r.StartRejection != "" {
 				continue // The receipt has no native binding to restore.
@@ -204,9 +190,13 @@ func Open(path, root, provider string, work api.WorkRuntime, reports api.SystemD
 			if runtime == "" && r.View.Machine == "" {
 				runtime = r.Provider
 			}
+			var resolved string
 			var err error
-			resolved, bindErr := router.BindWork(context.Background(), api.TaskStart{Machine: r.View.Machine}, id, runtime)
-			err = bindErr
+			if legacy != nil && r.View.Machine != "" && runtime == "" {
+				resolved, err = legacy.RestoreRemoteWork(id, r.View.Machine)
+			} else {
+				resolved, err = router.BindWork(context.Background(), api.TaskStart{Machine: r.View.Machine}, id, runtime)
+			}
 			if err == nil {
 				r.Runtime = resolved
 			}
@@ -235,17 +225,7 @@ func valid(id, text string) bool {
 // Caller holds mu. A failed save can leave changes for the next passive refresh.
 func (m *Manager) save() (err error) {
 	defer func() { m.refreshDirty = err != nil }()
-	state := m.state
-	if len(m.quarantined) > 0 {
-		state.Records = make(map[string]*record, len(m.state.Records)+len(m.quarantined))
-		for id, r := range m.state.Records {
-			state.Records[id] = r
-		}
-		for id, r := range m.quarantined {
-			state.Records[id] = r
-		}
-	}
-	b, err := json.MarshalIndent(state, "", "  ")
+	b, err := m.encodeLedger()
 	if err != nil {
 		return err
 	}
@@ -255,7 +235,9 @@ func (m *Manager) save() (err error) {
 		}
 		return nil
 	}
-	if err = localstate.Write(m.path, state); err != nil {
+	if err = localstate.Write(m.path, localstate.EncodeDocument(func() ([][]byte, error) {
+		return [][]byte{b}, nil
+	})); err != nil {
 		// A late replacement or a failed parent sync invalidates the
 		// equality shortcut, including when the caller rolls back.
 		m.persisted = ""
@@ -361,6 +343,9 @@ func (m *Manager) applyObservations(states []api.WorkState, currentStatuses map[
 		}
 		r := m.state.Records[v.Task.ID]
 		if r == nil {
+			if m.quarantinedTask(v.Task.ID) {
+				continue
+			}
 			r = &record{Runtime: v.Runtime, Provider: m.provider, Fingerprint: v.StartFingerprint, View: v.Task, Execution: v.ExecutionKey, ReportID: v.PreviousReportID, ReportState: v.PreviousReportState}
 			m.state.Records[v.Task.ID] = r
 			m.refreshDirty, m.refreshReportChanged = true, true
@@ -727,6 +712,9 @@ func prepareWorkspace(root, id string, loc ...i18n.Locale) (string, error) {
 }
 
 func (m *Manager) StartTask(ctx context.Context, in api.TaskStart) (task api.Task, err error) {
+	if m.quarantinedRequest(in.RequestID, in.Machine) {
+		return api.Task{Status: "unknown", Outcome: "unknown"}, errors.New(m.text("host.taskLedgerInvalidOwner"))
+	}
 	if !valid(in.RequestID, in.Prompt) || len(in.Title) > 160 {
 		return m.rejectStartBeforeDispatch(in.RequestID, "task_input_invalid", errors.New(m.text("host.taskRequiresParams")))
 	}
@@ -1141,6 +1129,11 @@ func (m *Manager) rejectMessage(in api.TaskMessage, err error) (api.Task, error)
 }
 
 func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, error) {
+	// A damaged task cannot prove absence of an earlier send, even if
+	// its entire request index was lost. Other tasks have independent IDs.
+	if m.quarantinedTask(in.ID) {
+		return api.Task{ID: in.ID, Status: "unknown", Outcome: "unknown"}, errors.New(m.text("host.taskLedgerInvalidOwner"))
+	}
 	finishInputs := m.beginInputPreparation(len(in.Attachments) > 0 || len(in.Files) > 0)
 	defer finishInputs()
 	var fileErr error

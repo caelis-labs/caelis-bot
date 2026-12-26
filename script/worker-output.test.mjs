@@ -2,12 +2,57 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {workerMessages,workerMessageStart} from '../frontend/src/worker-messages.ts';
 import {createWorkerOutputReader,retainWorkerOutput} from '../frontend/src/worker-output-read.ts';
+import {createWorkerObservationReader} from '../frontend/src/worker-observation.ts';
 import {displayedWorkerTask,workerTitleDetails} from '../frontend/src/worker-title.ts';
 
 const title=task=>workerTitleDetails(task,key=>({'chat.splitRemote':'Remote','chat.modelCustomEndpoint':'Custom endpoint','settings.acpViaCaelis':'ACP via Caelis'}[key]));
 
 const observation=(items,status='running')=>({task:{id:'original-task',status},items,revision:'fixture'});
 const transcript=(text,status='running')=>({status,messages:[{id:'original-message',role:'assistant',text}]});
+
+test('the Worker checkpoint stays within the host limit without clipping the original window',async()=>{
+ const input={id:'input',kind:'user',text:'prompt',status:'completed'};
+ const notices=Array.from({length:515},(_,i)=>({id:'notice-'+i,kind:'approvalNotice',text:'question',status:'pending'}));
+ const incoming={id:'reply',kind:'assistant',text:'partial',status:'inProgress'};
+ let items=[input,...notices];
+ const reads=[];
+ const read=createWorkerObservationReader('original-task',async known=>{
+  const rows=items.map(({id,status})=>({id,revision:status}));
+  const changed=items.filter(({id,status})=>known[id]!==status);
+  reads.push([Object.keys(known).length,changed.length]);
+  if(Object.keys(known).length>512)throw Error('worker_observation_checkpoint_invalid');
+  return {rows,observation:observation(changed)};
+ },()=>assert.fail('an oversized window must not fall back to full reads'));
+ assert.deepEqual((await read()).items,items);
+ items=[input,incoming,{...notices[0],status:'answered'},...notices.slice(1)];
+ assert.deepEqual((await read()).items,items);
+ items=items.slice(1);
+ assert.deepEqual((await read()).items,items);
+ assert.deepEqual((await read()).items,items);
+ assert.deepEqual(reads,[[0,516],[512,6],[512,5],[512,4]]);
+});
+
+test('a Worker delta needs the original task and an exact row revision before reusing cached text',async()=>{
+ const initial={id:'reply',kind:'assistant',status:'inProgress',text:'partial'};
+ const final={...initial,status:'completed',text:'final'};
+ const delta=(revision,items)=>({rows:[{id:'reply',revision}],observation:observation(items)});
+ const foreign=delta('other',[{...initial,text:'foreign'}]);
+ foreign.observation.task.id='other-task';
+ const frames=[delta('old',[initial]),foreign,delta('old',[]),delta('new',[]),delta('new',[final])];
+ const requests=[];
+ let full=0;
+ const read=createWorkerObservationReader('original-task',async known=>{
+  requests.push(known);
+  return frames.shift();
+ },async()=>{full++;return observation([final]);});
+ assert.deepEqual((await read()).items,[initial]);
+ await assert.rejects(read(),/worker_observation_identity_changed/);
+ assert.deepEqual((await read()).items,[initial]);
+ assert.deepEqual((await read()).items,[final]);
+ assert.deepEqual((await read()).items,[final]);
+ assert.equal(full,1);
+ assert.deepEqual(requests,[{},{reply:'old'},{reply:'old'},{reply:'old'},{}]);
+});
 
 test('completed output survives an empty live window until its exact native history message exists',()=>{
  const original={id:'live-original',historyId:'native-original',kind:'assistant',status:'completed',text:'same text'};
@@ -236,6 +281,58 @@ test('slow native history does not block live messages, and close fences both ch
  await f.poll.read();assert.equal(reads,2);assert.equal(f.observations.at(-1).items[0].text,'input 2');
  f.poll.close();finish(transcript('late history'));await first;
  assert.deepEqual(f.histories,[]);
+});
+
+test('a gap in live output holds only the timeline while stop targets and receipts continue to change',async()=>{
+ const anchor={id:'anchor',historyId:'anchor',turnKey:'turn',kind:'user',text:'input',status:'completed'};
+ const reply={...anchor,id:'reply',historyId:'reply',kind:'assistant',status:'inProgress',text:'partial'};
+ const final={...reply,status:'completed',text:'final'};
+ const page=items=>({status:'running',messages:[],history:{items,paged:true}});
+ const waiting=Promise.withResolvers(),started=Promise.withResolvers();
+ let reads=0,view={...observation([anchor]),activeTurnKey:'turn',stopToken:'first'};
+ const f=reader({stableReads:true,readObservation:async()=>view,readHistory:async()=>{
+  if(++reads===1)return page([anchor]);
+  started.resolve();return waiting.promise;
+ }});
+ await f.poll.read();f.advance();
+ view={...view,items:[reply],revision:'partial',stopToken:'second',pendingFollowup:'input-id'};
+ const pending=f.poll.read();
+ await started.promise;
+ assert.equal(f.observations.at(-1).stopToken,'second');
+ view={...view,items:null,stopToken:'third'};
+ await f.poll.read();
+ assert.equal(f.observations.at(-1).stopToken,'third');
+ assert.deepEqual(f.observations.at(-1).items,[anchor],'missing rows cannot act as a new shared history anchor');
+ view={...observation([final],'completed'),revision:'done',followupReceipt:{id:'input-id',outcome:'accepted'}};
+ await f.poll.read();
+ assert.equal(reads,2,'multiple observations must share the same history request');
+ assert.equal(f.observations.at(-1).stopToken,undefined,'a slow history page cannot hold a retired stop target');
+ assert.equal(f.observations.at(-1).followupReceipt.outcome,'accepted');
+ assert.deepEqual(f.observations.at(-1).items,[anchor],'keep the last ordered overlay until the gap closes');
+ waiting.resolve(page([anchor,reply]));
+ await pending;
+ assert.equal(f.observations.at(-1).task.status,'completed');
+ assert.equal(f.observations.at(-1).followupReceipt.outcome,'accepted');
+ assert.deepEqual(f.observations.at(-1).items,[anchor,final],'late history must reconcile the latest overlay');
+});
+
+test('returning to the original revision clears provisional controls after a failed gap read',async()=>{
+ const anchor={id:'anchor',historyId:'anchor',turnKey:'turn',kind:'assistant',text:'start',status:'inProgress'};
+ const baseline={...observation([anchor]),activeTurnKey:'turn'};
+ let reads=0,view=baseline;
+ const f=reader({stableReads:true,readObservation:async()=>view,readHistory:async()=>{
+  if(++reads>1)throw Error('history offline');
+  return {status:'running',messages:[],history:{items:[anchor],paged:true}};
+ }});
+ await f.poll.read();f.advance();
+ view={...baseline,revision:'temporary',items:[{...anchor,id:'later',historyId:'later'}],stopToken:'retired'};
+ await f.poll.read();
+ assert.equal(f.observations.at(-1).stopToken,'retired');
+ view=baseline;
+ await f.poll.read();
+ assert.equal(f.observations.at(-1).stopToken,undefined);
+ assert.equal(f.observations.at(-1).revision,baseline.revision);
+ assert.deepEqual(f.observations.at(-1).items,[anchor]);
 });
 test('a restarted view retains received messages while both native reads are unavailable',async()=>{
  const cached=observation([{id:'u',historyId:'msg-u',kind:'user',text:'preserved',status:'completed'}]);

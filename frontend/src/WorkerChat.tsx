@@ -14,6 +14,7 @@ import {useI18n} from './i18n';
 import {WorkerDisclosure,WorkerTools,WorkerToolRuntime} from './WorkerTools';
 import {WorkerControls,WorkerDelivery,WorkerInputDelivery} from './WorkerControls';
 import {InteractionDrawer,InteractionHistory} from './InteractionDrawer';
+import {WorkerWebsites} from './ApprovalPage';
 import {groupWorkerTimeline,workerMessages,workerLiveReplies,workerTurns,type WorkerMessage} from './worker-messages';
 import {workerDisplayPages,workerHistoryPageKey} from './worker-history-pages';
 import {interactionQueue} from './interaction-queue';
@@ -65,8 +66,9 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
  },[pages.latest,output.observation?.items,output.observation?.windowStartsAt,output.observation?.activeTurnKey]);
  const hasMessages=!!(messages.length||output.earlier?.length);
  const historyLoadFailed=!output.conversation&&!hasMessages&&(output.historyFailed||output.environmentUnavailable);
- // Worker approvals are owned by the resident Bot. The workbench only
- // renders Worker questions that genuinely require user input.
+ // A user can complete the original website. The resident Bot alone
+ // handles the native decision, independently of the website's receipt.
+ const websites=output.currentObservation?.approvals?.filter(item=>item.urlChallenge).map(item=>item.id)??[];
  const requests=showRequests?interactionQueue([],output.observation?.questions):[];
  const status=output.observation?.task.status??output.conversation?.status;
  const history:WorkerHistoryWithTurnStatuses|null|undefined=pages.latest?.history;
@@ -255,6 +257,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
    <p>{t(taskTerminalState==='failed'?'chat.workbenchFailed':'chat.workbenchCancelled')}</p>
    {footerFailureReason&&<p className="worker-run-failed-reason">{footerFailureReason}</p>}
   </div>}
+  <WorkerWebsites key={id} ids={websites} enabled={active&&canEdit&&!output.observationUnavailable} refresh={output.refresh}/>
   <WorkerControls id={id} title={task?.title||t('chat.taskTitle')} value={output.observation}
    unavailable={output.observationUnavailable} canEdit={canEdit} refresh={output.refresh}
    requests={requests.length>0&&<InteractionDrawer queue={requests}

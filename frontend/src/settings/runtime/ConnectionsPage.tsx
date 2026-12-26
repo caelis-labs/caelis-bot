@@ -14,6 +14,7 @@ import {AntigravitySetup} from './AntigravitySetup';
 import {BuiltinRuntimePanel} from './BuiltinRuntimePanel';
 import {CodexRuntimePanel} from './CodexRuntimePanel';
 import {ModelPicker} from './ModelPicker';
+import {runtimeActionErrorKey} from './model-picker-errors';
 import {ModelSourceIcon} from './ModelSourceIcon';
 import {SourceQuotaSummary} from './SourceQuotaSummary';
 import {isQuotaSource,nextQuotaExpiryDelayMs,readSourceQuotas,type QuotaSourceID} from './source-quota';
@@ -68,7 +69,7 @@ export function ConnectionsPage({active=true,refreshKey=0}:{active?:boolean;refr
  const id=route.page==='home'?'caelis':route.id,view=views[id];
  const refreshFailed=!!failures[id]&&!refreshingIDs.includes(id);
  const client=useMemo(()=>createRuntimeSettingsClient(backend,view?.profile??{runtime:id,cliPath:'',caelisStore:''}),[view?.profile.cliPath,view?.profile.caelisStore,id]);
- const textError=(e:unknown)=>e instanceof Error?e.message:t('runtime.actionFailed');
+ const textError=(e:unknown)=>t(runtimeActionErrorKey(e));
  const go=(next:Route)=>{if(action.current)return;setError('');setNotice('');setRoute(next);};
  const back=()=>go(route.page==='runtime'?{page:'home'}:route.page==='connect'?{page:'providers',id}:{page:'runtime',id});
  const cancelReads=()=>{

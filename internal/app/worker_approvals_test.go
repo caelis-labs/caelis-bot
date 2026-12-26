@@ -31,7 +31,7 @@ func (e *serviceApprovalEngine) DecideWork(_ context.Context, in api.WorkDecisio
 func (e *serviceApprovalEngine) WorkApprovalURL(context.Context, string, string) (string, error) {
 	return "", nil
 }
-func TestUserWorkerDecisionUsesSharedContractForActiveAndRetainedOwner(t *testing.T) {
+func TestBotWorkerDecisionUsesSharedContractForActiveAndRetainedOwner(t *testing.T) {
 	for _, retained := range []bool{false, true} {
 		t.Run(map[bool]string{false: "active", true: "retained"}[retained], func(t *testing.T) {
 			target := &serviceApprovalEngine{workerApprovalEngine: &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", Approvals: []api.Approval{{ID: "native-form", NativeID: "raw-native", TaskID: "owned-task", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "submit"}}, Questions: []api.Question{{ID: "secret", Secret: true}}}}}}}
@@ -66,7 +66,7 @@ func (e *workerApprovalEngine) WorkTerminal(context.Context, string) (api.Termin
 	return api.TerminalTarget{}, nil
 }
 
-func TestRetainedWorkerApprovalRemainsVisibleAndUsesOriginalOwner(t *testing.T) {
+func TestRetainedWorkerApprovalStaysWithOriginalBot(t *testing.T) {
 	current := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "offline"}}
 	a, _ := fixtureApp(t, current, Host{})
 	humanIngress := 0
@@ -220,7 +220,7 @@ func TestResidentWorkerApprovalTriagePreservesOriginalChoices(t *testing.T) {
 		}
 	}
 	for _, id := range []string{"needed-risk", "ambiguous"} {
-		if !slices.ContainsFunc(a.Backend.Snapshot().Approvals, func(card api.Approval) bool {
+		if !slices.ContainsFunc(a.WorkerApprovals(), func(card api.Approval) bool {
 			return card.ID == id && card.Status == "pending"
 		}) {
 			t.Fatalf("original approval card unavailable for %s", id)
@@ -232,7 +232,7 @@ func TestResidentWorkerApprovalTriagePreservesOriginalChoices(t *testing.T) {
 	}
 }
 
-func TestTitleOnlyWorkerPermissionKeepsOriginalUserChoice(t *testing.T) {
+func TestTitleOnlyWorkerPermissionKeepsOriginalRuntimeChoice(t *testing.T) {
 	for _, decisionBy := range []string{"bot"} {
 		t.Run(decisionBy, func(t *testing.T) {
 			card := api.Approval{ID: "original", TaskID: "worker", Owner: "task", Status: "pending", Action: "permission", Title: "Read the assigned file?", Choices: []api.Choice{{ID: "native-once", Scope: "allow_once"}}}
@@ -243,7 +243,7 @@ func TestTitleOnlyWorkerPermissionKeepsOriginalUserChoice(t *testing.T) {
 			if a.companion.SystemReceipt(api.WorkerInteractionMessageID("approval", card.ID)).Outcome != "accepted" {
 				t.Fatal("notice was not accepted")
 			}
-			for _, cards := range [][]api.Approval{a.WorkerApprovals(), a.Backend.Snapshot().Approvals} {
+			for _, cards := range [][]api.Approval{a.WorkerApprovals(), a.allApprovalSnapshot().Approvals} {
 				if len(cards) != 1 || cards[0].ID != card.ID || cards[0].Choices[0].ID != "native-once" {
 					t.Fatalf("original approval lost: %+v", cards)
 				}
@@ -258,7 +258,7 @@ func TestTitleOnlyWorkerPermissionKeepsOriginalUserChoice(t *testing.T) {
 	}
 }
 
-func TestWorkerApprovalSecretAndURLNeedDirectUserPath(t *testing.T) {
+func TestWorkerApprovalPayloadsRemainOnBotPort(t *testing.T) {
 	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", Approvals: []api.Approval{
 		{ID: "secret", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "answer"}}, Questions: []api.Question{{ID: "token", Secret: true}}},
 		{ID: "url", Owner: "task", Status: "pending", URL: "https://example.test/login", Choices: []api.Choice{{ID: "accept"}}},
@@ -277,8 +277,8 @@ func TestWorkerApprovalSecretAndURLNeedDirectUserPath(t *testing.T) {
 		if card.Status != "pending" || len(card.Choices) != 1 {
 			t.Fatalf("Runtime projection was cleaned before reaching Bot %+v", card)
 		}
-		if receipt, err := a.PresentWorkerApproval(t.Context(), card.ID); err != nil || receipt.Outcome != "rejected" {
-			t.Fatal("Worker approval card was presented to the user", receipt, err)
+		if err := a.Backend.Decide(t.Context(), api.Decision{ID: card.ID, Choice: card.Choices[0].ID}); err == nil {
+			t.Fatal("user decision port accepted a Worker request")
 		}
 	}
 	for _, id := range []string{"secret", "url", "opaque-diff", "rule"} {
@@ -327,15 +327,15 @@ func TestWorkerApprovalNoticeSurvivesTaskRename(t *testing.T) {
 	}
 }
 
-func TestWorkerApprovalUnacceptedNoticeRetainsOriginalUserCard(t *testing.T) {
+func TestUnacceptedNoticeRetainsOriginalBotRequest(t *testing.T) {
 	for _, outcome := range []string{"rejected", "unknown"} {
 		t.Run(outcome, func(t *testing.T) {
 			e := &workerApprovalEngine{testEngine: newTestEngine(), reportOutcome: outcome, snapshot: api.Snapshot{CanSend: true, Approvals: []api.Approval{{ID: "worker-original", Owner: "task", Status: "pending", Choices: []api.Choice{{ID: "allow"}}}}}}
 			a, _ := fixtureApp(t, e, Host{})
 			startNoticeResident(t, a)
 			a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
-			if got := a.Backend.Snapshot().Approvals; len(got) != 1 || got[0].ID != "worker-original" {
-				t.Fatalf("unaccepted Guardian notice hid original user card: %+v", got)
+			if got := a.WorkerApprovals(); len(got) != 1 || got[0].ID != "worker-original" || len(a.Backend.Snapshot().Approvals) != 0 {
+				t.Fatalf("unaccepted Guardian notice changed original Bot ownership: %+v", got)
 			}
 			if outcome == "unknown" {
 				a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
@@ -436,23 +436,26 @@ func TestWorkerApprovalEventBindsOriginalAction(t *testing.T) {
 	}
 }
 
-func TestApprovalReceiptCannotSuppressDifferentTaskOrChoice(t *testing.T) {
+func TestApprovalReceiptCannotConfirmDifferentTaskOrChoice(t *testing.T) {
 	card := api.Approval{ID: "original", TaskID: "one", Owner: "task", Status: "pending", Action: "read", Target: "fixture", Choices: []api.Choice{{ID: "allow", Scope: "once"}}}
 	e := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{CanSend: true, Approvals: []api.Approval{card}}}
 	a, _ := fixtureApp(t, e, Host{})
 	startNoticeResident(t, a)
 	a.observeWorkerApprovalNotice(t.Context(), e.snapshot)
-	if !a.suppressApprovalNotification(card) {
+	accepted := func(v api.Approval) bool {
+		return a.companion.AcceptedSystemMessage(workerInteractionMessage("approval", approvalEvent(v)))
+	}
+	if !accepted(card) {
 		t.Fatal("missing accepted proof")
 	}
 	changed := card
 	changed.TaskID = "two"
-	if a.suppressApprovalNotification(changed) {
+	if accepted(changed) {
 		t.Fatal("other task inherited notice")
 	}
 	changed = card
 	changed.Choices = []api.Choice{{ID: "decline", Scope: "deny"}}
-	if a.suppressApprovalNotification(changed) {
+	if accepted(changed) {
 		t.Fatal("changed choices inherited notice")
 	}
 }

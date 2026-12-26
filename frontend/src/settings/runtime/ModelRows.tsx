@@ -26,8 +26,9 @@ export function ModelRows({models, selected, unavailable=[], value, disabled, pe
 }) {
  const {t}=useI18n();
  const viewport=useRef<HTMLDivElement>(null), options=useRef<HTMLDivElement>(null);
+ const thumb=useRef<HTMLSpanElement>(null);
  const drag=useRef<{id:number; offset:number}|null>(null);
- const [scroll,setScroll]=useState({max:0, position:0, ratio:1});
+ const [scroll,setScroll]=useState({max:0,thumbSize:1});
  const [focused,setFocused]=useState<string|null>(null);
  const locked=new Set(unavailable);
  const checkedIDs=new Set([...unavailable,...(selected??[value])]);
@@ -35,17 +36,15 @@ export function ModelRows({models, selected, unavailable=[], value, disabled, pe
  const active=focused!==null&&enabled.some(model=>model.model===focused)?focused
   :enabled.some(model=>model.model===value)?value:enabled[0]?.model;
 
- const measure=()=>{
-  const list=viewport.current;
-  if(!list)return;
-  const max=Math.max(0,list.scrollHeight-list.clientHeight);
-  const position=max?list.scrollTop/max:0;
-  const ratio=max?list.clientHeight/list.scrollHeight:1;
-  setScroll(old=>old.max===max&&old.position===position&&old.ratio===ratio?old:{max,position,ratio});
- };
  useLayoutEffect(()=>{
+  const list=viewport.current!;
+  const measure=()=>{
+   const max=Math.max(0,list.scrollHeight-list.clientHeight);
+   const thumbSize=max?Math.max(0.12,list.clientHeight/list.scrollHeight):1;
+   setScroll(old=>old.max===max&&old.thumbSize===thumbSize?old:{max,thumbSize});
+  };
   const observer=new ResizeObserver(measure);
-  observer.observe(viewport.current!);
+  observer.observe(list);
   observer.observe(options.current!);
   measure();
   return()=>observer.disconnect();
@@ -56,16 +55,22 @@ export function ModelRows({models, selected, unavailable=[], value, disabled, pe
   if(checked)revealRow(list,checked);
  },[value,models.length]);
 
- // This rail tracks the native scroll container even with overlay scrollbars hidden.
- const thumbSize=Math.max(0.12,scroll.ratio);
+ // Resize controls the rail layout. Follow native scrolling synchronously
+ // without rerendering every model or waiting for another React commit.
+ const syncThumb=()=>{
+  if(!thumb.current||!viewport.current||!scroll.max){drag.current=null;return;}
+  const position=Math.min(1,Math.max(0,viewport.current.scrollTop/scroll.max));
+  thumb.current.style.top=position*(1-scroll.thumbSize)*100+'%';
+ };
+ useLayoutEffect(syncThumb,[scroll,value,models.length]);
  const moveThumb=(event:PointerEvent<HTMLDivElement>)=>{
   if(drag.current?.id!==event.pointerId||!viewport.current)return;
   const rail=event.currentTarget.firstElementChild!.getBoundingClientRect();
-  const position=(event.clientY-rail.top-drag.current.offset)/(rail.height*(1-thumbSize));
+  const position=(event.clientY-rail.top-drag.current.offset)/(rail.height*(1-scroll.thumbSize));
   viewport.current.scrollTop=Math.max(0,Math.min(1,position))*scroll.max;
  };
  return <div className="model-picker-list" data-overflow={scroll.max>0}>
-  <div className="model-picker-rows" ref={viewport} onScroll={measure}>
+  <div className="model-picker-rows" ref={viewport} onScroll={syncThumb}>
    <div ref={options} className="model-picker-options" role="group" aria-label={t('runtime.model')} aria-busy={pending}
     onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setFocused(null)}}
     onKeyDown={event=>moveChoiceFocus(event,'button[aria-pressed]:not(:disabled)','ArrowUp','ArrowDown',viewport.current)}>
@@ -83,15 +88,15 @@ export function ModelRows({models, selected, unavailable=[], value, disabled, pe
   {scroll.max>0&&<div className="model-picker-scrollbar" aria-hidden="true"
    onPointerDown={event=>{
     if(event.button!==0)return;
-    const thumb=event.currentTarget.querySelector('.model-picker-thumb')!.getBoundingClientRect();
-    const offset=event.clientY>=thumb.top&&event.clientY<=thumb.bottom?event.clientY-thumb.top:thumb.height/2;
+    const box=thumb.current!.getBoundingClientRect();
+    const offset=event.clientY>=box.top&&event.clientY<=box.bottom?event.clientY-box.top:box.height/2;
     event.preventDefault();
     event.currentTarget.setPointerCapture(event.pointerId);
     drag.current={id:event.pointerId,offset};
     moveThumb(event);
    }}
    onPointerMove={moveThumb} onLostPointerCapture={()=>{drag.current=null}}>
-   <span className="model-picker-track"><span className="model-picker-thumb" style={{height:thumbSize*100+'%',top:scroll.position*(1-thumbSize)*100+'%'}}/></span>
+   <span className="model-picker-track"><span ref={thumb} className="model-picker-thumb" style={{height:scroll.thumbSize*100+'%'}}/></span>
   </div>}
  </div>;
 }

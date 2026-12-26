@@ -31,6 +31,17 @@ func FromLocal(ctx context.Context) context.Context {
 	return WithSource(ctx, Endpoint{Channel: "local"})
 }
 
+func (e Endpoint) pairedChannel() bool {
+	return e.Binding != "" && (e.Channel == "telegram" || e.Channel == "weixin")
+}
+
+// HasChannelSource identifies a native inbox that can retain the original
+// input after a pre-dispatch refusal. Never infer it from a request ID.
+func HasChannelSource(ctx context.Context) bool {
+	endpoint, _ := ctx.Value(sourceKey{}).(Endpoint)
+	return endpoint.pairedChannel()
+}
+
 // Token binds deferred sends to one destination generation. Since is the
 // earliest eligible publication (the original admission's Unix microseconds).
 type Token struct {
@@ -93,15 +104,15 @@ func Open(root string) (*Store, error) {
 
 // Load into a separate document. A failed read cannot replace a known route.
 func (s *Store) load() error {
-	state := document{Inputs: map[string]input{}, Routes: map[string]destination{}}
+	var state document
 	body, err := localstate.ReadAfterWrites(s.path)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		state = document{Inputs: map[string]input{}, Routes: map[string]destination{}}
+	case err != nil:
 		return err
-	}
-	if err == nil {
-		if err := json.Unmarshal(body, &state); err != nil || state.Inputs == nil || state.Routes == nil {
-			return errors.New("resident reply destinations are unavailable")
-		}
+	case json.Unmarshal(body, &state) != nil || state.Inputs == nil || state.Routes == nil:
+		return errors.New("resident reply destinations are unavailable")
 	}
 	pending := make(map[string]input)
 	for id, in := range state.Inputs {
@@ -445,8 +456,7 @@ func (s *Store) IsInput(token Token, id string) bool {
 // Keep the same generation on continuation (including Weixin's unsent parts).
 func (s *Store) Refresh(v api.Snapshot, endpoint Endpoint, command string) bool {
 	owner := Session(v)
-	if s == nil || owner == "" || command == "" || endpoint.Binding == "" ||
-		(endpoint.Channel != "telegram" && endpoint.Channel != "weixin") {
+	if s == nil || owner == "" || command == "" || !endpoint.pairedChannel() {
 		return false
 	}
 	s.mu.Lock()

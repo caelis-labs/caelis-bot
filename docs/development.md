@@ -76,6 +76,7 @@ pinned Sparkle and Caelis Runtime artifacts; their versions and hashes are in so
 | --- | --- |
 | `make check` | Generated contracts, schema hashes, public-tree/asset boundaries, frontend/i18n, Node contracts and Go tests; no native window launch or permission request |
 | `make smoke` | Installed Codex handshake and asset checks; no conversation or model call |
+| `make smoke-codex-native` | Opt-in macOS App Server protocol and Worker tests using disposable profiles, local model fixtures and the race detector |
 | `make build` | Native development app, ad-hoc signed by default |
 | `make package` | Local app plus verified read-only DMG/checksum; pinned dmgbuild tools use `.cache/dmg-tools` |
 | `make check-portability` | CGO-free shared-core tests and Windows amd64/Linux arm64 cross-compilation |
@@ -92,6 +93,19 @@ and uses an isolated synthetic provider. Both native CI and release validation a
 Check protocol generation only when changing its inputs; commit the manifest and
 consumed generated contracts together. CI routing and exact-source release gates
 are described in [branch policy](release.md#required-checks-and-branch-policy).
+
+### Native Codex protocol fixtures
+
+Run `make smoke-codex-native` after changing delegation, approval routing,
+Skill discovery, read receipts or channel input. It uses the installed
+`codex` on PATH or the executable in `CAELIS_BOT_TEST_CODEX`. It creates
+synthetic conversations and launches local MCP helpers under temporary
+homes. The fixture providers use loopback and require no account. The suite
+includes revision-checked unread state, so it exercises more CLI capabilities
+than the baseline handshake. It does not qualify a live model or IM account.
+
+Keep frontend builds that replace `frontend/dist` separate from test runs
+that read the bundled card projector. `make check` already orders these steps.
 
 ### Weixin inbound attachments
 

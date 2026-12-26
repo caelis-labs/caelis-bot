@@ -272,8 +272,22 @@ func (s *Session) workerStateLocked(t *taskRecord) api.WorkState {
 
 func (s *Session) workStatesLocked() []api.WorkState {
 	out := []api.WorkState{}
-	for _, t := range s.binding.Tasks {
+	for id, t := range s.binding.Tasks {
 		state := s.workerStateLocked(t)
+		// The host may have missed several replies before reopening. Only
+		// the original binding's send journal can settle those requests.
+		if s.loadErr == nil && id == t.View.ID && !s.binding.LostOwnerTasks[id] {
+			for request, receipt := range t.Requests {
+				if receipt.Kind != "send" || receipt.IntentFingerprint == "" || request == "" || receipt.Outcome == "unknown" {
+					continue
+				}
+				state.InputReceipts = append(state.InputReceipts, api.WorkOperation{
+					WorkOperationQuery: api.WorkOperationQuery{TaskID: id, RequestID: request, Kind: "send", Fingerprint: receipt.IntentFingerprint},
+					Outcome:            receipt.Outcome,
+				})
+			}
+			state.SortInputReceipts()
+		}
 		for key, question := range t.AsyncQuestions {
 			if len(question.Questions) == 0 || question.ObservedAt > 0 && time.Since(time.Unix(question.ObservedAt, 0)) >= 24*time.Hour {
 				continue
@@ -465,7 +479,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		if err == nil {
 			err = ErrProtocol
 		}
-		if definiteTaskRejection(err) {
+		if definiteRequestRejection(err) {
 			t.View.Status = "failed"
 			t.View.Outcome = "rejected"
 			r := t.Requests[in.RequestID]
@@ -476,7 +490,7 @@ func (s *Session) StartWork(ctx context.Context, in api.WorkStart) (api.Task, er
 		_ = s.save()
 		v := t.View
 		s.mu.Unlock()
-		if definiteTaskRejection(err) {
+		if definiteRequestRejection(err) {
 			err = &api.WorkMessageRejection{Code: nativeWorkRejectionCode(err), Cause: err}
 		}
 		return v, err
@@ -602,11 +616,6 @@ func nativeWorkRejectionCode(err error) string {
 	}
 	return ""
 }
-func definiteTaskRejection(err error) bool {
-	var native *NativeError
-	var request *RequestError
-	return errors.As(err, &native) || (errors.As(err, &request) && !request.OutcomeUnknown)
-}
 func (s *Session) taskAdmission(ctx context.Context) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -633,7 +642,7 @@ func (s *Session) recordDispatch(request, method string, started time.Time, err 
 		reason = "deadline"
 	case errors.Is(err, context.Canceled):
 		reason = "cancelled"
-	case definiteTaskRejection(err):
+	case definiteRequestRejection(err):
 		reason = "rejected"
 	case err != nil:
 		reason = "unconfirmed"
@@ -890,7 +899,7 @@ func (s *Session) taskSendResult(t *taskRecord, request string, turn nativeTurn,
 				s.childRuns[t.Thread] = turn.ID
 			}
 		}
-	} else if definiteTaskRejection(err) {
+	} else if definiteRequestRejection(err) {
 		r.Outcome = "rejected"
 		r.Phase = "settled"
 		t.Pending = ""
@@ -1351,7 +1360,7 @@ func (s *Session) stopWork(ctx context.Context, id string, guarded *api.WorkStop
 		if err == nil {
 			r.Outcome = "accepted"
 			r.Phase = "settled"
-		} else if definiteTaskRejection(err) {
+		} else if definiteRequestRejection(err) {
 			r.Outcome = "rejected"
 			r.Phase = "settled"
 		}

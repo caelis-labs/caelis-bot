@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/plugins"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 // Project config is executable configuration. The resident Bot requires its
@@ -17,6 +17,7 @@ import (
 // Read through the connected App Server so shared and private owners agree.
 type workspaceTrust struct {
 	level       string // trusted, untrusted, or absent
+	exact       bool   // An inherited decision cannot confirm a write for this path.
 	reason      string
 	userVersion string
 }
@@ -86,7 +87,7 @@ func readWorkspaceTrust(ctx context.Context, c *Client, directory string) (works
 	}
 	switch {
 	case exact != "":
-		state.level = exact
+		state.level, state.exact = exact, true
 	case ancestorUntrusted:
 		state.level = "untrusted"
 	case ancestorTrusted && state.reason == "":
@@ -98,24 +99,61 @@ func readWorkspaceTrust(ctx context.Context, c *Client, directory string) (works
 	return state, nil
 }
 
-func writeBotWorkspaceTrust(ctx context.Context, c *Client, directory, userVersion string) error {
-	if userVersion == "" {
-		return errors.New("Codex 未返回保存工作目录信任所需的配置版本；请更新 Codex")
+const (
+	trustWriteUnconfirmed = "请在 Codex 中核对工作目录的信任设置。上次变更尚未确认，Bot 不会重复写入。"
+	trustReadUnavailable  = "暂时无法确认工作目录的信任状态。请在 Codex 中核对信任设置和管理策略。"
+)
+
+func (s *Session) trustWritePending() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.binding.TrustWriteUnknown
+}
+
+// The config write has no independent receipt lookup. Persist the fence
+// before dispatch and retain it across process exit until a definitive refusal
+// or a read of the exact workspace confirms trust. The caller holds s.op.
+func (s *Session) checkpointTrustWrite(pending bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.binding.TrustWriteUnknown == pending {
+		if pending {
+			return errors.New(trustWriteUnconfirmed)
+		}
+		return nil
 	}
-	key := "projects." + strconvQuoteConfigKey(directory) + ".trust_level"
+	if s.opts.StateFile == "" {
+		return errors.New("missing workspace trust checkpoint")
+	}
+	s.binding.TrustWriteUnknown = pending
+	if err := s.saveBinding(localstate.WriteAdmission); err != nil {
+		s.binding.TrustWriteUnknown = !pending
+		return err
+	}
+	return nil
+}
+
+func (s *Session) writeBotWorkspaceTrust(ctx context.Context, c *Client, userVersion string) error {
+	if userVersion == "" {
+		return s.trustFailure("请更新 Codex 后再保存工作目录的信任设置。", errors.New("missing user configuration version"))
+	}
+	if err := s.checkpointTrustWrite(true); err != nil {
+		return s.trustFailure("无法保存工作目录的信任记录，本次未更改设置。", err)
+	}
+	key := "projects." + strconvQuoteConfigKey(s.opts.Directory) + ".trust_level"
 	params := map[string]any{
 		"edits":            []any{map[string]any{"keyPath": key, "value": "trusted", "mergeStrategy": "replace"}},
 		"expectedVersion":  userVersion,
 		"reloadUserConfig": true,
 	}
 	if err := callDecode(ctx, c, "config/batchWrite", params, nil); err != nil {
-		var native *NativeError
-		if errors.As(err, &native) {
-			if reason := plugins.SafeDisplayDescription(native.Message); reason != "" {
-				return fmt.Errorf("Codex 未能保存 Bot 工作目录信任: %s: %w", reason, err)
-			}
+		if !definiteRequestRejection(err) {
+			return s.trustFailure(trustWriteUnconfirmed, err)
 		}
-		return fmt.Errorf("Codex 未能保存 Bot 工作目录信任: %w", err)
+		if saveErr := s.checkpointTrustWrite(false); saveErr != nil {
+			return s.trustFailure("无法保存 Bot 工作目录信任核对结果", errors.Join(err, saveErr))
+		}
+		return s.trustFailure("Codex 未能保存工作目录的信任设置。请核对设置和管理策略。", err)
 	}
 	return nil
 }
@@ -146,20 +184,6 @@ func (s *Session) trustFailure(message string, cause error) error {
 	return err
 }
 
-func (s *Session) trustWriteFailure(err error) error {
-	var request *RequestError
-	if errors.As(err, &request) && request.OutcomeUnknown {
-		s.mu.Lock()
-		s.binding.TrustWriteUnknown = true
-		persistErr := s.save()
-		s.mu.Unlock()
-		if persistErr != nil {
-			err = errors.Join(err, fmt.Errorf("无法持久保存未知信任写入回执: %w", persistErr))
-		}
-	}
-	return s.trustFailure(err.Error(), err)
-}
-
 // A transport failure during an observation does not establish a trust decision.
 func (s *Session) trustReadFailure(err error) error {
 	s.mu.Lock()
@@ -168,7 +192,7 @@ func (s *Session) trustReadFailure(err error) error {
 	if retry {
 		return s.connectionError("暂时无法读取工作目录状态，正在恢复连接。", err)
 	}
-	return s.trustFailure(err.Error(), err)
+	return s.trustFailure(trustReadUnavailable, err)
 }
 
 func (s *Session) requireBotWorkspaceTrust(ctx context.Context, c *Client) error {
@@ -180,11 +204,8 @@ func (s *Session) requireBotWorkspaceTrust(ctx context.Context, c *Client) error
 	if err != nil {
 		return s.trustReadFailure(err)
 	}
-	s.mu.Lock()
-	uncertain := s.binding.TrustWriteUnknown
-	s.mu.Unlock()
-	if uncertain && state.level != "trusted" {
-		return s.trustFailure("上次工作目录信任写入结果未确认；请在 Codex 中核对原配置，Bot 不会重复写入", errors.New("workspace trust write outcome unknown"))
+	if s.trustWritePending() && (state.level != "trusted" || !state.exact) {
+		return s.trustFailure(trustWriteUnconfirmed, errors.New("workspace trust write outcome unknown"))
 	}
 	if state.level == "untrusted" {
 		s.mu.Lock()
@@ -206,33 +227,41 @@ func (s *Session) requireBotWorkspaceTrust(ctx context.Context, c *Client) error
 		s.mu.Unlock()
 		return nil
 	}
-	if state.level != "trusted" {
-		if err := writeBotWorkspaceTrust(ctx, c, directory, state.userVersion); err != nil {
-			return s.trustWriteFailure(err)
-		}
-	}
-	verified, err := readWorkspaceTrust(ctx, c, directory)
-	if err != nil && state.level == "trusted" { // Both reads preceded any config write.
-		return s.trustReadFailure(err)
-	}
-	if err != nil || verified.level != "trusted" || verified.reason != "" {
-		if err == nil {
-			err = errors.New("Codex 未确认 Bot 工作目录的有效信任；可能受到组织策略限制")
-		}
-		return s.trustFailure(err.Error(), err)
+	if err := s.verifyWorkspaceTrust(ctx, c, state); err != nil {
+		return err
 	}
 	s.mu.Lock()
 	s.trustBlockedReason = ""
-	if s.binding.TrustWriteUnknown {
-		s.binding.TrustWriteUnknown = false
-		if err := s.save(); err != nil {
-			s.binding.TrustWriteUnknown = true
-			s.mu.Unlock()
-			return s.trustFailure("无法保存 Bot 工作目录信任核对结果", err)
-		}
-	}
 	s.trustApprovalID = ""
 	s.mu.Unlock()
+	return nil
+}
+
+// Automatic setup and explicit acceptance share the same write and readback.
+// Only the latter may reach this point with an explicit untrusted decision.
+func (s *Session) verifyWorkspaceTrust(ctx context.Context, c *Client, state workspaceTrust) error {
+	if state.level != "trusted" {
+		if err := s.writeBotWorkspaceTrust(ctx, c, state.userVersion); err != nil {
+			return err
+		}
+	}
+	verified, err := readWorkspaceTrust(ctx, c, s.opts.Directory)
+	if err != nil && state.level == "trusted" { // Both reads preceded any config write.
+		return s.trustReadFailure(err)
+	}
+	pending := s.trustWritePending()
+	if err != nil || verified.level != "trusted" || verified.reason != "" || pending && !verified.exact {
+		if err == nil {
+			err = errors.New("Codex 未确认 Bot 工作目录的有效信任；可能受到组织策略限制")
+		}
+		if pending {
+			return s.trustFailure(trustWriteUnconfirmed, err)
+		}
+		return s.trustFailure(trustReadUnavailable, err)
+	}
+	if err := s.checkpointTrustWrite(false); err != nil {
+		return s.trustFailure("无法保存 Bot 工作目录信任核对结果", err)
+	}
 	return nil
 }
 
@@ -270,28 +299,11 @@ func (s *Session) decideWorkspaceTrust(ctx context.Context, d api.Decision) erro
 		return s.trustFailure("Codex 连接已中断；请重新连接后核对工作目录信任", ErrClosed)
 	}
 	state, err := readWorkspaceTrust(ctx, c, s.opts.Directory)
-	if err == nil && state.level != "trusted" {
-		s.mu.Lock()
-		uncertain := s.binding.TrustWriteUnknown
-		s.mu.Unlock()
-		if uncertain {
-			err = errors.New("上次工作目录信任写入结果未确认；请在 Codex 中核对原配置，Bot 不会重复写入")
-		} else {
-			err = writeBotWorkspaceTrust(ctx, c, s.opts.Directory, state.userVersion)
-			if err != nil {
-				return s.trustWriteFailure(err)
-			}
-		}
-	}
 	if err != nil {
-		return s.trustFailure(err.Error(), err)
+		return s.trustFailure(trustReadUnavailable, err)
 	}
-	state, err = readWorkspaceTrust(ctx, c, s.opts.Directory)
-	if err != nil || state.level != "trusted" || state.reason != "" {
-		if err == nil {
-			err = errors.New("Codex 未确认 Bot 工作目录信任；可能受到组织策略限制")
-		}
-		return s.trustFailure(err.Error(), err)
+	if err = s.verifyWorkspaceTrust(ctx, c, state); err != nil {
+		return err
 	}
 	s.finishWorkspaceTrustApproval(id, "allowed")
 	return s.connect(ctx)

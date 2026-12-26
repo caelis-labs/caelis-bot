@@ -298,8 +298,8 @@ func TestToolBindingFailureDoesNotConnectAndReleasesEndpoint(t *testing.T) {
 	e := newTestEngine()
 	e.bindErr = errors.New("unsupported tool binding")
 	a, _ := fixtureApp(t, e, Host{})
-	if err := a.Start(); err == nil {
-		t.Fatal("ignored missing tools")
+	if err := a.Start(); !errors.Is(err, e.bindErr) || e.tools == nil {
+		t.Fatal("did not reach the expected binding failure", err)
 	}
 	if e.connected != 0 {
 		t.Fatal("connected without tools")
