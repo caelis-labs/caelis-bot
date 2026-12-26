@@ -108,6 +108,8 @@ func verifyExecutionConfiguration(t *testing.T, ctx context.Context, s *Session,
 	if _, err := os.Stat(outside); !os.IsNotExist(err) {
 		t.Fatal("environment inheritance widened sandbox writes")
 	}
+	// These prompts return before the shell finishes. Publish each marker
+	// atomically so observing its name also means the bytes are available.
 	// Explicit empty inheritance and inherited overrides use separate Sessions.
 	var created, result wire.CommandResult
 	var sid, op string
@@ -135,7 +137,7 @@ func verifyExecutionConfiguration(t *testing.T, ctx context.Context, s *Session,
 			sid = value(created.Resource.Ref)
 		}
 		key := "CASE_ENV_" + strings.ToUpper(tc.name)
-		model.set(key, modelStep{Name: "RunCommand", Args: map[string]any{"command": f.check(t, other) + ` && test -z "${HOST_ONLY+x}" && test "$SESSION_VALUE" = configured && test "${EMPTY_VALUE+x}" = x && printf ok > configured.txt`}})
+		model.set(key, modelStep{Name: "RunCommand", Args: map[string]any{"command": f.check(t, other) + ` && test -z "${HOST_ONLY+x}" && test "$SESSION_VALUE" = configured && test "${EMPTY_VALUE+x}" = x && printf ok > configured.tmp && /bin/mv configured.tmp configured.txt`}})
 		op = "environment-prompt-" + tc.name
 		if err = s.client.json(ctx, "POST", "/sessions/"+idPath(sid)+"/prompt", wire.PromptRequest{OperationId: &op, Input: &key, SourceKind: pointer("user")}, &result, op, ""); err != nil || !succeeded(result.Outcome) {
 			t.Fatal("configured prompt rejected", err)
@@ -159,7 +161,7 @@ func verifyExecutionConfiguration(t *testing.T, ctx context.Context, s *Session,
 	if sid == "" && created.Resource != nil {
 		sid = value(created.Resource.Ref)
 	}
-	model.set("CASE_ENV_ORDINARY", modelStep{Name: "RunCommand", Args: map[string]any{"command": f.check(t, ordinary) + ` && test "$HOST_ONLY" = present && test -z "${SESSION_VALUE+x}" && printf ok > ordinary.txt`}})
+	model.set("CASE_ENV_ORDINARY", modelStep{Name: "RunCommand", Args: map[string]any{"command": f.check(t, ordinary) + ` && test "$HOST_ONLY" = present && test -z "${SESSION_VALUE+x}" && printf ok > ordinary.tmp && /bin/mv ordinary.tmp ordinary.txt`}})
 	op = "ordinary-environment-prompt"
 	if err = host.json(ctx, "POST", "/sessions/"+idPath(sid)+"/prompt", wire.PromptRequest{OperationId: &op, Input: pointer("CASE_ENV_ORDINARY")}, &result, op, ""); err != nil || !succeeded(result.Outcome) {
 		t.Fatal("ordinary prompt rejected", err)

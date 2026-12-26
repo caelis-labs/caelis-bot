@@ -133,6 +133,20 @@ func TestSetupHostAuthoritySecretRedactionAndNoReplay(t *testing.T) {
 		return nil
 	})
 }
+
+// A cold Host may wait up to five seconds for models.dev during connect,
+// the entire waitConnection budget. Exercise its offline fallback immediately
+// while keeping the actual Host, loopback providers and ACP transport local.
+func offlineModelCatalog(t *testing.T) {
+	t.Helper()
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(proxy.Close)
+	t.Setenv("HTTPS_PROXY", proxy.URL)
+	t.Setenv("NO_PROXY", "localhost,127.0.0.1,::1")
+}
+
 func TestNativeSetupIntegration(t *testing.T) {
 	bin := os.Getenv("CAELIS_BOT_TEST_BINARY")
 	if bin == "" {
@@ -140,6 +154,7 @@ func TestNativeSetupIntegration(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 45*time.Second)
 	defer cancel()
+	offlineModelCatalog(t)
 	hostFixture := newNativeHostFixture(t, bin)
 	settings := hostFixture.settings
 	hostFixture.start(t, ctx)
