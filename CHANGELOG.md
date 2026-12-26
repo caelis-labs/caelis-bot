@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.39.3](https://github.com/caelis-labs/caelis-bot/compare/v0.39.2...v0.39.3) (2026-12-26)
+
+
+### Bug Fixes
+
+* bundle Caelis v0.99.0 and verify Host compatibility ([#669](https://github.com/caelis-labs/caelis-bot/issues/669)) ([9e13836](https://github.com/caelis-labs/caelis-bot/commit/9e1383626df9001a8ac9ced9191870ab4d813763))
+* prevent duplicate work and stale approvals during recovery ([#671](https://github.com/caelis-labs/caelis-bot/issues/671)) ([ff58398](https://github.com/caelis-labs/caelis-bot/commit/ff583987ffd1fac1f735c4aef1d107ab3225a826))
+
 ## [0.39.2](https://github.com/caelis-labs/caelis-bot/compare/v0.39.1...v0.39.2) (2026-12-24)
 
 
