@@ -37,7 +37,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
   if(next.view==='settings'&&view.view!=='settings')settingsReturn=view;
   view=next;window.dispatchEvent(new CustomEvent('web-navigation',{detail:next}));
  });
- const navigation=async(next:WebNavigation,replace=false)=>{
+ const navigation=async(next:WebNavigation,replace=false,fromLocation=false)=>{
   const leavingSettings=view.view==='settings'&&webRouteHash(view)!==webRouteHash(next);
   const openingSettings=next.view==='settings'&&view.view!=='settings';
   if(view.section!=='setup'&&((leavingSettings||openingSettings)&&settingsHasModal()||leavingSettings&&!window.dispatchEvent(new Event('settings-navigate',{cancelable:true})))){
@@ -45,9 +45,13 @@ export function createWebTransport(bootstrap:WebBootstrap){
    if(replace)history.replaceState(null,'',webRouteHash(view));
    return;
   }
-  await gatedNavigation(next,replace);
+  // Only the mounted workspace can open/switch settings or return to its
+  // retained route locally. Initial entry, URLs and history always revalidate.
+  const localSettings=!fromLocation&&view.section!=='setup'&&next.section!=='setup'&&
+   (next.view==='settings'||(view.view==='settings'&&next===settingsReturn));
+  await gatedNavigation(next,replace,localSettings);
  };
- const restoreNavigation=()=>navigation(parseWebRoute(location.hash),true).catch(()=>window.dispatchEvent(new Event('web-navigation-failed')));
+ const restoreNavigation=()=>navigation(parseWebRoute(location.hash),true,true).catch(()=>window.dispatchEvent(new Event('web-navigation-failed')));
  window.addEventListener('popstate',restoreNavigation);
  window.addEventListener('hashchange',restoreNavigation);
  class HTTPFailure extends Error{

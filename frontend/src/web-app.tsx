@@ -85,11 +85,13 @@ export function WebApp({client}:{client:WebClient}){
   const apply=()=>content.current?.querySelectorAll<HTMLElement>('.history-surface .compose-area').forEach(node=>{node.inert=!editing;});
   apply();const observer=new MutationObserver(apply);if(content.current)observer.observe(content.current,{childList:true,subtree:true});return()=>observer.disconnect();
  },[editing]);
+ const closeSettings=()=>attemptNavigation(()=>desktop('CloseSettings'));
+ const recovery=retryNavigation&&<Recovery message="暂时无法打开此页面，请重试。" onRetry={retryNavigation}/>;
  return <I18nProvider><SurfaceBoundary><div className="web-app">
   {client.fixture&&<div className="web-editing" role="status">测试后端 · 无真实模型或外部任务执行</div>}
   {editing===false&&(nav?.view==='chat'||taskOpen&&!settingsOpen)&&<div className="web-editing" role="status">另一页面正在编辑。<button onClick={()=>void client.claim(true).then(updateEditor)}>在此继续编辑</button></div>}
   <div className="web-content" ref={content}>
-   {retryNavigation&&<Recovery message="暂时无法打开此页面，请重试。" onRetry={retryNavigation}/>}
+   {!settingsOpen&&recovery}
    {!nav&&!retryNavigation&&<SetupLoading/>}
    {onboarding?<div className="web-settings"><main className="settings-window setup-window"><div className="setup-page"><BotSetup/></div></main></div>:nav&&<>
     <div ref={workspace} className="web-workspace">
@@ -97,14 +99,14 @@ export function WebApp({client}:{client:WebClient}){
       toggle:()=>navigate(taskOpen?{view:'chat'}:retainedTasks.current),
       navigate}}/>
     </div>
-    <div className="web-settings-layer" hidden={!settingsOpen} onPointerDown={event=>{if(event.target===event.currentTarget&&!settingsHasModal())attemptNavigation(()=>desktop('CloseSettings'));}}>
+    <div className="web-settings-layer" hidden={!settingsOpen} onPointerDown={event=>{if(event.target===event.currentTarget&&!settingsHasModal())closeSettings();}}>
      <div className="web-settings web-settings-panel" ref={settingsPanel} role="dialog" aria-modal="true" aria-label="Caelis Bot" data-settings-panel tabIndex={-1} onKeyDown={event=>{
       if(event.key!=='Tab'||settingsHasModal())return;
       const nodes=[...settingsPanel.current!.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href],[tabindex="0"]')].filter(n=>n.getClientRects().length&&!n.closest('[inert]'));
       const first=nodes[0],last=nodes.at(-1);
       if(event.shiftKey&&(document.activeElement===first||document.activeElement===settingsPanel.current)){event.preventDefault();last?.focus();}
       else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}
-     }}><Settings onNavigate={section=>navigate({view:'settings',section})}/></div>
+     }}>{settingsOpen&&recovery}<Settings onCloseSettings={closeSettings} onNavigate={section=>navigate({view:'settings',section})}/></div>
     </div>
    </>}
   </div>

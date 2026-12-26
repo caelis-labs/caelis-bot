@@ -525,3 +525,16 @@ test('shipped quiet clips yield the held meal to activity, drag and lifecycle re
  }finally{motion.dispose();m.dispose();}
  assert.ok(clear(),'releasing the model clears the prop');
 });
+
+test('Web preview posters follow each shipped variant and never replace imported models',()=>{
+ for(const [key,folder] of [
+  [defaultCharacterKey,'caelis-sage-v3'],
+  ['builtin:caelis/star-witch','caelis-star-witch-v1'],
+  ['builtin:whale-girl/maid','whale-girl-maid-v1'],
+ ]){
+  const {poster}=characterSource(key,'');
+  assert.equal(poster,'/portraits/'+folder+'/poster.png');
+  assert.equal(readFileSync('frontend/public'+poster).toString('ascii',1,4),'PNG');
+ }
+ assert.equal(characterSource('example.pack@1.0.0/character/old/static','/content/static.glb').poster,undefined);
+});

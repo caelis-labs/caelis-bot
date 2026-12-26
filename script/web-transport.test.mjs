@@ -72,3 +72,18 @@ test('setup probe deadline outlives ordinary reads; caller cancellation and time
  const cancelled=assert.rejects(withinWebDeadline(wait,45000,caller.signal),{name:'AbortError'});
  caller.abort();await cancelled;
 });
+
+test('local settings actions supersede pending setup successes and failures',async()=>{
+ const pending=[],commits=[];
+ const guard=createNavigationGuard(()=>new Promise((resolve,reject)=>pending.push({resolve,reject})),route=>commits.push(webRouteHash(route)));
+ const first=guard({view:'chat'});
+ pending[0].resolve({hasRuntimeChoice:true});await first;
+ const history=guard({view:'tasks'},true);
+ await guard({view:'settings',section:'appearance'},false,true);
+ pending[1].resolve({hasRuntimeChoice:false});await history;
+ const direct=guard({view:'settings',section:'plugins'},true);
+ await guard({view:'chat'},true,true);
+ pending[2].reject(Error('offline'));await direct;
+ assert.equal(pending.length,3);
+ assert.deepEqual(commits,['#/chat','#/settings/appearance','#/chat']);
+});

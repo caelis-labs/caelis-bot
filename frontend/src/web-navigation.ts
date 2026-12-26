@@ -25,9 +25,13 @@ export function webRouteHash(route:WebNavigation){
 // access to another surface. A late read cannot overtake a newer navigation.
 export function createNavigationGuard(read:()=>Promise<{hasRuntimeChoice:boolean}>,commit:(route:WebNavigation,replace:boolean)=>void){
  let serial=0;
- return async(route:WebNavigation,replace=false)=>{
+ return async(route:WebNavigation,replace=false,localSettings=false)=>{
   const current=++serial;
-  const required=!(await read()).hasRuntimeChoice;
+  // A local settings action also supersedes any pending history read.
+  if(localSettings){commit(route,replace);return;}
+  let required:boolean;
+  try{required=!(await read()).hasRuntimeChoice;}
+  catch(error){if(current!==serial)return;throw error;}
   if(current!==serial)return;
   const next=required?setupRoute:route.section==='setup'?{view:'chat'} as WebNavigation:route;
   commit(next,replace||required);
