@@ -12,6 +12,7 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
+	"github.com/caelis-labs/caelis-bot/internal/tasks"
 )
 
 type registryLocal struct {
@@ -238,5 +239,45 @@ func TestRegistryReadbackKeepsCompletedCleanup(t *testing.T) {
 	value, err := s.readMutationRegistryLocked()
 	if err != nil || value.Mutations[id] != got {
 		t.Fatal("the next save lost the completed cleanup", err)
+	}
+}
+
+func TestLegacyRemoteTaskWithoutRuntimeKeepsMachineDuringRepair(t *testing.T) {
+	root := t.TempDir()
+	path := filepath.Join(root, "machines.json")
+	if err := os.WriteFile(path, []byte(`{"version":2,"profileId":"original"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	local := &registryLocal{}
+	s, err := Open(root, local)
+	if err == nil || s == nil {
+		t.Fatal("expected isolated registry failure")
+	}
+	defer s.Close()
+	ledger := filepath.Join(root, "tasks.json")
+	if err := os.WriteFile(ledger, []byte(`{"version":1,"records":{"job":{"provider":"codex","view":{"id":"job","machine":"target","status":"completed"}}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tasks.Open(ledger, filepath.Join(root, "Tasks"), "codex", s, reviewReports{}, func() api.Snapshot { return api.Snapshot{} }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SendWork(t.Context(), api.TaskMessage{ID: "job"}); err == nil || local.sent != 0 {
+		t.Error("legacy remote input escaped to local owner")
+	}
+	if _, err := s.BindWork(t.Context(), api.TaskStart{Machine: "target"}, "fresh", ""); err == nil || s.route("fresh") != "" {
+		t.Error("failed new reservation retained a remote binding")
+	}
+	if err := os.WriteFile(path, []byte(`{"version":2,"profileId":"original","profiles":{},"routes":{"job":"other"},"runtimes":{"job":"codex"}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.Machines()
+	if s.loadErr == nil || s.route("job") != "target" {
+		t.Error("lost the original machine fence on repair")
+	}
+	if err := os.WriteFile(path, []byte(originalRegistry), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.Machines()) != 1 || s.route("job") != "target" || s.state.Runtimes["job"] != "codex" {
+		t.Error("did not recover runtime from original route")
 	}
 }

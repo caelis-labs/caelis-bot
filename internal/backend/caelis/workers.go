@@ -94,13 +94,16 @@ func (s *Session) WorkAdmission(ctx context.Context) error {
 	return err
 }
 
-// Project only the bound Worker's current send. The task ledger checks the
-// whole query (including the original fingerprint) before settling its request.
-// This uses the existing operation journal and never issues a receipt read.
 func (w worker) sendReceipt(j journal) *api.WorkOperation {
+	return w.boundSendReceipt(w.PromptID, j)
+}
+
+// Check the native operation ID and session even for older prompts. A
+// principal-wide journal can contain operations from many Worker bindings.
+func (w worker) boundSendReceipt(op string, j journal) *api.WorkOperation {
 	in := j.Work
 	if in == nil || in.Kind != "send" || in.TaskID != w.Task.ID || in.RequestID == "" || in.Fingerprint == "" ||
-		w.Binding.SessionId == "" || w.operationID("send", in.RequestID) != w.PromptID {
+		w.Binding.SessionId == "" || w.operationID("send", in.RequestID) != op {
 		return nil
 	}
 	session := "/sessions/" + idPath(w.Binding.SessionId)
@@ -113,6 +116,23 @@ func (w worker) sendReceipt(j journal) *api.WorkOperation {
 func (s *Session) WorkStates() []api.WorkState {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// One pass over the journal, independent of the number of Workers.
+	// A new PromptID must not hide the receipt of an earlier continuation.
+	earlier := make(map[string][]api.WorkOperation)
+	if s.loadErr == nil {
+		for id, j := range s.state.Operations {
+			if j.Work == nil || j.Work.Kind != "send" || j.Outcome == "unknown" {
+				continue
+			}
+			w, ok := s.state.Workers[j.Work.TaskID]
+			if !ok || id == w.PromptID {
+				continue
+			}
+			if receipt := w.boundSendReceipt(id, j); receipt != nil {
+				earlier[w.Task.ID] = append(earlier[w.Task.ID], *receipt)
+			}
+		}
+	}
 	out := []api.WorkState{}
 	for _, w := range s.state.Workers {
 		v := s.workerViewLocked(w)
@@ -133,7 +153,9 @@ func (s *Session) WorkStates() []api.WorkState {
 			SteerToken:       s.workerSteerTokenLocked(w, v),
 			StopExecutionKey: stopKey, StopRequested: w.Stopped, StopAcknowledged: s.workerStopAcknowledged(w, stopKey),
 			StartFingerprint: w.Fingerprint, InputReceipt: w.sendReceipt(s.state.Operations[w.PromptID]),
+			InputReceipts: earlier[w.Task.ID],
 		}
+		state.SortInputReceipts()
 		if s.connected && !w.Stopped && v.Status == "waiting_approval" {
 			state.PendingUserApprovals = 1
 		}

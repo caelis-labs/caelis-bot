@@ -39,6 +39,16 @@ func TestPausedResidentKeepsQueuedChannelInput(t *testing.T) {
 			if got, err := r.SubmitUser(replyroute.FromLocal(ctx), in, nil); err != nil || got.Outcome != "rejected" || e.input != 0 {
 				t.Fatal("local composer acquired channel queue semantics", got, err)
 			}
+			for _, private := range []api.Submission{
+				{ID: "private-answer", ModelInputOverride: "synthetic"},
+				{ID: "owner-bound", SystemOwner: "original"},
+				{ID: "system-notice", HostNotice: true},
+				{ID: "scheduled", Scheduled: true},
+			} {
+				if got, err := r.SubmitUser(ctx, private, nil); err != nil || got.Outcome != "rejected" || e.input != 0 {
+					t.Fatal("private or system input entered the ordinary channel queue", err)
+				}
+			}
 			r.ResumeAfterUpdate()
 			if got, err := r.SubmitUser(ctx, in, nil); err != nil || got.ID != in.ID || got.Outcome != "accepted" || e.input != 1 {
 				t.Fatal("did not submit the original queued input exactly once", got, err)

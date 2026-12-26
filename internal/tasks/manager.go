@@ -179,6 +179,9 @@ func Open(path, root, provider string, work api.WorkRuntime, reports api.SystemD
 	}
 	m.write = m.save
 	if router, ok := work.(api.WorkRouter); ok {
+		legacy, _ := router.(interface {
+			RestoreRemoteWork(id, machine string) (string, error)
+		})
 		for id, r := range m.state.Records {
 			if r.StartRejection != "" {
 				continue // The receipt has no native binding to restore.
@@ -187,9 +190,13 @@ func Open(path, root, provider string, work api.WorkRuntime, reports api.SystemD
 			if runtime == "" && r.View.Machine == "" {
 				runtime = r.Provider
 			}
+			var resolved string
 			var err error
-			resolved, bindErr := router.BindWork(context.Background(), api.TaskStart{Machine: r.View.Machine}, id, runtime)
-			err = bindErr
+			if legacy != nil && r.View.Machine != "" && runtime == "" {
+				resolved, err = legacy.RestoreRemoteWork(id, r.View.Machine)
+			} else {
+				resolved, err = router.BindWork(context.Background(), api.TaskStart{Machine: r.View.Machine}, id, runtime)
+			}
 			if err == nil {
 				r.Runtime = resolved
 			}
@@ -1122,8 +1129,9 @@ func (m *Manager) rejectMessage(in api.TaskMessage, err error) (api.Task, error)
 }
 
 func (m *Manager) SendTask(ctx context.Context, in api.TaskMessage) (api.Task, error) {
-	// A follow-up belongs to its task, unlike a start without a handle.
-	if m.quarantinedTask(in.ID) && m.quarantinedRequest(in.RequestID, "") {
+	// A damaged task cannot prove absence of an earlier send, even if
+	// its entire request index was lost. Other tasks have independent IDs.
+	if m.quarantinedTask(in.ID) {
 		return api.Task{ID: in.ID, Status: "unknown", Outcome: "unknown"}, errors.New(m.text("host.taskLedgerInvalidOwner"))
 	}
 	finishInputs := m.beginInputPreparation(len(in.Attachments) > 0 || len(in.Files) > 0)

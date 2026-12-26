@@ -297,3 +297,26 @@ func TestResolvedApprovalDoesNotBlockConversationChange(t *testing.T) {
 		t.Fatal("pending approval was ignored")
 	}
 }
+
+func TestIdleUpdateIgnoresOnlyHistoricalACPDecisionOnRetainedResident(t *testing.T) {
+	a, engines := routingApp(t)
+	for _, runtime := range []string{"antigravity", "codex"} {
+		if err := a.activateRuntime(t.Context(), api.RuntimeSettings{Runtime: runtime}, false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	previous := engines["antigravity"]
+	previous.mu.Lock()
+	previous.view.Approvals = []api.Approval{{ID: "original", Status: "unknown"}}
+	previous.mu.Unlock()
+	if err := prepareAfterSwitch(t, a.PrepareIdleUpdate); err == nil || err.Error() != "decision pending" {
+		t.Fatal("active unknown approval did not block", err)
+	}
+	previous.mu.Lock()
+	previous.view.Approvals[0].HistoryOnly = true
+	previous.mu.Unlock()
+	if err := prepareAfterSwitch(t, a.PrepareIdleUpdate); err != nil {
+		t.Fatal("closed ACP history blocked update", err)
+	}
+	a.CancelUpdate()
+}

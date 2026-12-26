@@ -246,3 +246,32 @@ func TestTelegramPrivacyPreservesCallbackIdentityAcrossUpdate(t *testing.T) {
 		t.Fatal("native callback target changed")
 	}
 }
+
+func TestPrivateInputRejectionRetriesOnlyAfterCheckpoint(t *testing.T) {
+	for _, prior := range []string{"", "unknown"} {
+		b, c := testBridge(t, Host{})
+		paired(b)
+		const request = "private-input-original"
+		if prior != "" {
+			b.state.Inputs[request] = prior
+		}
+		path := b.path
+		b.path = t.TempDir()
+		for range 2 {
+			if b.rejectPrivateInput(t.Context(), c, 10, request) {
+				t.Fatal("failed checkpoint confirmed rejection")
+			}
+			if got, ok := b.state.Inputs[request]; got != prior || ok != (prior != "") {
+				t.Fatalf("failed save changed original receipt from %q to %q", prior, got)
+			}
+		}
+		b.path = path
+		if !b.rejectPrivateInput(t.Context(), c, 10, request) {
+			t.Fatal("rejection was not saved after repair")
+		}
+		restored, err := Open(filepath.Dir(path), Host{})
+		if err != nil || restored.state.Inputs[request] != "rejected" {
+			t.Fatal("missing durable rejection", err)
+		}
+	}
+}

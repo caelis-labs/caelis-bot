@@ -126,11 +126,21 @@ func (b *Bridge) restoreIngressPrivacy() {
 }
 
 func (b *Bridge) rejectPrivateInput(ctx context.Context, c client, chat int64, request string) bool {
+	b.mu.Lock()
+	previous, had := b.state.Inputs[request]
+	b.state.Inputs[request] = "rejected"
+	if err := b.saveLocked(); err != nil {
+		if had {
+			b.state.Inputs[request] = previous
+		} else {
+			delete(b.state.Inputs, request)
+		}
+		b.mu.Unlock()
+		return false
+	}
+	b.mu.Unlock()
 	b.sendInputFeedback(ctx, c, chat, request, b.text(
 		"Send your answer as a separate text message without forwarding, quoting or attaching files. This message was not submitted.",
 		"请将回答作为独立文字消息发送，不要转发、引用或添加附件。本次消息未提交。"))
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.state.Inputs[request] = "rejected"
-	return b.saveLocked() == nil
+	return true
 }

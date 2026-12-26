@@ -140,8 +140,18 @@ func TestIdleUpdateWaitsForInputDuringActiveExecution(t *testing.T) {
 	}
 	m.ResumeAfterUpdate()
 	v := f.states[id]
-	v.InputReceipt = &api.WorkOperation{WorkOperationQuery: m.state.Records[id].Operations[in.RequestID], Outcome: "accepted"}
+	v.InputReceipt = &api.WorkOperation{WorkOperationQuery: m.state.Records[id].Operations[in.RequestID], Outcome: "accepted", Pending: true}
 	f.states[id] = v
+	if err := m.RefreshWatchlist(); err != nil || m.NotebookIdle() || m.PauseIfIdle(guard) == nil {
+		t.Fatal("pending receipt released idle work", err)
+	}
+	v.InputReceipt.Pending = false
+	save := m.write
+	m.write = func() error { return errors.New("checkpoint failed") }
+	if err := m.RefreshWatchlist(); err == nil || m.NotebookIdle() {
+		t.Fatal("failed receipt checkpoint released maintenance")
+	}
+	m.write = save
 	if err := m.PauseIfIdle(guard); err != nil || f.calls != 1 {
 		t.Fatal("original receipt did not clear the pending input without replay", err)
 	}

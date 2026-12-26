@@ -38,7 +38,7 @@ func CheckSessionIdle(v api.Snapshot) error {
 		return errors.New("authorization pending")
 	}
 	for _, approval := range v.Approvals {
-		if approval.Status != "resolved" {
+		if !approval.HistoryOnly && approval.Status != "resolved" {
 			return errors.New("decision pending")
 		}
 	}

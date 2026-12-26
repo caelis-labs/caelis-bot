@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"slices"
+	"strings"
 )
 
 // WorkRuntime is the native execution port consumed by the application's task
@@ -97,7 +99,8 @@ type WorkState struct {
 	// InputReceipt identifies the original prompt independently of execution status.
 	InputReceipt *WorkOperation `json:",omitempty"`
 	StartReceipt *WorkOperation `json:",omitempty"`
-	// InputReceipts holds additional input operations sharing this execution.
+	// InputReceipts holds additional operations on the same binding.
+	// Earlier receipts settle only their own request, never this execution.
 	InputReceipts []WorkOperation `json:",omitempty"`
 	// LastActivityAt is Unix milliseconds from native activity or its live
 	// durable receipt. An owner without time evidence leaves it zero.
@@ -165,6 +168,11 @@ func (s WorkState) CurrentSteerToken() string {
 		return ""
 	}
 	return s.SteerToken
+}
+
+// SortInputReceipts keeps snapshots stable across native journal map iteration.
+func (s *WorkState) SortInputReceipts() {
+	slices.SortFunc(s.InputReceipts, func(a, b WorkOperation) int { return strings.Compare(a.RequestID, b.RequestID) })
 }
 
 // InputReceiptList returns all input receipts carried by this observation,

@@ -3,6 +3,7 @@ package app
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,15 +11,18 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/bot"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 	"github.com/caelis-labs/caelis-bot/internal/tasks"
 )
 
 type inputReferenceEngine struct {
 	api.Engine
-	snapshot api.Snapshot
-	path     string
-	resolver int
-	input    api.Submission
+	snapshot    api.Snapshot
+	path        string
+	resolver    int
+	input       api.Submission
+	submissions int
 }
 
 type inputWorkerFixture struct {
@@ -53,6 +57,7 @@ func (w *inputWorkerFixture) SendWork(ctx context.Context, in api.TaskMessage) (
 
 func (e *inputReferenceEngine) Snapshot() api.Snapshot { return e.snapshot }
 func (e *inputReferenceEngine) Submit(_ context.Context, in api.Submission, _ []api.InputFile) (api.Receipt, error) {
+	e.submissions++
 	e.input = in
 	return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
 }
@@ -157,5 +162,55 @@ func TestResidentArtifactUsesInvokingProviderAfterSwitch(t *testing.T) {
 	invocation = api.ToolInvocation{CallID: "incomplete"}
 	if _, err := resolve(); err == nil || current.resolver != 0 {
 		t.Fatal("malformed invocation fell through to the selected Runtime")
+	}
+}
+
+func TestPausedRemoteUploadKeepsOriginalInput(t *testing.T) {
+	for _, channel := range []string{"weixin", "telegram"} {
+		t.Run(channel, func(t *testing.T) {
+			root := t.TempDir()
+			engine := &inputReferenceEngine{snapshot: api.Snapshot{Connection: "ready"}}
+			back := backend.NewService(engine, nil, nil, nil, nil)
+			backend.ConfigureWorkerInputs(back, filepath.Join(root, "uploads"))
+			resident, err := bot.New(filepath.Join(root, "bot.json"), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resident.BindEngine(engine)
+			var staged []string
+			back.SetUserSubmitter(func(ctx context.Context, in api.Submission, files []api.InputFile) (api.Receipt, error) {
+				if len(files) != 1 || !strings.Contains(in.ModelInputOverride, "upload-file:") {
+					t.Fatal("upload was not retained")
+				}
+				staged = append(staged, files[0].Path)
+				return resident.SubmitUser(ctx, in, files)
+			})
+			path := filepath.Join(root, "source.txt")
+			if err := os.WriteFile(path, []byte("synthetic"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			ctx := replyroute.WithSource(t.Context(), replyroute.Endpoint{Channel: channel, Binding: "paired"})
+			in := api.Submission{ID: channel + "-original", Text: "queued"}
+			files := []api.InputFile{{Name: "source.txt", Path: path}}
+			if err := resident.PauseIfIdle(func() error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := backend.SubmitRemote(ctx, back, in, files); !errors.Is(err, api.ErrRecoveryPending) || got != (api.Receipt{}) || engine.submissions != 0 {
+				t.Fatal("queued attachment consumed while paused", got.Outcome, err)
+			}
+			resident.ResumeAfterUpdate()
+			if got, err := backend.SubmitRemote(ctx, back, in, files); err != nil || got.Outcome != "accepted" || got.ID != in.ID || engine.input.ID != in.ID || engine.submissions != 1 {
+				t.Fatal("original upload not admitted", got.Outcome, err)
+			}
+			if len(staged) != 2 || staged[0] == path || staged[1] != staged[0] {
+				t.Fatal("retry did not reuse original upload")
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if data, err := os.ReadFile(staged[0]); err != nil || string(data) != "synthetic" {
+				t.Fatal("original bytes not retained", err)
+			}
+		})
 	}
 }

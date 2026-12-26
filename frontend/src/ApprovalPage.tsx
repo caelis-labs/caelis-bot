@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {backend} from './desktop';
 import type {WorkURLPage,WorkURLReceipt} from './backend/contract';
 import {SettingsDialog} from './settings/runtime/SettingsDialog';
@@ -19,12 +19,26 @@ export async function openApprovalWebsite(id:string,onPage:(id:string)=>void){
 export function WorkerWebsites({ids,enabled,refresh}:{ids:string[];enabled:boolean;refresh:()=>void}){
  const {t}=useI18n();
  const [opening,setOpening]=useState(false),[page,setPage]=useState(''),[failed,setFailed]=useState('');
+ // A second click can arrive before React commits the disabled button.
+ // Losing the original surface invalidates the fallback, even after refocus.
+ const pending=useRef<{id:string;stale:boolean}|null>(null);
+ useLayoutEffect(()=>{
+  const invalidate=()=>{if(pending.current)pending.current.stale=true};
+  window.addEventListener('blur',invalidate);
+  return()=>{invalidate();window.removeEventListener('blur',invalidate)};
+ },[]);
+ useLayoutEffect(()=>{
+  const attempt=pending.current;
+  if(attempt&&(!enabled||!ids.includes(attempt.id)))attempt.stale=true;
+ },[enabled,ids]);
  const open=async(id:string)=>{
-  if(opening||!enabled)return;
+  if(pending.current||page||!enabled||!ids.includes(id))return;
+  const attempt={id,stale:false};
+  pending.current=attempt;
   setOpening(true);setFailed('');
-  try{await openApprovalWebsite(id,setPage);}
-  catch{setFailed(id);}
-  finally{setOpening(false);}
+  try{await openApprovalWebsite(id,()=>{if(!attempt.stale)setPage(id)});}
+  catch{if(!attempt.stale)setFailed(id);}
+  finally{pending.current=null;setOpening(false);}
  };
  return <>
   {ids.map((id,index)=><div className="worker-chat-notice" key={id}>
@@ -44,9 +58,21 @@ export function ApprovalPage({id,onClose,enabled=true}:{id:string;onClose:()=>vo
  const key='caelisbot.url-submit:'+id;
  const [page,setPage]=useState<WorkURLPage|null>(null),[values,setValues]=useState<Record<string,string>>({}),[receipt,setReceipt]=useState<WorkURLReceipt|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const inFlight=useRef(false),operation=useRef('');
- const retain=(value:string)=>{operation.current=value;try{if(value)sessionStorage.setItem(key,value);else sessionStorage.removeItem(key)}catch{/* Original owner also retains ID/digest; no automatic replay. */}};
+ const currentReceipt=useRef<WorkURLReceipt|null>(null);
+ const retain=(value:string)=>{
+  operation.current=value;
+  try{sessionStorage.setItem(key,value)}catch{/* The owner also retains the operation. */}
+ };
  const record=(request:string,next?:WorkURLReceipt)=>{
-  if(request===operation.current)setReceipt(previous=>websiteReceipt(previous,request,next));
+  if(request!==operation.current)return;
+  const result=websiteReceipt(currentReceipt.current,request,next);
+  currentReceipt.current=result;
+  setReceipt(result);
+  // Reload, explicit checks and submission share the same identity and
+  // fingerprint checks. A late rejection cannot clear a newer submission.
+  if(result.outcome==='rejected'){
+   try{if(sessionStorage.getItem(key)===request)sessionStorage.removeItem(key)}catch{/* Keep the confirmed result in memory. */}
+  }
  };
  useEffect(()=>{
   let active=true;
@@ -63,7 +89,9 @@ export function ApprovalPage({id,onClose,enabled=true}:{id:string;onClose:()=>vo
    if(!active)return;setPage(next);setValues(Object.fromEntries((next.fields??[]).map(f=>[f.name,f.value])));
    if(next.operation){
     if(!next.operation.requestId){setPage(null);setError(t('chat.urlPageUnavailable'));return;}
-    retain(next.operation.requestId);
+    // An unrelated refusal is not evidence about the saved submission.
+    if(operation.current&&next.operation.requestId!==operation.current&&next.operation.outcome==='rejected')return;
+    if(next.operation.requestId!==operation.current)retain(next.operation.requestId);
     record(next.operation.requestId,next.operation);
    }
   }).catch(cause=>{if(active)setError(t(String(cause).includes('worker_url_page_unsupported')?'chat.urlPageUnsupported':'chat.urlPageUnavailable'))});
@@ -83,7 +111,6 @@ export function ApprovalPage({id,onClose,enabled=true}:{id:string;onClose:()=>vo
   try{
    const next=await backend<WorkURLReceipt>('SubmitApprovalPage',id,request,page.revision,values);
    record(request,next);
-   if(next.requestId===request&&next.outcome==='rejected')retain('');
   }catch{
    record(request);
   }finally{setValues({});inFlight.current=false;setBusy(false)}

@@ -1123,3 +1123,32 @@ func TestRuntimeRecoveryDoesNotPretendToInstallEveryPlugin(t *testing.T) {
 		t.Fatal("shared recovery changed confirmed package state", view)
 	}
 }
+
+func TestPluginIndexShutdownCancellationAndWriteFailure(t *testing.T) {
+	for _, shutdown := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		e := &inspectingPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()}}
+		var reported []error
+		a, root := fixtureApp(t, e, Host{ReportError: func(err error) { reported = append(reported, err) }})
+		a.plugins = notesMarketplace(t, "https://example.invalid")
+		if _, err := a.PluginAction(t.Context(), "notes", "install"); err != nil {
+			t.Fatal(err)
+		}
+		a.workers.Wait()
+		a.skillPath = filepath.Join(root, "app-skills", "bot-core", "SKILL.md")
+		if shutdown {
+			e.afterRead = cancel
+		} else if err := os.MkdirAll(filepath.Join(root, "app-skills", "mcp-tools.json"), 0700); err != nil {
+			t.Fatal(err)
+		}
+		a.pluginSyncPending = true
+		a.reconcilePlugins(ctx)
+		if shutdown && (ctx.Err() == nil || len(reported) != 0) {
+			t.Errorf("shutdown during index read produced warnings: %v", reported)
+		}
+		if !shutdown && len(reported) != 1 {
+			t.Errorf("real index failure not reported once: %v", reported)
+		}
+	}
+}

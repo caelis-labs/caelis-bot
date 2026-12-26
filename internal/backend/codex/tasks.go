@@ -272,8 +272,22 @@ func (s *Session) workerStateLocked(t *taskRecord) api.WorkState {
 
 func (s *Session) workStatesLocked() []api.WorkState {
 	out := []api.WorkState{}
-	for _, t := range s.binding.Tasks {
+	for id, t := range s.binding.Tasks {
 		state := s.workerStateLocked(t)
+		// The host may have missed several replies before reopening. Only
+		// the original binding's send journal can settle those requests.
+		if s.loadErr == nil && id == t.View.ID && !s.binding.LostOwnerTasks[id] {
+			for request, receipt := range t.Requests {
+				if receipt.Kind != "send" || receipt.IntentFingerprint == "" || request == "" || receipt.Outcome == "unknown" {
+					continue
+				}
+				state.InputReceipts = append(state.InputReceipts, api.WorkOperation{
+					WorkOperationQuery: api.WorkOperationQuery{TaskID: id, RequestID: request, Kind: "send", Fingerprint: receipt.IntentFingerprint},
+					Outcome:            receipt.Outcome,
+				})
+			}
+			state.SortInputReceipts()
+		}
 		for key, question := range t.AsyncQuestions {
 			if len(question.Questions) == 0 || question.ObservedAt > 0 && time.Since(time.Unix(question.ObservedAt, 0)) >= 24*time.Hour {
 				continue

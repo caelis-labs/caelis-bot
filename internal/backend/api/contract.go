@@ -525,6 +525,9 @@ type Submission struct {
 	// ModelInputOverride carries an async answer or user-selected upload metadata.
 	// The visible user body remains Text and is retained under the original ID.
 	ModelInputOverride string `json:"-"`
+	// UploadOnlyOverride distinguishes metadata added to ordinary input
+	// from an answer that already had a private model envelope.
+	UploadOnlyOverride bool `json:"-"`
 	// AttachmentOffsets are host-owned byte positions in Text, one per input file.
 	AttachmentOffsets []int          `json:"-"`
 	ID                string         `json:"id"`

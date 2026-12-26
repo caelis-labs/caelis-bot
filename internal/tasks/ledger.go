@@ -96,7 +96,8 @@ func (r *record) validRequestIndex() bool {
 	}
 	return (r.UserFollowup == "" || inputs[r.UserFollowup]) &&
 		indexedInputs(inputs, r.RequestFingerprints) && indexedInputs(inputs, r.ConfirmedRequests) &&
-		indexedInputs(inputs, r.RequestRejections) && indexedInputs(inputs, r.ContinuationBases)
+		indexedInputs(inputs, r.RequestRejections) && indexedInputs(inputs, r.ContinuationBases) &&
+		indexedInputs(inputs, r.InputPaths) && indexedInputs(inputs, r.InputReferences)
 }
 
 func indexedInputs[V any](inputs map[string]bool, evidence map[string]V) bool {

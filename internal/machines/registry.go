@@ -86,7 +86,7 @@ func (s *Service) restoreRegistry() error {
 	}
 	value.discardLocalReservations()
 	for id, original := range s.unavailableRoutes {
-		if value.Routes[id] != original.machine || value.Runtimes[id] != original.runtime {
+		if value.Routes[id] != original.machine || original.runtime != "" && value.Runtimes[id] != original.runtime {
 			return errInvalidRegistry
 		}
 	}

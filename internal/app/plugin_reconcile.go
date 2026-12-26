@@ -259,7 +259,8 @@ func (a *Application) reconcilePlugins(parent context.Context) {
 		a.pluginDetailCache = nil
 		a.pluginDetailMu.Unlock()
 		indexCtx, indexCancel := context.WithTimeout(parent, 5*time.Second)
-		if err := a.syncPluginIndex(indexCtx); err != nil && a.host.ReportError != nil {
+		if err := a.syncPluginIndex(indexCtx); err != nil && a.host.ReportError != nil &&
+			!(parent.Err() == context.Canceled && errors.Is(err, context.Canceled)) {
 			a.host.ReportError(err)
 		}
 		indexCancel()

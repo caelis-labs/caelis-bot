@@ -56,7 +56,7 @@ func (r *Runtime) SubmitUser(ctx context.Context, in api.Submission, files []api
 	if r.paused {
 		// Resident pause and backend restart admission are separate gates.
 		// Neither has dispatched this input. A paired inbox can still keep it.
-		queued := ordinary && in.ModelInputOverride == "" && replyroute.HasChannelSource(ctx)
+		queued := ordinary && (in.ModelInputOverride == "" || in.UploadOnlyOverride) && replyroute.HasChannelSource(ctx)
 		if queued || r.remoteRecoveryPending(in) {
 			return api.Receipt{}, api.ErrRecoveryPending
 		}

@@ -119,6 +119,10 @@ func TestQuarantinedStartRecognizesHistoricalIdentities(t *testing.T) {
 
 func TestQuarantinedTaskRetainsUncertainFollowup(t *testing.T) {
 	for _, record := range []string{
+		`"original":null`,
+		`"original":{"view":{"id":"original"}}`,
+		`"original":{"view":{"id":"original"},"provider":"codex","inputPaths":{"old-followup":["retained"]}}`,
+		`"original":{"view":{"id":"original"},"provider":"codex","inputReferences":{"old-followup":[{"id":"retained"}]}}`,
 		`"original":{"view":{"id":"original"},"requests":["old-followup"],"requestOutcomes":{"old-followup":"unknown"}}`,
 		`"damaged-key":{"view":{"id":"original"},"requests":["old-followup"]}`,
 		`"damaged-key":{"operations":{"old-followup":{"kind":"send","taskId":"original","requestId":"old-followup"}}}`,

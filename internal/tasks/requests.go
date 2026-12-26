@@ -11,7 +11,7 @@ import (
 // Only exact native input receipts may resolve the original task intent.
 // Snapshot status and later executions carry no evidence about that request.
 func (r *record) applyInputReceipt(v api.WorkOperation) (rollback func()) {
-	if (v.Kind != "start" && v.Kind != "send") || !settledRequestOutcome(v.Outcome) ||
+	if v.Pending || (v.Kind != "start" && v.Kind != "send") || !settledRequestOutcome(v.Outcome) ||
 		v.RequestID == "" || v.Fingerprint == "" || r.Operations[v.RequestID] != v.WorkOperationQuery {
 		return nil
 	}
@@ -132,7 +132,9 @@ func (m *Manager) quarantinedRequest(request, machine string) bool {
 		_, confirmation := r.ConfirmedRequests[request]
 		_, rejection := r.RequestRejections[request]
 		_, continuation := r.ContinuationBases[request]
-		if operation || outcome || fingerprint || confirmation || rejection || continuation || request == r.UserFollowup {
+		_, paths := r.InputPaths[request]
+		_, refs := r.InputReferences[request]
+		if operation || outcome || fingerprint || confirmation || rejection || continuation || paths || refs || request == r.UserFollowup {
 			return true
 		}
 		for _, op := range r.Operations {
