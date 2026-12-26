@@ -166,3 +166,42 @@ test('reset then HTTP B then cached A cannot retire the current Runtime',{
  t.diagnostic(JSON.stringify(result));
  if(process.env.CAELIS_BOT_TEST_EPOCH_RESULT)writeFileSync(process.env.CAELIS_BOT_TEST_EPOCH_RESULT,JSON.stringify(result,null,2)+'\n');
 });
+
+test('only admitted settings actions are local and close returns to the original task',async t=>{
+ let ready=false;
+ const f=browser(t,()=>({body:{value:{hasRuntimeChoice:ready}}}));
+ const location={hash:'#/settings/appearance'};
+ const setHash=(_state,_title,hash)=>{location.hash=hash;};
+ const globals={location,history:{pushState:setHash,replaceState:setHash}};
+ for(const [key,value] of Object.entries(globals)){
+  const previous=Object.getOwnPropertyDescriptor(globalThis,key);
+  Object.defineProperty(globalThis,key,{value,configurable:true});
+  t.after(()=>{if(previous)Object.defineProperty(globalThis,key,previous);else delete globalThis[key];});
+ }
+ document.querySelectorAll=()=>[];
+ const desktop=method=>f.client.transport('desktop',method,[]);
+ await f.client.restoreNavigation();
+ assert.equal(location.hash,'#/setup');
+ await desktop('OpenSettings');
+ assert.equal(location.hash,'#/setup');
+ assert.equal(f.requests.length,2);
+ ready=true;
+ location.hash='#/task/original-task';
+ await f.client.restoreNavigation();
+ assert.equal(f.requests.length,3);
+ await desktop('OpenSettings');
+ await f.client.navigation({view:'settings',section:'appearance'});
+ const deny=event=>event.preventDefault();
+ f.events.addEventListener('settings-navigate',deny);
+ await desktop('CloseSettings');
+ assert.equal(location.hash,'#/settings/appearance');
+ f.events.removeEventListener('settings-navigate',deny);
+ await desktop('CloseSettings');
+ assert.equal(location.hash,'#/task/original-task');
+ assert.equal(f.requests.length,3);
+ ready=false;
+ location.hash='#/settings/general';
+ await f.client.restoreNavigation();
+ assert.equal(f.requests.length,4);
+ assert.equal(location.hash,'#/setup');
+});

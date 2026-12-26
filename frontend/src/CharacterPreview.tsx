@@ -6,10 +6,48 @@ import {characterSource} from './character/assets';
 import {loadCharacter,type LoadedCharacter} from './character/load';
 import {characterProfile} from './character/profile';
 import {useI18n} from './i18n';
+import {isWebSurface} from './transport';
 import {recoverRead} from './read-recovery';
 
 // A still preview: no desktop events, hit-mask uploads or perpetual animation loop.
+const previewDeadline=8000;
 export function CharacterPreview({appearance}:{appearance:Appearance}) {
+ if(!isWebSurface())return <ModelPreview appearance={appearance}/>;
+ const {key,model}=appearance;
+ const {poster}=characterSource(key,model);
+ return poster?<PosterPreview key={poster} poster={poster}/>:
+  <ModelPreview key={JSON.stringify([key,model])} appearance={appearance} web/>;
+}
+
+function PosterPreview({poster}:{poster:string}){
+ const {t}=useI18n();
+ const [status,setStatus]=useState<'loading'|'ready'|'failed'>('loading');
+ const image=useRef<HTMLImageElement>(null);
+ useEffect(()=>{
+  const controller=new AbortController(),{signal}=controller;
+  const timer=setTimeout(()=>{controller.abort();setStatus('failed');},previewDeadline);
+  let url:string|undefined;
+  void recoverRead(async()=>{
+   const response=await fetch(poster,{signal});
+   if(!response.ok)throw new Error('Poster unavailable');
+   return response.blob();
+  },signal).then(async blob=>{
+   if(signal.aborted)return;
+   const img=image.current!;
+   url=URL.createObjectURL(blob);
+   img.src=url;
+   await img.decode();
+   if(!signal.aborted)setStatus('ready');
+  }).catch(()=>{if(!signal.aborted)setStatus('failed');}).finally(()=>clearTimeout(timer));
+  return()=>{clearTimeout(timer);controller.abort();if(url)URL.revokeObjectURL(url);};
+ },[poster]);
+ return <figure className="character-preview">
+  <img ref={image} hidden={status!=='ready'} alt={t('settings.characterPreview')}/>
+  {status!=='ready'&&<figcaption role="status">{t(status==='failed'?'settings.previewFailed':'common.loading')}</figcaption>}
+ </figure>;
+}
+
+function ModelPreview({appearance,web=false}:{appearance:Appearance;web?:boolean}) {
  const {t}=useI18n(),surface=useRef<HTMLDivElement>(null);
  const {key,model}=appearance;
  const [status,setStatus]=useState<'loading'|'ready'|'failed'|'previous'>('loading');
@@ -37,14 +75,18 @@ export function CharacterPreview({appearance}:{appearance:Appearance}) {
    renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);
   };
   let stopSizing:(()=>void)|undefined;
+  const controller=web?new AbortController():undefined;
+  const timer=web?setTimeout(()=>{release();unavailable();},previewDeadline):undefined;
   const release=()=>{
+   clearTimeout(timer);controller?.abort();
    disposed=true;stopSizing?.();profile?.dispose();character?.dispose();
    renderer.dispose();renderer.forceContextLoss();canvas.remove();
   };
   // Retry safe reads while this selection is current. A late successful
   // load still needs to release its GL resources, even after unmount.
   const source=characterSource(key,model);
-  void recoverRead(()=>disposed?Promise.resolve(null):loadCharacter(source)).then(loaded=>{
+  void recoverRead(()=>disposed?Promise.resolve(null):loadCharacter(source,controller?.signal)).then(loaded=>{
+   clearTimeout(timer);
    if(!loaded)return;
    if(disposed){loaded.dispose();return;}
    character=loaded;
@@ -61,7 +103,7 @@ export function CharacterPreview({appearance}:{appearance:Appearance}) {
    release();unavailable();
   });
   return()=>{if(!disposed&&displayed.current!==release)release();};
- },[key,model]);
+ },[key,model,web]);
  const caption=status==='previous'?'settings.previewPrevious':status==='failed'?'settings.previewFailed':'common.loading';
  return <figure className="character-preview">
   <div ref={surface} className="character-preview-surface" role="img" aria-label={t('settings.characterPreview')} hidden={status==='failed'}/>

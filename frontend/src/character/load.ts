@@ -4,7 +4,7 @@ import { CharacterAnimation } from './animation';
 import type { CharacterSource, Presentation } from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export function loadCharacterModel(url:string){
+export async function loadCharacterModel(url:string,signal?:AbortSignal){
  const loader=new GLTFLoader();
  // The web surface permits local blob images under img-src. Three's
  // ImageBitmapLoader fetches the blob again under connect-src instead.
@@ -18,7 +18,15 @@ export function loadCharacterModel(url:string){
    return parser.loadTextureImage(index,source,new TextureLoader(parser.options.manager));
   },
  }));
- return loader.loadAsync(url);
+ if(!signal)return loader.loadAsync(url);
+ // Each Web preview owns its fetch. FileLoader pools in-flight requests by
+ // URL, so a remount could otherwise inherit a cancelled or stalled read.
+ const response=await fetch(url,{signal});
+ if(!response.ok)throw new Error('Model unavailable');
+ const bytes=await response.arrayBuffer();
+ signal.throwIfAborted();
+ // Imported packs contain only self-contained GLBs.
+ return loader.parseAsync(bytes,'');
 }
 
 export function releaseModel(root:Object3D) {
@@ -71,8 +79,8 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
  return {root,player,presentation,referenceLighting,dispose(){player.dispose();releaseModel(root);}};
 }
 
-export async function loadCharacter(source:CharacterSource):Promise<LoadedCharacter> {
- const gltf=await loadCharacterModel(source.url);
- try{return prepareCharacter(gltf,source);}
+export async function loadCharacter(source:CharacterSource,signal?:AbortSignal):Promise<LoadedCharacter> {
+ const gltf=await loadCharacterModel(source.url,signal);
+ try{signal?.throwIfAborted();return prepareCharacter(gltf,source);}
  catch(error){releaseModel(gltf.scene);throw error;}
 }

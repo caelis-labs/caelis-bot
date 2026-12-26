@@ -3,7 +3,7 @@ import type { ClipMapping } from './animation';
 
 export type PointerBinding={head:string;chest:string;eyes?:string;tail?:[string,string,string];hair?:string[];origin?:[number,number];inertia?:number};
 export type Presentation = ClipMapping & {rig?:'desktop-pet-v1';turn?:number;pointer?:PointerBinding};
-export type CharacterSource = {url:string;presentation:Presentation;bundled:boolean};
+export type CharacterSource = {url:string;presentation:Presentation;bundled:boolean;poster?:string};
 const publicURL = (path:string) => '/' + path.replace(/^frontend\/public\//, '');
 export const defaultCharacterKey = `builtin:${pack.defaultCharacter}`;
 export const starWitchKey = 'builtin:caelis/star-witch';
@@ -22,7 +22,8 @@ function shippedPresentation(variant:{capabilities:string[];presentation?:unknow
 const bundled = new Map<string,CharacterSource>(pack.characters.flatMap(character=>character.variants.map(variant=>{
  const isDefault=character.id===pack.defaultCharacter&&variant.id===pack.defaultVariant;
  return [isDefault?defaultCharacterKey:`builtin:${character.id}/${variant.id}`,{
-  url:publicURL(variant.model),presentation:shippedPresentation(variant),bundled:true,
+  url:publicURL(variant.model),poster:publicURL('portrait' in variant?variant.portrait.poster:variant.avatar),
+  presentation:shippedPresentation(variant),bundled:true,
  }];
 })));
 export const characterAssets = {

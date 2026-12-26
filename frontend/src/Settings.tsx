@@ -28,7 +28,7 @@ const ManagedUpdates=lazy(()=>import('./ManagedUpdates').then(module=>({default:
 type Update = { state:string; current:string; latest:string; message:string };
 type UpdatePreferences = { available:boolean; automatic:boolean; waiting:boolean; state?:string; message?:string; format?:string; latest?:string };
 
-export function Settings({onNavigate}:{onNavigate?:(section:Section)=>void}={}) {
+export function Settings({onNavigate,onCloseSettings}:{onNavigate?:(section:Section)=>void;onCloseSettings?:()=>void}={}) {
  const {t}=useI18n();
  const groups=settingsGroups.map(group=>({...group,sections:group.sections.filter(id=>!isWebSurface()||!['extras','permissions'].includes(id))})).filter(group=>group.sections.length);
  const content=useRef<HTMLDivElement>(null);
@@ -60,7 +60,7 @@ export function Settings({onNavigate}:{onNavigate?:(section:Section)=>void}={}) 
   };
   const onClose=()=>{visibilitySeq.current++;visibleRef.current=false;setVisible(false);};
   const onFocus=()=>{if(visibleRef.current)setFocusVersion(n=>n+1);};
-  const close=()=>{if(isWebSurface())requestChatReturn(sectionRef.current==='setup',visibleRef.current,()=>void desktop('CloseSettings'));else void desktop('CloseSettings');};
+  const close=()=>{if(isWebSurface())requestChatReturn(sectionRef.current==='setup',visibleRef.current,()=>onCloseSettings?.());else void desktop('CloseSettings');};
   const key=(event:KeyboardEvent)=>{
    if(!visibleRef.current||event.defaultPrevented||event.isComposing||settingsHasModal())return;
    if(event.key==='Escape'){event.preventDefault();close();}
@@ -82,7 +82,7 @@ export function Settings({onNavigate}:{onNavigate?:(section:Section)=>void}={}) 
  const crumbs=[{label:t('settings.windowTitle'),open:()=>navigate('general')},...(trail.length?trail:channel?[{label:t('settings.chatConnections'),open:()=>navigate('chatConnections')},{label:section==='telegram'?'Telegram':t('settings.weixinTitle')}]:[{label:t(`settings.${section}`)}])];
  return <SettingsToolbarContext.Provider value={setTrail}><SettingsActionsContext.Provider value={actionsHost}><main className="settings-window">
   <aside><div className="settings-identity"><img src="/icons/caelis-avatar.png" alt=""/><div><strong>Caelis Bot</strong><small>{version}</small></div></div><nav aria-label={t('settings.navLabel')}>{groups.map(group=><div className="settings-nav-group" key={group.title}><p>{t(group.title)}</p>{group.sections.map(id=><button key={id} aria-label={t(`settings.${id}`)} title={t(`settings.${id}`)} aria-current={section===id||(section==='telegram'||section==='weixin')&&id==='chatConnections'?'page':undefined} onClick={()=>{if(!settingsHasModal()&&window.dispatchEvent(new Event('settings-navigate',{cancelable:true})))navigate(id);}}><SettingsNavIcon section={id}/><span>{t(`settings.${id}`)}</span></button>)}</div>)}</nav></aside>
-  <div className="settings-main"><header className="settings-toolbar"><SettingsBreadcrumbs items={crumbs} label={t('settings.navLabel')}/><div className="settings-page-actions" ref={setActionsHost}/>{isWebSurface()&&<button className="context-navigation settings-navigation" aria-label={t('native.closeSettings')} onClick={()=>requestChatReturn(false,visible,()=>void desktop('CloseSettings'))}><XIcon size={18}/></button>}</header><div className="settings-content" ref={content}>
+  <div className="settings-main"><header className="settings-toolbar"><SettingsBreadcrumbs items={crumbs} label={t('settings.navLabel')}/><div className="settings-page-actions" ref={setActionsHost}/>{isWebSurface()&&<button className="context-navigation settings-navigation" aria-label={t('native.closeSettings')} onClick={()=>requestChatReturn(false,visible,()=>onCloseSettings?.())}><XIcon size={18}/></button>}</header><div className="settings-content" ref={content}>
    <div className="settings-page" data-section="general" hidden={section!=='general'}><General active={visible&&section==='general'} focusVersion={focusVersion}/></div>
    <div className="settings-page" data-section="permissions" hidden={section!=='permissions'}><Suspense fallback={section==='permissions'?loading:null}>{section==='permissions'&&<><h1>{t('settings.permissions')}</h1><PermissionSettings embedded active={visible} focusVersion={focusVersion}/></>}</Suspense></div>
    <div className="settings-page" data-section="connections" hidden={section!=='connections'}><Suspense fallback={section==='connections'?loading:null}>{(runtimeVisited||section==='connections')&&<RuntimeSettings active={visible&&section==='connections'} refreshKey={opened}/>}</Suspense></div>
@@ -92,7 +92,7 @@ export function Settings({onNavigate}:{onNavigate?:(section:Section)=>void}={}) 
    <div className="settings-page" data-section="extras" hidden={section!=='extras'}><Suspense fallback={section==='extras'?loading:null}>{section==='extras'&&<><h1>{t('settings.extras')}</h1><ScreenInputSettings/></>}</Suspense></div>
    <div className="settings-page" data-section="plugins" hidden={section!=='plugins'}><Suspense fallback={section==='plugins'?loading:null}>{section==='plugins'&&<PluginSettings visible={visible}/>}</Suspense></div>
    <div className="settings-page" data-section="machines" hidden={section!=='machines'}><Suspense fallback={section==='machines'?loading:null}>{section==='machines'&&<MachineSettings standalone active={visible}/>}</Suspense></div>
-   {section==='appearance'&&<div className="settings-page" data-section="appearance"><Suspense fallback={loading}><AppearanceSettings/></Suspense></div>}
+   {section==='appearance'&&(!isWebSurface()||visible)&&<div className="settings-page" data-section="appearance"><Suspense fallback={loading}><AppearanceSettings/></Suspense></div>}
    {section==='updates'&&<div className="settings-page" data-section="updates"><Suspense fallback={loading}><Updates version={version} active={visible} focusVersion={focusVersion}/></Suspense></div>}
   </div></div>
  </main></SettingsActionsContext.Provider></SettingsToolbarContext.Provider>;
