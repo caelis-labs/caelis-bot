@@ -147,7 +147,7 @@ func (s *Session) RenewIdleConversation(ctx context.Context, id string, head api
 		// thread/start creates only an empty native thread. The original
 		// binding remains authoritative until the new ID is durably saved.
 		if err := callDecode(ctx, c, "thread/start", s.connectionParams(), &response); err != nil {
-			if definiteTaskRejection(err) {
+			if definiteRequestRejection(err) {
 				s.mu.Lock()
 				if s.binding.ToolRenewal != nil && s.binding.ToolRenewal.CallID == id {
 					prior := s.binding.ToolRenewal
@@ -285,7 +285,7 @@ func (s *Session) restoreMissingThread(ctx context.Context, c *Client, source st
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err != nil {
-		if definiteTaskRejection(err) {
+		if definiteRequestRejection(err) {
 			s.binding.Restore = nil
 			err = errors.Join(err, s.save())
 		}

@@ -22,48 +22,12 @@ func (s *Session) Snapshot() api.Snapshot {
 	if s.mu.TryLock() {
 		fresh := s.refreshProjectionLocked()
 		s.mu.Unlock()
-		return copyProjection(*fresh)
+		return fresh.Clone()
 	}
 	if snapshot := s.cached.Load(); snapshot != nil {
-		return copyProjection(*snapshot)
+		return snapshot.Clone()
 	}
 	return api.Snapshot{Connection: "connecting", Phase: "idle", Items: []api.Item{}, Approvals: []api.Approval{}}
-}
-
-// Both recent and full readers own their copies. Keep private routing and
-// approval evidence when detaching the published snapshot. A caller can
-// never mutate the history reused by a sending notification.
-func copyProjection(snapshot api.Snapshot) api.Snapshot {
-	meta := snapshot
-	meta.Items, meta.Reviews = nil, nil
-	out := clone(meta)
-	out.Items = projectItems(snapshot.Items)
-	out.Reviews = slices.Clone(snapshot.Reviews)
-	out.RuntimeOwner, out.ChatOwner = snapshot.RuntimeOwner, snapshot.ChatOwner
-	out.LastReceipt = snapshot.LastReceipt
-	out.InputSources = slices.Clone(snapshot.InputSources)
-	out.ScheduledSources = slices.Clone(snapshot.ScheduledSources)
-	out.ReportSources = slices.Clone(snapshot.ReportSources)
-	for i := range out.Items {
-		original := &snapshot.Items[i]
-		out.Items[i].ChatOwner = original.ChatOwner
-		out.Items[i].AsyncCallID = original.AsyncCallID
-		out.Items[i].AsyncExpiresAt = original.AsyncExpiresAt
-		if original.AsyncQuestions != nil {
-			out.Items[i].AsyncQuestions = clone(original.AsyncQuestions)
-		}
-	}
-	for i := range out.Approvals {
-		a := &snapshot.Approvals[i]
-		out.Approvals[i].TaskID = a.TaskID
-		out.Approvals[i].NativeID = a.NativeID
-		out.Approvals[i].FileChange = a.FileChange
-		out.Approvals[i].DiffOmitted = a.DiffOmitted
-		if a.ChannelDisclosure != nil {
-			out.Approvals[i].ChannelDisclosure = clone(a.ChannelDisclosure)
-		}
-	}
-	return out
 }
 
 func (s *Session) Revision() uint64 {

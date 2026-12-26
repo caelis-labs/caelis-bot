@@ -4,27 +4,51 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-// ShutdownForUpdate releases this app's observation without converting active
-// work or an unanswered decision into a user Stop. Adapters with live owners
-// must implement DetachForUpdate and retain their original recovery targets.
+// CanDetachForUpdate checks whether this adapter can hand off its native state.
 func (s *Service) CanDetachForUpdate() error {
-	if _, ok := s.currentEngine().(interface{ DetachForUpdate(context.Context) error }); ok {
-		if preparer, ok := s.currentEngine().(interface{ PrepareDetachForUpdate(context.Context) error }); ok {
+	return PrepareRuntimeDetach(s.currentEngine())
+}
+
+// PrepareRuntimeDetach checks an active or retained native owner without
+// releasing it. Detachable adapters checkpoint their own outstanding work.
+func PrepareRuntimeDetach(engine api.Engine) error {
+	if _, ok := engine.(interface{ DetachForUpdate(context.Context) error }); ok {
+		if preparer, ok := engine.(interface{ PrepareDetachForUpdate(context.Context) error }); ok {
 			ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 			defer cancel()
 			return preparer.PrepareDetachForUpdate(ctx)
 		}
 		return nil
 	}
-	v := s.currentEngine().Snapshot()
-	if v.CanInterrupt || v.Phase == "unknown" || v.Phase == "sending" || v.LastReceipt.Outcome == "unknown" {
-		return errors.New("当前 Runtime 无法保存活跃工作以完成更新")
+	return CheckSessionIdle(engine.Snapshot())
+}
+
+// CheckSessionIdle rejects activity that a legacy owner cannot hand off.
+// Scheduled restarts require the same proof, even for detachable owners.
+func CheckSessionIdle(v api.Snapshot) error {
+	if v.CanInterrupt || v.Phase == "working" || v.Phase == "starting" ||
+		v.Phase == "sending" || v.Phase == "unknown" || v.LastReceipt.Outcome == "unknown" {
+		return errors.New("work pending")
+	}
+	if v.LoginPending {
+		return errors.New("authorization pending")
 	}
 	for _, approval := range v.Approvals {
 		if approval.Status != "resolved" {
-			return errors.New("当前 Runtime 无法保存待处理决定以完成更新")
+			return errors.New("decision pending")
+		}
+	}
+	for _, item := range v.Items {
+		for _, q := range item.QuestionCards {
+			switch q.State {
+			case "answered", "dismissed", "expired", "cancelled", "completed":
+			default:
+				return errors.New("question pending")
+			}
 		}
 	}
 	return nil
@@ -44,20 +68,34 @@ func (s *Service) InterruptForUpdate(ctx context.Context) error {
 	return nil
 }
 
+// ShutdownForUpdate releases this app's observation without converting active
+// work or an unanswered decision into a user Stop. Both shutdown modes own
+// the same recovery loop and both IM logs.
 func (s *Service) ShutdownForUpdate() error {
+	return s.shutdown(true)
+}
+
+func (s *Service) shutdown(updating bool) error {
 	defer s.chat.Close()
-	if err := s.CanDetachForUpdate(); err != nil {
-		return err
-	}
+	defer s.workerInteractionLog.Close()
 	s.recoveryMu.Lock()
-	if s.recoveryFlight != nil {
-		s.recoveryFlight.cancel()
+	for _, flight := range s.recoveries {
+		flight.cancel()
 	}
+	s.recoveries = nil
 	s.recoveryMu.Unlock()
+	engine := s.currentEngine()
+	if updating {
+		if err := PrepareRuntimeDetach(engine); err != nil {
+			return err
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if detacher, ok := s.currentEngine().(interface{ DetachForUpdate(context.Context) error }); ok {
-		return detacher.DetachForUpdate(ctx)
+	if updating {
+		if detacher, ok := engine.(interface{ DetachForUpdate(context.Context) error }); ok {
+			return detacher.DetachForUpdate(ctx)
+		}
 	}
-	return s.currentEngine().Close(ctx)
+	return engine.Close(ctx)
 }

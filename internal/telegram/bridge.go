@@ -49,9 +49,8 @@ type Host struct {
 	TextControl *textchannel.Store
 	RecordInput func(textchannel.Inbound, bool)
 
-	// Keep native lifecycle evidence independent of new notification policy.
+	// Refresh the user-facing approvals after waiting for prior Telegram edits.
 	ApprovalSnapshot func() api.Snapshot
-	SuppressApproval func(api.Approval) bool
 }
 type Status struct {
 	RemovalTarget  string `json:"removalTarget,omitempty"`
@@ -143,20 +142,22 @@ func Open(root string, host Host) (*Bridge, error) {
 	b := &Bridge{path: filepath.Join(root, "telegram.json"), root: filepath.Join(root, "Telegram"), account: digest(root), host: host, newClient: newClient, recoveryNonce: rand.Text(), secretIngress: map[int]string{},
 		approvalRefresh: make(chan struct{}, 1),
 		secrets:         &secretstore.FileStore{Root: filepath.Join(root, "Credentials"), Namespace: "telegram", Legacy: secretstore.Functions{LoadFunc: loadSecret, DeleteFunc: deleteSecret}}}
-	b.state = document{Version: 1, Inputs: map[string]string{}, Messages: map[string]delivery{}}
 	f, e := os.Open(b.path)
 	if e != nil && !errors.Is(e, os.ErrNotExist) {
 		b.loadErr = errors.New("telegram_state_unavailable")
 	}
 	if e == nil {
 		decoder := json.NewDecoder(f)
-		if decoder.Decode(&b.state) != nil || decoder.Decode(new(any)) != io.EOF || b.state.Version != 1 || b.state.Inputs == nil || b.state.Messages == nil {
+		if decoder.Decode(&b.state) != nil || decoder.Decode(new(any)) != io.EOF || b.state.Version != 1 ||
+			!textchannel.ValidInputReceipts(b.state.Inputs) || b.state.Messages == nil {
 			b.loadErr = errors.New("telegram_state_unavailable")
 		}
 		_ = f.Close()
 	}
-	if b.loadErr != nil {
+	if e != nil || b.loadErr != nil {
 		b.state = document{Version: 1, Inputs: map[string]string{}, Messages: map[string]delivery{}}
+	}
+	if b.loadErr != nil {
 		b.issue = "storage"
 	}
 	if b.state.PendingFiles == nil {
@@ -168,6 +169,7 @@ func Open(root string, host Host) (*Bridge, error) {
 	if b.state.SecretMessages == nil {
 		b.state.SecretMessages = map[int]bool{}
 	}
+	b.restoreIngressPrivacy()
 	return b, b.loadErr
 }
 func digest(s string) string { v := sha256.Sum256([]byte(s)); return hex.EncodeToString(v[:]) }
@@ -828,46 +830,6 @@ func (b *Bridge) run(ctx context.Context, c client) {
 	}
 }
 
-// queuedUpdateLocked retains the native update identity but never writes a
-// Runtime-marked secret answer to telegram.json. Only the live worker has it.
-func (b *Bridge) queuedUpdateLocked(u tg.Update) tg.Update {
-	m := u.Message
-	if m == nil || b.host.TextControl == nil || m.From == nil || m.From.ID != b.state.UserID || m.Chat.ID != b.state.ChatID {
-		return u
-	}
-	if old := m.ReplyToMessage; old != nil && (b.state.SecretMessages[old.MessageID] || b.host.TextControl.IsSecretCommand(old.Text)) {
-		copyMessage, copyOld := *m, *old
-		copyOld.Text, copyOld.Caption = "", ""
-		copyMessage.ReplyToMessage = &copyOld
-		if copyMessage.Quote != nil {
-			quote := *copyMessage.Quote
-			quote.Text = ""
-			copyMessage.Quote = &quote
-		}
-		u.Message = &copyMessage
-		m = &copyMessage
-	}
-	in := textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(m.Chat.ID), Text: m.Text}
-	if m.ReplyToMessage != nil {
-		in.Reference = &textchannel.Reference{Conversation: in.Conversation, MessageID: fmt.Sprint(m.ReplyToMessage.MessageID)}
-	}
-	if prompt := b.host.TextControl.SecretPrompt(in); prompt != "" {
-		if b.state.SecretPrompts == nil {
-			b.state.SecretPrompts = map[int]string{}
-		}
-		if b.state.SecretMessages == nil {
-			b.state.SecretMessages = map[int]bool{}
-		}
-		b.secretIngress[u.UpdateID] = m.Text
-		b.state.SecretPrompts[u.UpdateID] = prompt
-		b.state.SecretMessages[m.MessageID] = true
-		copyMessage := *m
-		copyMessage.Text = ""
-		u.Message = &copyMessage
-	}
-	return u
-}
-
 func (b *Bridge) waitPollBoundary(ctx context.Context) bool {
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
@@ -1054,23 +1016,15 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		}
 	}
 	command := ingressCommandName(m.Text)
-	controlIn := textchannel.Inbound{Channel: "telegram", Conversation: fmt.Sprint(chat), ID: request, Text: m.Text, ControlCommand: RecognizedCommand(m.Text), FileReviews: b}
-	if m.ReplyToMessage != nil {
-		controlIn.Reference = &textchannel.Reference{Conversation: fmt.Sprint(chat), MessageID: fmt.Sprint(m.ReplyToMessage.MessageID)}
-	}
+	controlIn := controlInput(m)
+	controlIn.ID, controlIn.ControlCommand, controlIn.FileReviews = request, RecognizedCommand(m.Text), b
 	referenced := b.host.TextControl != nil && b.host.TextControl.HasCardReference(controlIn)
 	b.mu.Lock()
-	lostSecretPrompt := b.state.SecretPrompts[u.UpdateID]
+	privatePrompt := b.privatePromptLocked(m, b.state.SecretPrompts[u.UpdateID])
 	b.mu.Unlock()
-	if lostSecretPrompt != "" && m.Text == "" {
-		if b.host.TextControl != nil {
-			b.host.TextControl.RecoverSecretInput(controlIn, lostSecretPrompt)
-			b.mirrorNotices(ctx, c)
-		}
-		return true, false
-	}
 	var ingressFence string
-	if !controlIn.ControlCommand && !referenced {
+	ordinary := !controlIn.ControlCommand && !referenced
+	if privatePrompt == "" && ordinary {
 		state := b.recoveryState()
 		connecting := b.host.Snapshot != nil && b.host.Snapshot().Connection == "connecting"
 		if state.Automatic || state.InProgress || connecting {
@@ -1080,37 +1034,43 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 	}
 	b.mu.Lock()
 	previous := b.state.Inputs[request]
-	exists := previous != "" && previous != "deferred"
-	if !exists {
-		b.state.Inputs[request] = "dispatching"
-		// Output may observe the native user item while Submit is still running.
-		// Record its Telegram origin before dispatch so it cannot echo back as Mac input.
-		b.state.Messages["input:"+request] = delivery{Skip: true}
-		if b.saveLocked() != nil {
-			if previous == "" {
-				delete(b.state.Inputs, request)
-			} else {
-				b.state.Inputs[request] = previous
-			}
-			delete(b.state.Messages, "input:"+request)
-			b.mu.Unlock()
-			return false, false
-		}
-	}
-	b.mu.Unlock()
-	if exists {
-		if localCommand(command) {
-			return true, false
-		}
-		if controlIn.ControlCommand && b.host.TextControl != nil {
-			_ = b.host.TextControl.Handle(ctx, controlIn, b.controlSnapshot())
-			b.mirrorNotices(ctx, c)
-		} else if referenced {
-			_, _ = b.host.TextControl.HandleReference(ctx, controlIn, b.controlSnapshot())
+	if previous != "" && previous != "deferred" {
+		b.mu.Unlock()
+		// The transport receipt outlives cached feedback. Reinterpreting
+		// an old command could act on a newly recycled short ID.
+		if !localCommand(command) && (controlIn.ControlCommand || referenced || privatePrompt != "") {
 			b.mirrorNotices(ctx, c)
 		}
 		return true, false
 	}
+	// A private reply cannot fall back to chat if its card binding was lost.
+	if privatePrompt == rejectedPrivateInput || privatePrompt != "" && m.Text != "" && ordinary {
+		b.mu.Unlock()
+		return b.rejectPrivateInput(ctx, c, chat, request), false
+	}
+	if privatePrompt != "" && m.Text == "" {
+		b.mu.Unlock()
+		if b.host.TextControl != nil {
+			b.host.TextControl.RecoverSecretInput(controlIn, privatePrompt)
+			b.mirrorNotices(ctx, c)
+		}
+		return true, false
+	}
+	b.state.Inputs[request] = "dispatching"
+	// Output may observe the native user item while Submit is still running.
+	// Record its Telegram origin before dispatch so it cannot echo back as Mac input.
+	b.state.Messages["input:"+request] = delivery{Skip: true}
+	if b.saveLocked() != nil {
+		if previous == "" {
+			delete(b.state.Inputs, request)
+		} else {
+			b.state.Inputs[request] = previous
+		}
+		delete(b.state.Messages, "input:"+request)
+		b.mu.Unlock()
+		return false, false
+	}
+	b.mu.Unlock()
 	if b.host.RecordInput != nil {
 		visible := controlIn
 		if visible.Text == "" {
@@ -1119,7 +1079,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		if visible.Text == "" {
 			visible.Text = "[附件]"
 		}
-		b.host.RecordInput(visible, lostSecretPrompt != "" || b.host.TextControl != nil && b.host.TextControl.SecretPrompt(controlIn) != "")
+		b.host.RecordInput(visible, privatePrompt != "")
 	}
 	outcome := "handled"
 	switch command {
@@ -1190,7 +1150,7 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 		}
 	case "/approve", "/answer":
 		if b.host.TextControl != nil {
-			_ = b.host.TextControl.Handle(ctx, controlIn, b.controlSnapshot())
+			_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
 			b.mirrorNotices(ctx, c)
 		} else {
 			b.sendInputFeedback(ctx, c, chat, request, "控制命令暂不可用，请在 Mac 中处理。")
@@ -1198,13 +1158,13 @@ func (b *Bridge) inputResult(ctx context.Context, c client, u tg.Update) (bool, 
 
 	default:
 		if referenced {
-			_, _ = b.host.TextControl.HandleReference(ctx, controlIn, b.controlSnapshot())
+			_, _ = b.host.TextControl.HandleReference(ctx, controlIn, b.host.Snapshot())
 			b.mirrorNotices(ctx, c)
 			break
 		}
 		if controlIn.ControlCommand {
 			if b.host.TextControl != nil {
-				_ = b.host.TextControl.Handle(ctx, controlIn, b.controlSnapshot())
+				_ = b.host.TextControl.Handle(ctx, controlIn, b.host.Snapshot())
 				b.mirrorNotices(ctx, c)
 			} else {
 				b.sendInputFeedback(ctx, c, chat, request, "控制命令暂不可用，请在 Mac 中处理。")
@@ -1296,7 +1256,7 @@ func (b *Bridge) quotedMessage(ctx context.Context, m *tg.Message, bot, owner in
 		q.Text, q.Excerpt = m.Quote.Text, true
 	}
 	b.mu.Lock()
-	secret := b.state.SecretMessages[old.MessageID]
+	secret := b.privateQuoteLocked(m)
 	var delivered delivery
 	var matches int
 	for key, delivered := range b.state.Messages {
@@ -1324,7 +1284,7 @@ func (b *Bridge) quotedMessage(ctx context.Context, m *tg.Message, bot, owner in
 			q.Role = "assistant"
 		}
 	}
-	if secret || b.host.TextControl != nil && b.host.TextControl.IsSecretCommand(q.Text) {
+	if secret {
 		return nil
 	}
 	// Telegram can supply the reply ID but omit the old text even when its
@@ -2140,13 +2100,6 @@ func (b *Bridge) mirrorApprovals(ctx context.Context, c client, chat int64, s ap
 		hasChildren := b.hasApprovalQuestionChildrenLocked(a.ID)
 		decision := b.state.Inputs["approval-decision:"+a.ID]
 		b.mu.Unlock()
-		// A private Worker notice can suppress a new prompt, never remove
-		// an existing request from the native presence/terminal sweep.
-		if b.host.SuppressApproval != nil && b.host.SuppressApproval(a) {
-			if !card.hasConfirmedMessage() || a.Status == "pending" && !b.confirmedApproval(a) {
-				continue
-			}
-		}
 		if b.host.TextControl != nil && decision == "" {
 			decision = b.host.TextControl.DecisionState(a.ID)
 		}

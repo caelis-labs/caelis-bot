@@ -227,17 +227,22 @@ type Session struct {
 }
 
 func NewSession(opts SessionOptions) *Session {
-	s := &Session{opts: opts, binding: binding{Version: 1}, changed: make(chan struct{}), instance: rand.Text(), start: Start}
+	s := &Session{opts: opts, changed: make(chan struct{}), instance: rand.Text(), start: Start}
 	s.opts.BotTools = opts.BotTools.Clone()
 	s.life, s.cancelLife = context.WithCancel(context.Background())
 	s.resetProjection()
 	s.state.Connection = "offline"
 	s.state.Phase = "idle"
 	if b, err := os.ReadFile(opts.StateFile); err == nil {
-		if json.Unmarshal(b, &s.binding) != nil || s.binding.Version != 1 {
+		var saved binding
+		if json.Unmarshal(b, &saved) != nil || saved.Version != 1 {
 			s.loadErr = errors.New("对话记录无法读取，请保留该文件并重试")
+		} else {
+			s.binding = saved
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if errors.Is(err, os.ErrNotExist) {
+		s.binding.Version = 1
+	} else {
 		s.loadErr = errors.New("无法读取本地对话记录")
 	}
 	if s.binding.Scheduled == nil {
@@ -459,31 +464,11 @@ func (s *Session) receiptOwnerLocked() string {
 }
 
 func (s *Session) publishSnapshot() {
-	b, _ := json.Marshal(s.state)
-	var out api.Snapshot
-	_ = json.Unmarshal(b, &out)
-	out.ChatLinkRepairs = s.state.ChatLinkRepairs
+	out := s.state.Clone()
 	if s.binding.ThreadID != "" {
 		out.RuntimeOwner = opaque("codex", s.binding.ThreadID)
 		out.ChatOwner = out.RuntimeOwner
 		out.LastReceipt.ChatOwner = s.receiptOwnerLocked()
-	}
-	for i := range out.Items {
-		out.Items[i].ChatOwner = s.state.Items[i].ChatOwner
-		out.Items[i].ChatHistoryOnly = s.state.Items[i].ChatHistoryOnly
-		out.Items[i].AsyncCallID = s.state.Items[i].AsyncCallID
-		out.Items[i].AsyncQuestions = s.state.Items[i].AsyncQuestions
-		out.Items[i].AsyncExpiresAt = s.state.Items[i].AsyncExpiresAt
-		for n := range out.Items[i].Links {
-			out.Items[i].Links[n].Source = s.state.Items[i].Links[n].Source
-		}
-		out.Items[i].ImageOutput = s.state.Items[i].ImageOutput
-	}
-	for i := range out.Approvals {
-		out.Approvals[i].FileChange = s.state.Approvals[i].FileChange
-		out.Approvals[i].DiffOmitted = s.state.Approvals[i].DiffOmitted
-		out.Approvals[i].TaskID = s.state.Approvals[i].TaskID
-		out.Approvals[i].NativeID = s.state.Approvals[i].NativeID
 	}
 	out = s.presentScheduled(out)
 	out.ReportSources = s.reportSources()
@@ -501,7 +486,7 @@ func (s *Session) publishSnapshot() {
 	}
 	shared := s.supervisesSharedLocked()
 	waiting := s.reconnectActive && s.reconnectWake != nil
-	composer := s.composerLocked()
+	composer := s.state.ComposerView()
 	if shared && s.reconnectActive && (s.state.Connection == "connecting" || s.retryableSharedFailureLocked()) {
 		issue := "shared_recovering"
 		if s.reconnectAttempts >= maxAutoReconnectAttempts {
@@ -520,39 +505,11 @@ func (s *Session) Snapshot() api.Snapshot {
 		s.mu.Unlock()
 	}
 	if snapshot := s.cached.Load(); snapshot != nil {
-		b, _ := json.Marshal(snapshot)
-		var out api.Snapshot
-		_ = json.Unmarshal(b, &out)
-		out.RuntimeOwner = snapshot.RuntimeOwner
-		out.ChatLinkRepairs = slices.Clone(snapshot.ChatLinkRepairs)
-		out.InputSources = append([]api.InputSource(nil), snapshot.InputSources...)
-		out.ChatOwner = snapshot.ChatOwner
-		out.LastReceipt.ChatOwner = snapshot.LastReceipt.ChatOwner
-		out.ScheduledSources = append([]api.ScheduledSource(nil), snapshot.ScheduledSources...)
-		out.ReportSources = append([]api.ReportSource(nil), snapshot.ReportSources...)
-		for i := range out.Items {
-			out.Items[i].ChatOwner = snapshot.Items[i].ChatOwner
-			out.Items[i].ChatHistoryOnly = snapshot.Items[i].ChatHistoryOnly
-			out.Items[i].AsyncCallID = snapshot.Items[i].AsyncCallID
-			out.Items[i].AsyncQuestions = snapshot.Items[i].AsyncQuestions
-			out.Items[i].AsyncExpiresAt = snapshot.Items[i].AsyncExpiresAt
-			for n := range out.Items[i].Links {
-				out.Items[i].Links[n].Source = snapshot.Items[i].Links[n].Source
-			}
-			out.Items[i].ImageOutput = snapshot.Items[i].ImageOutput
-		}
-		for i := range out.Approvals {
-			out.Approvals[i].FileChange = snapshot.Approvals[i].FileChange
-			out.Approvals[i].DiffOmitted = snapshot.Approvals[i].DiffOmitted
-			out.Approvals[i].TaskID = snapshot.Approvals[i].TaskID
-			out.Approvals[i].NativeID = snapshot.Approvals[i].NativeID
-		}
-		return out
+		return snapshot.Clone()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.publishSnapshot()
-	return *s.cached.Load()
+	// NewSession publishes before the first read. Never wait on a writer or
+	// return a borrowed value if an uninitialized session is observed.
+	return api.Snapshot{Connection: "offline", Items: []api.Item{}, Approvals: []api.Approval{}}
 }
 
 func (s *Session) save() error {

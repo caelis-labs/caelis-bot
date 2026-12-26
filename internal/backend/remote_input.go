@@ -22,6 +22,12 @@ func SubmitRemote(ctx context.Context, s *Service, in api.Submission, files []ap
 	defer s.admission.RUnlock()
 	r := api.Receipt{ID: in.ID, Outcome: "rejected"}
 	if s.restarting || s.setupRequired {
+		// A desktop restart can fence admission while a channel is still
+		// polling. Keep the original queued input before reserving a turn
+		// or staging files. Question answers own a separate receipt.
+		if !s.setupRequired && in.ID != "" && in.SystemOwner == "" && in.ModelInputOverride == "" {
+			return api.Receipt{}, api.ErrRecoveryPending
+		}
 		return r, errors.New("runtime setup required")
 	}
 	submit := s.submit

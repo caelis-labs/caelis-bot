@@ -1,6 +1,6 @@
-import type {ExecutionSettings,LocalWorkerSettings,ModelOption,RuntimeSettings,SetupOverview,SetupState,WorkExecutionSettings} from '../../backend/contract';
+import type {BackendMethod,ExecutionSettings,LocalWorkerSettings,ModelOption,RuntimeSettings,SetupOverview,SetupState,WorkExecutionSettings} from '../../backend/contract';
 
-type Call=<T>(method:string,...args:unknown[])=>Promise<T>;
+type Call=<T>(method:BackendMethod,...args:unknown[])=>Promise<T>;
 export const runtimeIDs=['caelis','codex','antigravity'] as const;
 export type RuntimeID=typeof runtimeIDs[number];
 export type RuntimeView={profile:RuntimeSettings;state:SetupState;models:ModelOption[]};

@@ -60,7 +60,7 @@ func TestConcurrentApprovalRefreshCannotOverwriteNativeResolution(t *testing.T) 
 	})
 }
 
-func TestWorkerNoticeKeepsOnlyTheConfirmedTelegramApproval(t *testing.T) {
+func TestTelegramRefreshKeepsOnlyTheCurrentUserApproval(t *testing.T) {
 	var decisions []api.Decision
 	control, err := textchannel.Open(t.TempDir(), func(_ context.Context, d api.Decision) error {
 		decisions = append(decisions, d)
@@ -69,27 +69,23 @@ func TestWorkerNoticeKeepsOnlyTheConfirmedTelegramApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := api.Approval{ID: "original", Owner: "task", TaskID: "worker", Title: "cua_repl", Status: "pending",
+	a := api.Approval{ID: "original", Owner: "conversation", Title: "cua_repl", Status: "pending",
 		Choices: []api.Choice{{ID: "accept-session", Label: "Allow", Scope: "session"}}}
 	hidden := a
-	hidden.ID = "never-delivered"
+	hidden.ID, hidden.Owner, hidden.TaskID = "never-delivered", "task", "worker"
 	_, short, err := control.Card(hidden) // A prompt on another surface.
 	if err != nil {
 		t.Fatal(err)
 	}
 	current := api.Snapshot{Connection: "ready", Approvals: []api.Approval{a, hidden}}
-	read := func() api.Snapshot { return current }
-	notified := false
-	b, f := testBridge(t, Host{TextControl: control, Snapshot: read, ApprovalSnapshot: read,
-		SuppressApproval: func(card api.Approval) bool { return notified || card.ID == hidden.ID },
-	})
+	read := func() api.Snapshot { return current.WithoutWorkerApprovals() }
+	b, f := testBridge(t, Host{TextControl: control, Snapshot: read, ApprovalSnapshot: read})
 	paired(b)
 	b.reflectOutput(t.Context(), f)
 	if f.sends != 1 || f.keyboards[0] == nil || !b.confirmedApproval(a) {
 		t.Fatal("wrong initial approval delivery", f.texts)
 	}
 	button := f.keyboards[0].InlineKeyboard[0][0].CallbackData
-	notified = true
 	// A poll sampled before either request arrived can finish after the send.
 	b.mirror(t.Context(), f, api.Snapshot{Connection: "ready"})
 	b.reflectOutput(t.Context(), f)
@@ -119,6 +115,6 @@ func TestWorkerNoticeKeepsOnlyTheConfirmedTelegramApproval(t *testing.T) {
 	b.mirror(t.Context(), f, api.Snapshot{Connection: "ready"})
 	card := b.state.Messages["approval:"+a.ID]
 	if !card.Closed || card.Keyboard != "" || card.Terminal != "❌ Declined" || f.editIDs[len(f.editIDs)-1] != 1 {
-		t.Fatal("hidden native result did not settle the original message", f.texts)
+		t.Fatal("native result did not settle the original message", f.texts)
 	}
 }

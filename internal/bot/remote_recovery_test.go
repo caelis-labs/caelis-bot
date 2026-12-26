@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/replyroute"
 )
 
 type movingRecoveryEngine struct {
@@ -18,9 +19,32 @@ func (e *movingRecoveryEngine) RecoveryState() api.RecoveryState {
 	return api.RecoveryState{Fence: "owner:9", Automatic: e.calls > 1}
 }
 func (*movingRecoveryEngine) Snapshot() api.Snapshot { return api.Snapshot{Connection: "ready"} }
-func (e *movingRecoveryEngine) Submit(context.Context, api.Submission, []api.InputFile) (api.Receipt, error) {
+func (e *movingRecoveryEngine) Submit(_ context.Context, in api.Submission, _ []api.InputFile) (api.Receipt, error) {
 	e.input++
-	return api.Receipt{}, nil
+	return api.Receipt{ID: in.ID, Outcome: "accepted"}, nil
+}
+
+func TestPausedResidentKeepsQueuedChannelInput(t *testing.T) {
+	for _, channel := range []string{"telegram", "weixin"} {
+		t.Run(channel, func(t *testing.T) {
+			e := &movingRecoveryEngine{}
+			r := &Runtime{residentState: &residentState{}, engine: e, paused: true}
+			ctx := replyroute.WithSource(t.Context(), replyroute.Endpoint{Channel: channel, Binding: "paired"})
+			in := api.Submission{ID: "original-request", Text: "queued"}
+			// A resident pauses before the backend fence is installed. The
+			// source is host-owned, even when an adapter has no native fence.
+			if got, err := r.SubmitUser(ctx, in, nil); got != (api.Receipt{}) || !errors.Is(err, api.ErrRecoveryPending) || e.input != 0 {
+				t.Fatal("paused resident consumed queued input", got, err)
+			}
+			if got, err := r.SubmitUser(replyroute.FromLocal(ctx), in, nil); err != nil || got.Outcome != "rejected" || e.input != 0 {
+				t.Fatal("local composer acquired channel queue semantics", got, err)
+			}
+			r.ResumeAfterUpdate()
+			if got, err := r.SubmitUser(ctx, in, nil); err != nil || got.ID != in.ID || got.Outcome != "accepted" || e.input != 1 {
+				t.Fatal("did not submit the original queued input exactly once", got, err)
+			}
+		})
+	}
 }
 
 func TestRemoteIngressRecoveryDuringPredispatchRejectionRemainsDeferred(t *testing.T) {

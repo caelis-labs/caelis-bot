@@ -558,10 +558,11 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 			}
 			if stage, _ := q["notebook"].(bool); stage {
 				inv, ok := api.ToolInvocationFromContext(ctx)
-				if !ok || inv.Provider != r.provider || r.notebook == nil {
+				vault := r.notebook.Load()
+				if !ok || inv.Provider != r.provider || vault == nil {
 					return compactError("unavailable", errors.New("Notebook delivery unavailable"))
 				}
-				path, err := r.notebook.StageWorkerFile(toolSubmissionID(inv), v, r.now())
+				path, err := vault.StageWorkerFile(toolSubmissionID(inv), v, r.now())
 				if err != nil {
 					return compactError("unavailable", errors.New("Check the original Notebook delivery before continuing"))
 				}

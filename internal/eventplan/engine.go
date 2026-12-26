@@ -34,7 +34,7 @@ type Engine struct {
 }
 
 func Open(path string, now time.Time) (*Engine, error) {
-	e := &Engine{path: path, write: localstate.Write, changes: make(chan struct{}, 1), state: State{Version: currentVersion}}
+	e := &Engine{path: path, write: localstate.Write, changes: make(chan struct{}, 1)}
 	raw, err := localstate.ReadAfterWrites(path)
 	changed := errors.Is(err, os.ErrNotExist)
 	switch {
@@ -42,7 +42,9 @@ func Open(path string, now time.Time) (*Engine, error) {
 		if len(raw) > 16<<20 || json.Unmarshal(raw, &e.state) != nil || (e.state.Version != 1 && e.state.Version != 2 && e.state.Version != currentVersion) {
 			return nil, errors.New("event arrangements unavailable; preserve saved state")
 		}
-	case !changed:
+	case changed:
+		e.state.Version = currentVersion
+	default:
 		return nil, err
 	}
 	e.saved = copyState(e.state)

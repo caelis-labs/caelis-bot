@@ -25,11 +25,11 @@ export function Bubble() {
  const {snapshot,liveReplies,refresh,observationFailed}=useConversation(visible,true);
  useEffect(()=>{
   const receive=(event:Event)=>{
-   const detail=(event as CustomEvent<{message:string;pending:boolean}>).detail;
+   const detail=(event as CustomEvent<{message:string;pending:boolean;taskId?:string}>).detail;
    if(!detail||typeof detail.message!=='string'||typeof detail.pending!=='boolean')return;
    if(!detail.message){dispatchNotice({type:'clearPending'});return;}
    if(!detail.pending){presentationWarning('bubble_action_failed');dispatchNotice({type:'clearPending'});return;}
-   dispatchNotice({type:'show',notice:{id:++noticeID.current,...detail}});
+   dispatchNotice({type:'show',notice:{id:++noticeID.current,message:detail.message,pending:true,taskId:detail.taskId}});
   };
   window.addEventListener('terminal-notice',receive);
   return()=>window.removeEventListener('terminal-notice',receive);
@@ -67,7 +67,7 @@ export function Bubble() {
  const terminal=snapshot?.phase==='interrupted'?t('chat.statusInterrupted'):snapshot?.phase==='completed'?t('chat.statusCompleted'):'';
  const conversationContent=(dreaming?progress:'')||reply||progress||(working?t('chat.bubbleThinking'):terminal);
  const conversationWanted=(!snapshot?.quiet||dreaming||attention)&&(attention||!!conversationContent)&&(working||attention||!snapshot?.previewDismissed);
- const {content,wanted,showNotice}=bubblePresentation(conversationContent,conversationWanted,attention,notice);
+ const {content,wanted,showNotice,taskId}=bubblePresentation(conversationContent,conversationWanted,attention,notice);
  const markdown=!showNotice&&!attention&&!!reply&&content===reply;
  const progressText=!showNotice&&!attention&&content!==progress?progress:'';
  const readingMessage=reading&&!attention;
@@ -92,8 +92,20 @@ export function Bubble() {
   resize.observe(node);
   return()=>{active=false;resize.disconnect();};
  },[]);
- const open=()=>void desktop(showNotice?'ToggleTaskDock':'OpenHistory');
- const action=async(method:string,...args:unknown[])=>{
+ const openLabel=t(taskId?'chat.bubbleOpenTasks':'chat.viewInChat');
+ const navigation=useRef(0);
+ const open=async()=>{
+  const request=++navigation.current;
+  if(taskId){
+   try{await desktop('OpenWorkerTask',taskId);return;}
+   catch{
+    // The original task may have disappeared. Never replace a newer selection.
+    if(request!==navigation.current)return;
+   }
+  }
+  try{await desktop('OpenHistory');}catch{presentationWarning('bubble_action_failed');}
+ };
+ const action=async(method:'Interrupt'|'DismissPreview',...args:unknown[])=>{
   setBusy(true);
   try{await backend(method,...args);await refresh();}
   catch{
@@ -107,14 +119,14 @@ export function Bubble() {
  <InteractionDeck bubble {...inbox} refresh={()=>void refresh().catch(()=>presentationWarning('background_read_failed'))}/>
  <main hidden={attention} className={`message-bubble ${readingMessage?'reading':''}`} aria-label={t('chat.bubbleAriaLabel')} title={dreaming?t('chat.dreamHint'):undefined} onClick={e=>{
    if(e.defaultPrevented||(e.target as Element).closest('button,a,input,select,textarea')||window.getSelection()?.toString())return;
-   open();
+   void open();
   }}>
   <div className="bubble-summary">
    <div className="bubble-message">
     {!!progressText&&<div className="bubble-progress" role="status"><span className="activity-spinner" aria-hidden="true"/><span>{progressText}</span></div>}
-    <div className="bubble-copy" tabIndex={0} role="region" aria-label={t(showNotice?'chat.bubbleOpenTasks':'chat.viewInChat')} aria-keyshortcuts="Enter Space" onKeyDown={e=>{
+    <div className="bubble-copy" tabIndex={0} role="region" aria-label={openLabel} aria-keyshortcuts="Enter Space" onKeyDown={e=>{
      if(e.target!==e.currentTarget||e.defaultPrevented||e.nativeEvent.isComposing||e.repeat||!['Enter',' '].includes(e.key))return;
-     e.preventDefault();open();
+     e.preventDefault();void open();
     }}>
      {/* Temporary prompts keep the reply mounted so its reveal progress survives. */}
      {output&&<div hidden={!markdown}><MessageContent key={output.id} text={reply} report={()=>presentationWarning('bubble_action_failed')} animate={visible&&output.status==='inProgress'&&liveReplies.has(output.id)&&!partial}/>{partial&&<small className="bubble-incomplete" role="status">{t('chat.statusIncomplete')}</small>}</div>}
@@ -124,7 +136,7 @@ export function Bubble() {
    <div className="bubble-actions">
     {!showNotice&&working&&<button className="bubble-action" disabled={busy} onClick={()=>void action('Interrupt')} aria-label={t('chat.stopWork')}><span className="stop-symbol"/></button>}
     {(showNotice||(!working&&!attention&&snapshot?.previewKey))&&<button className="bubble-action" disabled={!showNotice&&busy} onClick={()=>showNotice&&notice?dispatchNotice({type:'dismiss',id:notice.id}):void action('DismissPreview',snapshot!.previewKey)} aria-label={t('chat.dismissPreview')}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m4 10 4 4 8-9"/></svg></button>}
-    {showNotice&&<button className="bubble-action" onClick={open} aria-label={t('chat.bubbleOpenTasks')}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15 15 5M6 5h9v9"/></svg></button>}
+    {showNotice&&<button className="bubble-action" onClick={open} aria-label={openLabel}><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M5 15 15 5M6 5h9v9"/></svg></button>}
    </div>
   </div>
  </main></div>;

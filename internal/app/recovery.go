@@ -2,10 +2,9 @@ package app
 
 import (
 	"context"
-	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/tasks"
-	"path/filepath"
 	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
 // Local feature assembly is retried independently of native surfaces and the
@@ -21,39 +20,17 @@ func (a *Application) StartBackground() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.startupCancel = cancel
-	a.workers.Add(1)
 	// Once per launch, outside the recovery loop. No scheduled refresh.
 	if a.HasRuntimeChoice() {
 		a.workers.Go(func() { a.setup.warmModels(ctx) })
 	}
-	a.mu.Unlock()
-	go func() {
-		defer a.workers.Done()
+	a.workers.Go(func() {
 		var nextConnect time.Time
 		for ctx.Err() == nil {
-			if a.Telegram != nil {
-				a.Telegram.Start()
-			}
-			if a.Weixin != nil {
-				a.Weixin.Start()
-			}
 			var err error
-			if a.HasRuntimeChoice() {
-				err = a.Start()
-			} else {
-				err = a.PreparePersonal()
-			}
-			if err != nil && a.host.ReportError != nil {
+			nextConnect, err = a.recoverFeatures(ctx, nextConnect)
+			if err != nil && a.host.ReportError != nil && !a.updateInProgress() {
 				a.host.ReportError(err)
-			}
-			if a.HasRuntimeChoice() && time.Now().After(nextConnect) {
-				state := a.Backend.RecoveryState()
-				if !state.Supervised && !state.Automatic && !state.InProgress && (state.Manual || a.currentEngine().Snapshot().Connection == "offline") {
-					nextConnect = time.Now().Add(30 * time.Second)
-					work, stop := context.WithTimeout(ctx, 30*time.Second)
-					_ = a.Backend.Connect(work)
-					stop()
-				}
 			}
 			select {
 			case <-ctx.Done():
@@ -61,36 +38,48 @@ func (a *Application) StartBackground() {
 			case <-time.After(5 * time.Second):
 			}
 		}
-	}()
+	})
+	a.mu.Unlock()
 }
-func (a *Application) repairFeaturesLocked() error {
-	if err := a.preparePersonalLocked(); err != nil {
-		return err
+
+// Only a successfully bound resident may initiate a connection. Start owns
+// the first attempt. Further probes respect the adapter's recovery budget.
+func (a *Application) recoverFeatures(ctx context.Context, nextConnect time.Time) (time.Time, error) {
+	if ctx.Err() != nil || a.updateInProgress() {
+		return nextConnect, nil
 	}
-	if a.tasks == nil {
-		manager, err := tasks.Open(filepath.Join(a.root, "tasks.json"), filepath.Join(a.root, "Tasks"), a.currentEngine().(api.Provider).ProviderInfo().ID, a.machines, a, func() api.Snapshot { return a.currentEngine().Snapshot() })
-		if err != nil {
-			return err
-		}
-		if err := a.companion.ImportSystemReceipts(manager.LegacySystemReceipts()); err != nil {
-			return err
-		}
-		manager.SetLocale(a.locale)
-		manager.ConfigureDiagnostics(a.host.Diagnostics)
-		a.configureTaskFiles(manager)
-		a.watchTaskPresentation(manager)
-		if importer, ok := a.currentEngine().(interface{ ImportHostReportIDs([]string) error }); ok {
-			if err := importer.ImportHostReportIDs(manager.HostReportIDs()); err != nil {
-				return err
-			}
-		}
-		a.configureInteractionLifecycle(manager)
-		if err := a.companion.ConfigureTasks(manager, residentReports{a, a.currentEngine(), manager}); err != nil {
-			return err
-		}
-		a.tasks = manager
+	if a.Telegram != nil {
+		a.Telegram.Start()
 	}
-	return nil
+	if a.Weixin != nil {
+		a.Weixin.Start()
+	}
+	if !a.HasRuntimeChoice() {
+		return nextConnect, a.PreparePersonal()
+	}
+	a.mu.Lock()
+	started := a.started
+	a.mu.Unlock()
+	if err := a.Start(); err != nil {
+		return nextConnect, err
+	}
+	const interval = 30 * time.Second
+	if !started {
+		return time.Now().Add(interval), nil
+	}
+	if time.Now().Before(nextConnect) {
+		return nextConnect, nil
+	}
+	state := a.Backend.RecoveryState()
+	if state.Supervised || state.Automatic || state.InProgress ||
+		(!state.Manual && a.currentEngine().Snapshot().Connection != "offline") {
+		return nextConnect, nil
+	}
+	work, cancel := context.WithTimeout(ctx, interval)
+	defer cancel()
+	nextConnect = time.Now().Add(interval)
+	_ = a.Backend.Connect(work)
+	return nextConnect, nil
 }
 
 // RequestReconnectProbe delivers a wake edge only to the current Runtime.

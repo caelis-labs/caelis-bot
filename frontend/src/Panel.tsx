@@ -7,6 +7,7 @@ import {interactionQueue} from './interaction-queue';
 import {questionAnswered,questionIdentity} from './question-presentation';
 import {Recovery} from './SurfaceBoundary';
 import {ChatFeedback} from './ChatFeedback';
+import {attachmentErrorKey,composerErrorKey} from './presentation-errors';
 import { surfaceReady, surfaceMounted } from './surface-ready';
 import { useConnectionNotice } from './use-connection-notice';
 import { hasUnconfirmedWork, sharedRecoveryNotice } from './connection-notice';
@@ -357,7 +358,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    const detail=(event as CustomEvent<string|{error:string;added:number}>).detail;
    editGeneration.current++;readFiles();setDragging(false);
    const failure=typeof detail==='string'?detail:detail?.error??'';
-   setError(previous=>previous===t('chat.sentDraftSyncFailed')?previous:failure||(draftFeedback(saved.current)));setFeedback('');
+   setError(previous=>previous===t('chat.sentDraftSyncFailed')?previous:failure?t(attachmentErrorKey(failure,'chat.attachmentUpdateFailed')):draftFeedback(saved.current));setFeedback('');
   };
   window.addEventListener('files-changed',changed);
   return()=>{void flushDraft();lifetime.current++;stopDraft();stopFileRead.current();fileOrder.current.reset();window.removeEventListener('files-changed',changed);};
@@ -418,7 +419,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    if(syncReadFailedRef.current){unsavedAfterAccepted.current=true;return;}
    if(conflicted.current)throw new Error('draft_write_unresolved');
    try{saved.current=await backend<Draft>('SaveDraft',{revision:saved.current.revision,text,referenceIds,referencePositions,quoted:nextQuote,afterSubmissionId});}
-   catch(e){conflicted.current=true;setError(e instanceof Error?e.message:t('chat.draftSaveFailed'));throw e;}
+   catch(e){conflicted.current=true;setError(t(composerErrorKey(e,'saveDraft')));throw e;}
   });
  };
  useEffect(()=>{
@@ -438,7 +439,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
     setFiles(selected);setFilesLoaded(true);
    }
    setExpanded(false);
-  }catch(e){if(generation===lifetime.current)setError(e instanceof Error?e.message:t('chat.pickFilesFailed'));}
+  }catch(e){if(generation===lifetime.current)setError(t(attachmentErrorKey(e,'chat.pickFilesFailed')));}
   finally{if(generation===lifetime.current){setBusy(false);input.current?.focus();}}
  };
  const stageText=async(paste:PastedText)=>{
@@ -494,7 +495,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    }
    else if(text){setBusy(false);requestAnimationFrame(()=>{if(generation===lifetime.current&&input.current)insertComposerText(input.current,text,range);});}
    else setError(t('chat.clipboardNoFiles'));
-  }catch(err){if(generation===lifetime.current)setError(err instanceof Error?err.message:t('chat.pasteFailed'));}
+  }catch(err){if(generation===lifetime.current)setError(t(attachmentErrorKey(err,'chat.pasteFailed')));}
   finally{if(generation===lifetime.current){setBusy(false);input.current?.focus();}}
  };
  const accepted=async(attempt:NonNullable<typeof pending.current>)=>{
@@ -618,9 +619,9 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
      restoreSubmittedDraft(attempt);
      pending.current=null;
      const code=(err as {code?:string})?.code;
-     if(code==='previous_operation_resolved'){setSendBlocked(false);setError(err instanceof Error?err.message:'');}
-     else if(code==='operation_unconfirmed'){setSendBlocked(true);setError(t('chat.sendPending'));}
-     else setError(err instanceof Error?err.message:'');
+     if(code==='previous_operation_resolved')setSendBlocked(false);
+     else if(code==='operation_unconfirmed')setSendBlocked(true);
+     setError(t(composerErrorKey(err,'notSent')));
      return;
     }
     receipt={id:request.id,outcome:'unknown',message:t('chat.sendPendingChat')};
@@ -717,7 +718,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   if(busy||!loaded||!snapshot?.canInterrupt||stopping)return;
   setBusy(true);setError('');
   try{await backend('Interrupt');}
-  catch(e){setError(e instanceof Error?e.message:t('chat.interruptFailed'));}
+  catch(e){setError(t(composerErrorKey(e,'interrupt')));}
   finally{
    try{await refresh();}catch{setError(previous=>previous||t('chat.interruptPending'));}
    finally{setBusy(false);}
@@ -943,7 +944,7 @@ export function History({composerGeneration=0,composerVisible=true,namedRecipien
   catch{setError(t('chat.loadEarlierFailed'));}
   finally{setEarlierBusy(false);}
  };
- const action=async(method:string)=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch(e){setConnectionError(e instanceof Error?e.message:t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
+ const action=async(method:'CancelLogin'|'Reconnect'|'OpenConnectionHelp')=>{setBusy(true);setError('');setConnectionError('');try{await backend(method);}catch{setConnectionError(t('chat.actionFailed'));}finally{setBusy(false);try{await refresh();}catch{setConnectionError(previous=>previous||t('chat.actionFailed'));}}};
  const interactions=<InteractionDrawer queue={queue} refresh={refreshQuestions} enabled={active&&interactionVisible}/>;
  return <main className="history-surface" aria-label={t('chat.historyAriaLabel')}>
 

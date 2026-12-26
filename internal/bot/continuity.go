@@ -38,13 +38,15 @@ type reviewController struct {
 }
 
 func openReview(root, provider string) *reviewController {
-	r := &reviewController{path: filepath.Join(root, "continuity-"+provider+".json"), state: reviewState{Version: 1}}
+	r := &reviewController{path: filepath.Join(root, "continuity-"+provider+".json")}
 	data, err := os.ReadFile(r.path)
 	if err == nil {
 		if json.Unmarshal(data, &r.state) != nil || r.state.Version != 1 || r.state.Pending != nil && (!r.state.Pending.Valid() || r.state.Pending.Source != api.SystemContinuityReview) {
 			r.err = errors.New("invalid continuity observations")
 		}
-	} else if !errors.Is(err, os.ErrNotExist) {
+	} else if errors.Is(err, os.ErrNotExist) {
+		r.state.Version = 1
+	} else {
 		r.err = err
 	}
 	return r

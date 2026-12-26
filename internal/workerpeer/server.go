@@ -90,19 +90,27 @@ var ErrRegistryInvalid = errors.New("peer_registry_invalid")
 var ErrRegistryVersion = errors.New("peer_registry_version")
 
 func Open(root string, factory Factory) (*Server, error) {
-	s := &Server{root: root, factory: factory, owners: map[string]Owner{}, state: registry{Version: 2, Identity: rand.Text(), Grants: map[string]grant{}, Bindings: map[string]map[string]string{}}}
-	b, err := os.ReadFile(filepath.Join(root, "peers.json"))
+	s := &Server{root: root, factory: factory, owners: map[string]Owner{}}
+	path := filepath.Join(root, "peers.json")
+	b, err := localstate.ReadAfterWrites(path)
 	if err == nil {
-		if json.Unmarshal(b, &s.state) != nil {
+		if json.Unmarshal(b, &s.state) != nil || s.state.Version == 0 {
 			return nil, ErrRegistryInvalid
 		}
 		if s.state.Version != 2 {
 			return nil, ErrRegistryVersion
 		}
-		if s.state.Identity == "" || s.state.Grants == nil || s.state.Bindings == nil {
+		if !s.state.valid() {
 			return nil, ErrRegistryInvalid
 		}
-	} else if !os.IsNotExist(err) {
+	} else if os.IsNotExist(err) {
+		// Missing fields in an existing document must never rotate the peer
+		// identity or replace authorization and original task bindings.
+		if _, statErr := os.Lstat(path); !os.IsNotExist(statErr) {
+			return nil, ErrRegistryInvalid
+		}
+		s.state = registry{Version: 2, Identity: rand.Text(), Grants: map[string]grant{}, Bindings: map[string]map[string]string{}}
+	} else {
 		return nil, err
 	}
 	if err = os.MkdirAll(root, 0700); err != nil {
@@ -125,6 +133,35 @@ func Open(root string, factory Factory) (*Server, error) {
 	}
 	return s, nil
 }
+
+func (r *registry) valid() bool {
+	if !validID(r.Identity) || r.Grants == nil || r.Bindings == nil {
+		return false
+	}
+	for source, g := range r.Grants {
+		if !validID(source) || g.Peer != source || g.Hash == "" {
+			return false
+		}
+	}
+	for source, routes := range r.Bindings {
+		for id, runtime := range routes {
+			if !validID(source) || !validID(id) || !api.SupportedWorkerHarness(runtime) {
+				return false
+			}
+		}
+	}
+	// Older peers had bindings without start receipts. The inverse is never
+	// valid: a retained dispatch cannot become a fresh, removable preparation.
+	for source, starts := range r.Starts {
+		for id := range starts {
+			if r.Bindings[source][id] == "" || r.Preparations[source][id] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (s *Server) save() error {
 	s.prunePairingRequests(time.Now().Unix())
 	return localstate.Write(filepath.Join(s.root, "peers.json"), s.state)

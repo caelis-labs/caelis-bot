@@ -1,10 +1,10 @@
-import type {ModelSourceQuota,QuotaGroup,QuotaWindow} from '../../backend/contract';
+import type {BackendMethod,ModelSourceQuota,QuotaGroup,QuotaWindow} from '../../backend/contract';
 
 export const quotaSourceIDs=['codex','antigravity'] as const;
 export type QuotaSourceID=typeof quotaSourceIDs[number];
 export type QuotaWindowKey='settings.quotaWindow5h'|'settings.quotaWindowWeekly';
 export type QuotaTranslator=(key:QuotaWindowKey,values?:Record<string,string|number>)=>string;
-export type QuotaReadCall=<T>(method:string,...args:unknown[])=>Promise<T>;
+export type QuotaReadCall=<T>(method:BackendMethod,...args:unknown[])=>Promise<T>;
 
 export function isQuotaSource(runtime:string):runtime is QuotaSourceID{
  return runtime==='codex'||runtime==='antigravity';

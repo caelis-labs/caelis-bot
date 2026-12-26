@@ -49,7 +49,7 @@ type Service struct {
 	machines                    api.MachineController
 	admission                   sync.RWMutex
 	recoveryMu                  sync.Mutex
-	recoveryFlight              *recoveryFlight // current route; superseded flights finish on their original owner
+	recoveries                  map[string]*recoveryFlight // By route epoch. Nil after shutdown.
 	recoveryGeneration          uint64
 	restarting                  bool
 	setupRequired               bool
@@ -121,7 +121,11 @@ type recoveryFlight struct {
 }
 
 func NewService(engine api.Engine, files func([]string) ([]api.InputFile, error), consume func([]string) error, openURL, reveal func(string) error) *Service {
-	return &Service{processEpoch: rand.Text(), engine: engine, files: files, consumeFiles: consume, openURL: openURL, reveal: reveal, draft: api.Draft{ReferenceIDs: []string{}}}
+	return &Service{
+		processEpoch: rand.Text(), recoveries: make(map[string]*recoveryFlight),
+		engine: engine, files: files, consumeFiles: consume, openURL: openURL, reveal: reveal,
+		draft: api.Draft{ReferenceIDs: []string{}},
+	}
 }
 
 // currentEngine keeps read-only UI polling race-free while the resident owner
@@ -277,11 +281,6 @@ func (s *Service) snapshot(recent, chatView bool) api.Snapshot {
 		native = engine.Snapshot()
 	}
 	v := s.decorate(native, epoch)
-	if chatView {
-		// Worker approvals are owned by the resident Bot and never enter the
-		// user-facing conversation snapshot.
-		v.Approvals = slices.DeleteFunc(slices.Clone(v.Approvals), func(card api.Approval) bool { return card.Owner == "task" })
-	}
 	if s.chat != nil {
 		s.reconcileTaskStartCards()
 		if chatView {
@@ -362,6 +361,7 @@ func (s *Service) decorate(v api.Snapshot, epoch string) api.Snapshot {
 		v.Approvals = append(v.Approvals, approvals...)
 		v.Revision += revision
 	}
+	v = v.WithoutWorkerApprovals()
 	// Native automatic-review facts remain in adapter history and diagnostics.
 	// They are not an independent user message or an actionable approval.
 	v.Reviews = nil
@@ -669,7 +669,8 @@ func (s *Service) recoveryStateLocked() api.RecoveryState {
 }
 
 func (s *Service) recoveryStateWithNativeLocked() (api.RecoveryState, string) {
-	source, ok := s.currentEngine().(api.RecoverySource)
+	engine, epoch := s.engineObservation()
+	source, ok := engine.(api.RecoverySource)
 	if !ok {
 		return api.RecoveryState{}, ""
 	}
@@ -679,7 +680,7 @@ func (s *Service) recoveryStateWithNativeLocked() (api.RecoveryState, string) {
 	}
 	nativeFence := state.Fence
 	state.Fence = fmt.Sprintf("%s:%d", state.Fence, s.recoveryGeneration)
-	if s.recoveryFlight != nil {
+	if s.recoveries[epoch] != nil {
 		state.InProgress = true
 		state.Manual = false
 	}
@@ -710,6 +711,41 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 	if blocked {
 		return errors.New("请先完成运行时设置")
 	}
+	if err := s.checkRecoveryConfiguration(ctx); err != nil {
+		return err
+	}
+	workCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	request := &recoveryFlight{done: make(chan struct{}), cancel: cancel, retryObservations: retryObservations}
+	flight, err := s.admitRecovery(ctx, epoch, fence, request)
+	if err != nil {
+		return err
+	}
+	if flight != request {
+		select {
+		case <-flight.done:
+			return flight.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	err = connectOriginal(workCtx, engine, fence)
+	s.recoveryMu.Lock()
+	if err == nil && s.recoveries != nil && flight.retryObservations {
+		// Renew existing observers only for an explicit recovery action, within
+		// the same admission/flight. Routine Ensure/Connect stays idempotent.
+		if observer, ok := engine.(interface{ RetryObservations() }); ok {
+			observer.RetryObservations()
+		}
+	}
+	flight.err = err
+	delete(s.recoveries, epoch)
+	close(flight.done)
+	s.recoveryMu.Unlock()
+	return err
+}
+
+func (s *Service) checkRecoveryConfiguration(ctx context.Context) error {
 	if err := lockwait.Lock(ctx, &s.configurationMu); err != nil {
 		return err
 	}
@@ -721,71 +757,49 @@ func (s *Service) connect(ctx context.Context, fence string, retryObservations b
 		}
 	}
 	s.configurationMu.Unlock()
-	if configErr != nil {
-		return configErr
+	return configErr
+}
+
+// Configuration may have blocked across a restart, shutdown or route change.
+// Revalidate while publishing the flight. Neither waiters nor native I/O
+// hold admission, and shutdown can still cancel a superseded owner's flight.
+func (s *Service) admitRecovery(ctx context.Context, epoch, fence string, request *recoveryFlight) (*recoveryFlight, error) {
+	if err := lockwait.RLock(ctx, &s.admission); err != nil {
+		return nil, err
 	}
+	defer s.admission.RUnlock()
 	s.recoveryMu.Lock()
-	if !s.observationCurrent(epoch) {
-		s.recoveryMu.Unlock()
-		return errors.New("recovery_target_changed")
+	defer s.recoveryMu.Unlock()
+	if s.restarting || s.setupRequired || s.recoveries == nil || !s.observationCurrent(epoch) {
+		return nil, errors.New("recovery_target_changed")
 	}
 	state := s.recoveryStateLocked()
 	if fence != "" && (!state.Manual || state.Fence != fence) {
-		s.recoveryMu.Unlock()
-		return errors.New("recovery_target_changed")
+		return nil, errors.New("recovery_target_changed")
 	}
 	if state.Automatic {
-		s.recoveryMu.Unlock()
-		return errors.New("automatic_recovery_in_progress")
+		return nil, errors.New("automatic_recovery_in_progress")
 	}
-	if flight := s.recoveryFlight; flight != nil {
-		flight.retryObservations = flight.retryObservations || retryObservations
-		s.recoveryMu.Unlock()
-		select {
-		case <-flight.done:
-			return flight.err
-		case <-ctx.Done():
-			return ctx.Err()
-		}
+	if flight := s.recoveries[epoch]; flight != nil {
+		flight.retryObservations = flight.retryObservations || request.retryObservations
+		return flight, nil
 	}
-	workCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
-	flight := &recoveryFlight{done: make(chan struct{}), cancel: cancel, retryObservations: retryObservations}
-	s.recoveryFlight = flight
+	s.recoveries[epoch] = request
 	s.recoveryGeneration++
-	s.recoveryMu.Unlock()
-	var err error
-	if fence != "" {
-		if recovery, ok := engine.(interface {
-			RecoverUnavailableOwner(context.Context) (bool, error)
-		}); ok {
-			var handled bool
-			handled, err = recovery.RecoverUnavailableOwner(workCtx)
-			if !handled {
-				err = engine.Connect(workCtx)
-			}
-		} else {
-			err = engine.Connect(workCtx)
-		}
-	} else {
-		err = engine.Connect(workCtx)
-	}
-	cancel()
-	s.recoveryMu.Lock()
-	if err == nil && flight.retryObservations {
-		// Renew existing observers only for an explicit recovery action, within
-		// the same admission/flight. Routine Ensure/Connect stays idempotent.
-		if observer, ok := engine.(interface{ RetryObservations() }); ok {
-			observer.RetryObservations()
-		}
-	}
-	flight.err = err
-	if s.recoveryFlight == flight {
-		s.recoveryFlight = nil
-	}
-	close(flight.done)
-	s.recoveryMu.Unlock()
-	return err
+	return request, nil
 }
+
+func connectOriginal(ctx context.Context, engine api.Engine, fence string) error {
+	if recovery, ok := engine.(interface {
+		RecoverUnavailableOwner(context.Context) (bool, error)
+	}); ok && fence != "" {
+		if handled, err := recovery.RecoverUnavailableOwner(ctx); handled {
+			return err
+		}
+	}
+	return engine.Connect(ctx)
+}
+
 func (s *Service) OpenConnectionHelp() error {
 	return s.OpenMessageLink(s.ProviderInfo().HelpURL)
 }
@@ -1164,60 +1178,65 @@ func (s *Service) Interrupt(ctx context.Context) error {
 }
 func (s *Service) Decide(ctx context.Context, d api.Decision) error {
 	defer s.beginInteraction()()
-	return s.decide(ctx, d)
+	return s.decide(ctx, d, false)
 }
 
-// DecideWorkerApproval is the Bot-only route for a Worker approval. The
-// ordinary conversation decision path deliberately does not inspect Worker
-// owners, so a user-facing approval card cannot submit a Worker choice.
-func (s *Service) DecideWorkerApproval(ctx context.Context, d api.Decision) error {
+// DecideWorkerApproval is the Bot-only route after the resident has validated
+// task ownership and the offered choice. It stays outside the renderer contract.
+func DecideWorkerApproval(ctx context.Context, s *Service, d api.Decision) error {
+	return s.decide(ctx, d, true)
+}
+
+func (s *Service) decide(ctx context.Context, d api.Decision, workerRoute bool) error {
 	s.admission.RLock()
 	release := sync.OnceFunc(s.admission.RUnlock)
 	defer release()
+	if s.restarting {
+		// No owner has seen this decision. The channel can safely release its
+		// local claim and keep the original approval available after rollback.
+		return api.DecisionValidationError{Message: "应用正在更新，请稍后再提交"}
+	}
 	ctx = api.WithDecisionAdmissionRelease(ctx, release)
-	if owner, ok := s.workerInteractionOwner().(interface {
+	owner := s.workerInteractionOwner()
+	engine := s.currentEngine()
+	if !workerRoute {
+		var retained []api.Approval
+		if source, ok := owner.(interface {
+			RetainedApprovalState() ([]api.Approval, uint64)
+		}); ok {
+			retained, _ = source.RetainedApprovalState()
+		}
+		if RemoteWorkApproval(s, d.ID) || !pendingConversationRequest(d.ID, engine.Snapshot().Approvals, retained) {
+			return api.DecisionValidationError{Message: "请核对原来的待处理请求"}
+		}
+	}
+	if target, ok := owner.(interface {
 		DecideRetainedApproval(context.Context, api.Decision) (bool, error)
 	}); ok {
-		if handled, err := owner.DecideRetainedApproval(ctx, d); handled {
+		if handled, err := target.DecideRetainedApproval(ctx, d); handled {
 			return err
 		}
 	}
-	return s.currentEngine().Decide(ctx, d)
+	return engine.Decide(ctx, d)
 }
 
-func (s *Service) decide(ctx context.Context, d api.Decision) error {
-	s.admission.RLock()
-	release := sync.OnceFunc(s.admission.RUnlock)
-	defer release()
-	ctx = api.WithDecisionAdmissionRelease(ctx, release)
-	if snapshot := s.currentEngine().Snapshot(); hasWorkerApproval(snapshot.Approvals, d.ID) {
-		return errors.New("Worker approvals are handled by the Bot")
-	}
-	if owner, ok := s.workerInteractionOwner().(interface {
-		RetainedApprovalState() ([]api.Approval, uint64)
-	}); ok {
-		approvals, _ := owner.RetainedApprovalState()
-		if hasWorkerApproval(approvals, d.ID) {
-			return errors.New("Worker approvals are handled by the Bot")
+// Missing observations during recovery are not evidence of user authority.
+// The original adapter still checks the target and choice at dispatch.
+func pendingConversationRequest(id string, sources ...[]api.Approval) bool {
+	found := false
+	for _, approvals := range sources {
+		for _, a := range approvals {
+			if a.ID != id {
+				continue
+			}
+			// Host workspace trust and legacy resident cards have no Owner.
+			if found || a.Owner != "" && a.Owner != "conversation" || a.HistoryOnly || a.Status != "pending" {
+				return false
+			}
+			found = true
 		}
 	}
-	if owner, ok := s.workerInteractionOwner().(interface {
-		DecideRetainedApproval(context.Context, api.Decision) (bool, error)
-	}); ok {
-		if handled, err := owner.DecideRetainedApproval(ctx, d); handled {
-			return err
-		}
-	}
-	return s.currentEngine().Decide(ctx, d)
-}
-
-func hasWorkerApproval(approvals []api.Approval, id string) bool {
-	for _, approval := range approvals {
-		if approval.ID == id && approval.Owner == "task" {
-			return true
-		}
-	}
-	return false
+	return id != "" && found
 }
 
 func (s *Service) Login(ctx context.Context) error {
@@ -1245,41 +1264,37 @@ func (s *Service) RevealArtifact(id string) error {
 	return s.reveal(value.Path)
 }
 
-// ApprovalURL reads the original native request through its retained Worker
-// owner or current resident adapter. Renderer snapshot URLs are display data,
-// never navigation authority; browser and desktop use this same checked path.
-func (s *Service) ApprovalURL(id string) (string, error) {
+// ApprovalURL resolves a destination for the authenticated Web navigation route
+// and the native opener. Keep raw destinations off the Wails method set.
+func ApprovalURL(s *Service, id string) (string, error) {
 	if owner, ok := s.workerInteractionOwner().(interface {
 		RetainedApprovalURL(string) (string, bool, error)
 	}); ok {
-		if url, handled, err := owner.RetainedApprovalURL(id); handled {
-			return url, err
+		if url, handled, err := owner.RetainedApprovalURL(id); err != nil {
+			return "", err
+		} else if handled {
+			return url, nil
 		}
 	}
 	navigator, ok := s.currentEngine().(api.ApprovalNavigator)
 	if !ok {
 		return "", errors.New("当前后端不支持打开外部审批")
 	}
-	return navigator.ApprovalURL(id)
+	target, err := navigator.ApprovalURL(id)
+	if err != nil {
+		return "", err
+	}
+	return target, nil
 }
 func (s *Service) OpenApprovalURL(id string) error {
-	u, err := s.ApprovalURL(id)
+	u, err := ApprovalURL(s, id)
 	if err != nil {
 		return err
 	}
 	return s.openURL(u)
 }
 func (s *Service) Shutdown() error {
-	defer s.chat.Close()
-	defer s.workerInteractionLog.Close()
-	s.recoveryMu.Lock()
-	if s.recoveryFlight != nil {
-		s.recoveryFlight.cancel()
-	}
-	s.recoveryMu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	return s.currentEngine().Close(ctx)
+	return s.shutdown(false)
 }
 
 func (s *Service) ComposerSnapshot() api.Snapshot {

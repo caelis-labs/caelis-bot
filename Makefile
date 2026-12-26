@@ -1,5 +1,5 @@
 .PHONY: setup doctor dev check check-portability build run package smoke smoke-adapter smoke-workflow smoke-bot smoke-caelis smoke-caelis-live schema
-.PHONY: check-updater e2e-worker-peer-real-url
+.PHONY: check-updater e2e-worker-peer-real-url smoke-codex-native
 setup:
 	./script/npm.sh ci
 	GOWORK=off go mod download
@@ -23,6 +23,8 @@ package:
 smoke:
 	./script/npm.sh run smoke:codex
 	./script/npm.sh run smoke:assets
+smoke-codex-native:
+	bash script/smoke-codex-native.sh
 smoke-adapter:
 	./script/smoke-adapter.sh
 smoke-workflow:

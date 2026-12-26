@@ -32,7 +32,12 @@ function fixturePNG(){
 }
 
 async function until(label,fn,ms=30000){const end=Date.now()+ms;let last;while(Date.now()<end){try{const v=await fn();if(v)return v;}catch(e){last=e;}await sleep(100);}throw new Error(`${label}: ${last?.message??'timed out'}`);}
-async function stop(child){if(child.exitCode!==null)return;child.kill('SIGTERM');await until('owned App exit',()=>child.exitCode!==null||child.signalCode!==null,15000).catch(()=>child.kill('SIGKILL'));}
+async function stop(child){
+ const exited=()=>child.exitCode!==null||child.signalCode!==null;
+ if(exited())return;
+ child.kill('SIGTERM');
+ await until('owned App exit',exited,15000).catch(async()=>{child.kill('SIGKILL');await until('forced App exit',exited,5000)});
+}
 async function launch(name){
  const data=join(root,name);await mkdir(data,{mode:0o700});
  const json=(name,v)=>writeFile(join(data,name),JSON.stringify(v),{mode:0o600});
@@ -42,8 +47,9 @@ async function launch(name){
  await json('execution.json',{model:'worker-peer-synthetic',effort:'medium',serviceTier:'',approvalMode:'auto'});
 
 
- const env={...process.env};for(const key of Object.keys(env))if(/TOKEN|SECRET|API_KEY|PASSWORD|CREDENTIAL|AUTHORIZATION/i.test(key))delete env[key];Object.assign(env,{CODEX_BIN:join(repo,'.cache/worker-peer-e2e/bin/native'),CODEX_HOME:join(data,'empty-codex-home'),CAELIS_CODEX_SOCKET:'',WORKER_PEER_NATIVE_FIXTURE:'1',WORKER_PEER_FIXTURE_ROOT:root});
- if(process.argv.includes('--ssh')){env.HOME=join(data,'empty-home');await mkdir(env.HOME,{mode:0o700})}
+ const env={PATH:process.env.PATH,HOME:join(data,'empty-home'),LANG:'en_US.UTF-8',TMPDIR:root,
+  CODEX_BIN:join(repo,'.cache/worker-peer-e2e/bin/native'),CODEX_HOME:join(data,'empty-codex-home'),CAELIS_CODEX_SOCKET:'',WORKER_PEER_NATIVE_FIXTURE:'1',WORKER_PEER_FIXTURE_ROOT:root};
+ await mkdir(env.HOME,{mode:0o700});
  {
   // The Codex catalog reads the standard control socket. Keep its endpoint
   // and daemon inside this fixture profile, away from the user's Codex.
@@ -60,6 +66,16 @@ async function launch(name){
  const app={name,data,child,url,log:()=>output};apps.push(app);return app;
 }
 async function shot(page,name){await page.screenshot({path:join(artifacts,`${name}.png`),fullPage:true});}
+async function residentComposer(page){
+ const composer=page.locator('.history-surface');
+ const input=composer.locator('.composer-editor[contenteditable="true"]');
+ await until('resident owns the editor after settings reload',async()=>{
+  const takeover=page.getByRole('button',{name:'在此继续编辑',exact:true});
+  if(await takeover.isVisible())await takeover.click();
+  return await input.isVisible()&&!await input.evaluate(el=>!!el.closest('[inert]'));
+ });
+ return {input,submit:composer.getByRole('button',{name:'发送',exact:true})};
+}
 async function send(page,request){
  // These scripted instructions model independent model turns. The native
  // fixture acknowledges steer but has no model to consume a second scenario
@@ -67,7 +83,13 @@ async function send(page,request){
  const app=apps.find(v=>new URL(v.url).origin===new URL(page.url()).origin);
  if(app)await until('original completed task reports delivered',async()=>{let d;try{d=JSON.parse(await readFile(join(app.data,'tasks.json'),'utf8'))}catch(error){if(error.code==='ENOENT')return true;throw error}return Object.values(d.records).every(v=>!['completed','failed','interrupted','cancelled'].includes(v.view.status)||['delivered','observed'].includes(v.reportState));});
  let settled=0;await until('resident ready for independent fixture instruction',async()=>{const r=await host(page,'/api/v1/conversation/snapshot');const v=r.body.value;settled=v.canSend&&!v.canInterrupt&&!v.canSteer&&!v.currentTurn?settled+1:0;return settled>=2});
- const input=page.locator('[contenteditable="true"]').first();await input.fill('WORKER_PEER_FIXTURE '+JSON.stringify(request));await page.getByRole('button',{name:'发送',exact:true}).click();
+ const text=typeof request==='string'?request:'WORKER_PEER_FIXTURE '+JSON.stringify(request);
+ const {input,submit}=await residentComposer(page);
+ await until('resident composer ready',async()=>{
+  if(await input.innerText()!==text)await input.fill(text);
+  return submit.isEnabled();
+ });
+ await submit.click();
 }
 async function nativeStates(data){const out=[];async function walk(dir){for(const d of await readdir(dir,{withFileTypes:true})){if(d.isDirectory())await walk(join(dir,d.name));else if(d.name==='state.json'&&dir.endsWith('.worker-peer-native-fixture')){try{out.push(JSON.parse(await readFile(join(dir,d.name),'utf8')));}catch{}}}}await walk(data);return out;}
 try{
@@ -92,7 +114,7 @@ try{
  }
  for(const page of [a,b])await until('configured resident native ready',async()=>{const r=await host(page,'/api/v1/conversation/snapshot');return r.status===200&&r.body.value.connection==='ready';});
  // Further steps drive visible controls, not substitute product HTTP responses.
- await a.goto(A.url+'/#settings/machines');await b.goto(B.url+'/#settings/machines');debugPage=a;debugB=b;
+ await a.goto(A.url+'/#/settings/machines');await b.goto(B.url+'/#/settings/machines');debugPage=a;debugB=b;
  await b.locator('.remote-empty').waitFor();await shot(b,'B-empty-remote-list');
  const enableReception=async page=>{
   await page.locator('#worker-reception:enabled').waitFor();
@@ -186,14 +208,20 @@ try{
  await until('B revoke confirmed',async()=>await b.locator('.machine-row').filter({hasText:'允许使用本机'}).count()===0);
  await host(a,'/api/v1/machines/inspect-machine',[originalConnection.id,'']);assert.equal((await host(b,'/api/v1/machines/inspect-machine',[reverse.id,''])).body.value.state,'ready','one-way revoke leaves reverse authorization intact');
  await a.reload();await until('revoked visible',async()=>(await a.locator('.machine-row').filter({hasText:'B synthetic'}).innerText()).includes('授权已撤销'));
- await a.locator('.machine-row').filter({hasText:'B synthetic'}).click();await a.getByRole('button',{name:'连接',exact:true}).click();await a.getByText('等待对方批准',{exact:true}).waitFor();await a.locator('.runtime-close').click();await approve(b);await check(a,'B synthetic');
+ await a.locator('.machine-list li').filter({hasText:'B synthetic'}).locator('.machine-more').click();
+ await a.getByRole('menuitem',{name:'连接',exact:true}).click();
+ const reconnect=a.getByRole('dialog',{name:'连接',exact:true});
+ await reconnect.getByRole('button',{name:'连接',exact:true}).click();
+ await reconnect.getByText('等待对方批准',{exact:true}).waitFor();
+ await reconnect.locator('.runtime-close').click();
+ await approve(b);await check(a,'B synthetic');
  evidence.directionalAuthorization={separateRequests:true,separateProofs:true,nonblockingPending:true,lazyARead:true,revokeOnlyOneDirection:true};
  evidence.steps.push('Actual React A submits and returns immediately; no B grant before local B approval. A checks the original request manually. Reverse direction requires independent approval; revoke changes one direction only.');
  }
  await shot(a,'A-paired');
  await a.getByRole('button',{name:'关闭设置',exact:true}).click();
  await a.locator('[data-settings-panel]').waitFor({state:'hidden'});
- await a.locator('[contenteditable="true"]').first().waitFor({state:'visible'});
+ await residentComposer(a);
  if(workbench){
   await workbenchJourney({a,A,B,context,send,nativeStates,until,shot,evidence});
   assert.deepEqual(errors,[],'React page errors');
@@ -210,37 +238,85 @@ try{
  await chooser.setFiles(files);
  await a.locator('.attachments').getByText('quarterly-report.csv',{exact:true}).waitFor();
  if(process.env.WORKER_PEER_FIRST_ADMISSION_LOSS==='1')relay.drop('start');
- await send(a,{action:'delegate',environment:'B synthetic',title:'Synthetic original CSV',scenario:'csv',steps:['question','opaque'],wait:true,expected});
- await until('A original interaction visible',async()=>{
-  const option=a.getByRole('button',{name:/^Fixture A/});if(await option.isVisible()){await option.click();return true;}
-  const dock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
-  return false;
+ const title='Synthetic original CSV';
+ await send(a,{action:'delegate',environment:'B synthetic',title,scenario:'csv',steps:['question','opaque'],wait:false,expected});
+ const task=await until('A original task receipt',async()=>{
+  const ledger=JSON.parse(await readFile(join(A.data,'tasks.json'),'utf8'));
+  return Object.values(ledger.records).find(v=>v.view.title===title);
  });
- await a.locator('.approval:visible .approval-choices .primary-decision').click();
- await until('native question confirmed',async()=>(await nativeStates(B.data)).some(v=>Object.entries(v.pending).some(([id,p])=>p.fixtureKind==='question'&&v.effectCounts['interaction:'+id]===1)));
- evidence.steps.push('B native original question delivered to A and answered through actual React controls');
+ const taskID=task.view.id;
+ const interactionCalls=async()=> (await nativeStates(A.data)).flatMap(v=>Object.values(v.threads))
+  .flatMap(t=>t.turns).flatMap(t=>t.items).filter(i=>i.tool==='interactions')
+  .map(i=>({request:i.arguments.request,receipt:i.result?.structuredContent}));
+ const respond=async(kind,prompt,reply)=>{
+  await a.getByText(prompt,{exact:true}).waitFor();
+  const native=async()=> (await nativeStates(B.data)).flatMap(v=>Object.values(v.pending)
+   .filter(p=>p.fixtureKind===kind).map(p=>({p,counts:v.effectCounts})));
+  const original=await native();assert.equal(original.length,1);
+  const {p,counts}=original[0];
+  assert.equal(p.action,undefined);assert.equal(counts['native-reply:'+p.id],undefined);
+  const approval=await until('original Worker status',async()=>(await host(a,'/api/v1/tasks/worker-observation',[taskID])).body.value?.approvals?.find(v=>v.status==='pending'));
+  assert.deepEqual(approval,{id:approval.id,status:'pending'});
+  const snapshot=(await host(a,'/api/v1/conversation/snapshot')).body.value;
+  assert.ok(!snapshot.approvals.some(v=>v.owner==='task'||v.id===approval.id));
+  assert.equal(await a.locator('[data-approval-id="'+approval.id+'"]').count(),0);
+  const calls=async()=> (await interactionCalls()).filter(({request:v})=>v.id===approval.id||v.approval===approval.id);
+  const read={type:'read',kind:'approval',id:approval.id};
+  assert.deepEqual((await calls()).map(v=>v.request),[read]);
+  await send(a,reply);
+  await until(kind+' native reply confirmed',async()=>{
+   const [after]=await native();
+   return after.p.id===p.id&&after.p.action==='accept'&&after.counts['native-reply:'+p.id]===1&&after.counts['interaction:'+p.id]===1;
+  });
+  const records=await until(kind+' original receipt',async()=>{
+   const records=await calls(),last=records.at(-1)?.receipt;
+   return last?.ok&&['sent','resolved'].includes(last.data?.status)&&records;
+  });
+  const [first,recheck,decision,...checks]=records.map(v=>v.request);
+  assert.deepEqual(first,read);assert.deepEqual(recheck,read);
+  for(const {receipt} of records.slice(0,2)){
+   assert.equal(receipt.taskId,taskID);assert.equal(receipt.data.id,approval.id);
+  }
+  assert.equal(decision.type,'decide');assert.equal(decision.approval,approval.id);
+  if(kind==='question'){
+   assert.equal(decision.choice,'answer');assert.deepEqual(decision.answers,{'fixture-answer':['Fixture A']});
+  }else{
+   const rule=records[1].receipt.data.choices.find(v=>v.scope==='rule');
+   assert.equal(decision.choice,rule.id);assert.equal(decision.answers,undefined);
+  }
+  for(const check of checks)assert.deepEqual(check,read);
+  const receipt=records.at(-1).receipt.data;
+  assert.equal(receipt.id,approval.id);
+  if(receipt.status==='resolved')assert.equal(receipt.resolution.choiceId,decision.choice);
+  evidence.steps.push('A resident read the original '+kind+' and rechecked after an explicit chat reply. B confirmed exactly one native decision and effect.');
+ };
+ await respond('question','For Synthetic original CSV, should I choose Fixture A or Fixture B?','For Synthetic original CSV, choose Fixture A.');
  await shot(a,'A-question-answered');
- await until('A native opaque approval visible',async()=>{
-  const dock=a.locator('[data-interaction-drawer] .interaction-trigger');if(await dock.isVisible()&&await dock.getAttribute('aria-expanded')==='false')await dock.click();
-  const choice=a.locator('.approval:visible').filter({hasText:'echo synthetic-only'}).locator('.approval-choices button').first();if(await choice.isVisible()){await choice.click();return true;}return false;
- });
+ await respond('opaque','For Synthetic original CSV, may I approve the proposed echo synthetic-only execution policy rule?','For Synthetic original CSV, approve the proposed echo synthetic-only execution policy rule.');
  await a.getByText(/Synthetic resident verified task/).first().waitFor({timeout:45000});
- const ledger=JSON.parse(await readFile(join(A.data,'tasks.json'),'utf8'));
- const task=Object.values(ledger.records).find(v=>v.view.title==='Synthetic original CSV');assert.ok(task);const taskID=task.view.id;
+ assert.equal((await interactionCalls()).filter(v=>v.request.type==='decide').length,2);
  if(process.env.WORKER_PEER_FIRST_ADMISSION_LOSS==='1'){const originalOp=task.requests[0];await until('first original response lost',()=>relay.effects.some(v=>v.kind==='drop'&&v.task===taskID&&v.requestId===originalOp&&v.responseLost));assert.ok((await nativeStates(B.data)).some(v=>v.clientInputCounts[originalOp]===1));evidence.firstAdmissionLoss={task:taskID,operation:originalOp,responseLost:true,nativeInputs:1};}
  evidence.task=taskID;evidence.steps.push('Native approval reply confirmed; B executed once; A Agent used tasks read with a file handle and native file read');
- await a.goto(A.url+'/#task/'+taskID);
- const artifact=a.locator('.desktop-worker-pane .artifact-link').filter({hasText:'fixture-result.csv'}).first();await artifact.waitFor();await artifact.click();
- await a.getByRole('dialog',{name:'文件预览',exact:true}).waitFor();
- assert.match(await a.getByRole('dialog',{name:'文件预览',exact:true}).textContent(),/fixture,42/);
- await shot(a,'A-output-preview');
- await a.keyboard.press('Escape');await a.getByRole('dialog',{name:'文件预览',exact:true}).waitFor({state:'hidden'});
+ await a.goto(A.url+'/#/task/'+taskID);
+ const artifact=a.locator('.desktop-worker-pane').getByRole('link',{name:'fixture-result.csv',exact:true}).first();
+ const previewCSV=async name=>{
+  await artifact.click();
+  const dialog=a.getByRole('dialog',{name:'fixture-result.csv',exact:true});
+  await dialog.getByRole('table').waitFor();
+  assert.deepEqual(await dialog.locator('tbody td').allTextContents(),['fixture','42']);
+  await shot(a,name);
+  await dialog.getByRole('button',{name:'源码',exact:true}).click();
+  assert.equal(await dialog.locator('pre.reader-source').textContent(),'name,value\nfixture,42\n');
+  await a.keyboard.press('Escape');await dialog.waitFor({state:'hidden'});
+ };
+ await previewCSV('A-output-preview');
  await artifact.click({button:'right'});
  const download=a.waitForEvent('download');await a.getByRole('menuitem',{name:'另存为…',exact:true}).click();
  const downloaded=await download;assert.equal(downloaded.suggestedFilename(),'fixture-result.csv');
  assert.equal(await readFile(await downloaded.path(),'utf8'),'name,value\nfixture,42\n');
  evidence.steps.push('Actual A React output preview and authenticated browser download preserve original name and bytes');
- await a.locator('[contenteditable="true"]').first().waitFor({state:'visible'});
+ await a.goto(A.url+'/#/chat');
+ await residentComposer(a);
  const png=fixturePNG();
  const imageChooser=a.waitForEvent('filechooser');await a.getByRole('button',{name:'添加附件或引用'}).click();await a.getByRole('menuitem',{name:'添加文件',exact:true}).click();
  await (await imageChooser).setFiles([{name:'追加图片.png',mimeType:'image/png',buffer:png}]);
@@ -291,13 +367,10 @@ try{
  evidence.steps.push('Upload-period real UI Stop interrupted A native turn, cancelled real MCP/peer upload, retained unknown original op; original reconcile unknown, no replay/no native Worker effect');
  evidence.transportFaults=relay.effects;
  await stop(B.child);evidence.steps.push('Same original task continued on B; B App then stopped for offline-copy acceptance');
- await a.goto(A.url+'/#task/'+taskID);await artifact.waitFor();await artifact.click();
- await a.getByRole('dialog',{name:'文件预览',exact:true}).waitFor();
- assert.match(await a.getByRole('dialog',{name:'文件预览',exact:true}).textContent(),/fixture,42/);
- await shot(a,'A-offline-preview');
+ await a.goto(A.url+'/#/task/'+taskID);
+ await previewCSV('A-offline-preview');
  evidence.steps.push('B offline: previously retrieved checked output remains previewable through actual A Web UI');
- await a.keyboard.press('Escape');
- await a.getByRole('dialog',{name:'文件预览',exact:true}).waitFor({state:'hidden'});
+ await a.goto(A.url+'/#/chat');
  await until('A resident remains healthy with disconnected/unknown remote work',async()=>{const r=await host(a,'/api/v1/conversation/snapshot');return r.status===200&&r.body.value.connection==='ready'&&r.body.value.canSend;});
  await send(a,{action:'delegate',environment:'local',title:'Local remains available while B offline',scenario:'csv',wait:true});
  const independent=await until('real local Worker completes despite B offline and old unknown receipts',async()=>{const d=JSON.parse(await readFile(join(A.data,'tasks.json'),'utf8'));return Object.values(d.records).find(v=>v.view.title==='Local remains available while B offline'&&v.view.status==='completed');},45000);

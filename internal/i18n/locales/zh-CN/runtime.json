@@ -11,6 +11,7 @@
   "unbound": "未绑定",
   "configureModel": "配置{label}",
   "actionFailed": "操作未完成，请重试",
+  "actionUnconfirmed": "暂时无法确认操作结果，请先核对连接状态再试。",
   "searchModels": "搜索模型",
   "searchModelsPlaceholder": "搜索已连接的模型",
   "availableModels": "可用模型",

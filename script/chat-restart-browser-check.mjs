@@ -10,7 +10,9 @@ export default async function verifyChatRestart(page){
  const history=item('history','Retained history');
  let state={connection:'ready',phase:'idle',canSend:true,canInterrupt:false,canSteer:false,items:[history],approvals:[],reviews:[],references:[],lastReceipt:{id:'',outcome:'',message:''},hasEarlier:false,botStatus:'',message:'',revision:120,processEpoch:'before-restart'};
  let draft={revision:1,text:'',referenceIds:[]},submits=0;
- const reads=[];
+ const reads=[],failedSaves=[],receiptChecks=[];
+ const marker='SYNTHETIC_BAD_BODY';
+ let malformedSave=false;
  await page.addInitScript({content:source.replace('export const Call=','window.fixtureCall=')+`
  window.fixtureStreams=[];
  window.EventSource=class extends EventTarget{
@@ -24,6 +26,10 @@ export default async function verifyChatRestart(page){
   if(path==='/api/v1/bootstrap')return route.fulfill({json:{csrf:'fixture',version:'FIXTURE-restart',capabilities:{}}});
   if(path==='/api/v1/composer/claim')return route.fulfill({json:{editing:true,epoch:'fixture'}});
   if(path==='/api/v1/tasks/worker-list')return json([]);
+  if(malformedSave&&path.startsWith('/api/v1/operations/')){
+   receiptChecks.push(path.split('/').at(-1));
+   return route.fulfill({status:503,json:{error:'operation_unconfirmed'}});
+  }
   const args=route.request().postDataJSON()?.args??[];
   if(method==='ChatSnapshot'){
    reads.push(args);
@@ -31,6 +37,10 @@ export default async function verifyChatRestart(page){
   }
   if(method==='Draft')return json(draft);
   if(method==='DraftFiles')return json([]);
+  if(method==='SaveDraft'&&malformedSave){
+   failedSaves.push(route.request().postDataJSON().id);
+   return route.fulfill({status:502,contentType:'text/html',body:marker});
+  }
   if(method==='SaveDraft'){draft={...draft,...args[0],revision:draft.revision+1};return json(draft);}
   if(method==='Submit'){
    submits++;const input=args[0];
@@ -74,6 +84,27 @@ export default async function verifyChatRestart(page){
  await page.getByText('Reply after stream reset',{exact:true}).waitFor();
  if(!reads.some(args=>args[0]===0&&args[2]===''))throw Error('Reset did not clear the observation baseline');
  if(!await page.evaluate(()=>window.retainedEditor===document.querySelector('.composer-editor')))throw Error('Chat remounted during restart');
+ const feedback=page.locator('[data-transient-feedback] [role=status]');
+ const localized=key=>page.evaluate(async key=>(await import('/src/i18n/core.ts')).formatMessage(document.documentElement.lang,key),key);
+ // A native drag may fail after some files were added. A bridge exception
+ // must not become feedback or change which attachments the host selected.
+ await page.evaluate(error=>window.dispatchEvent(new CustomEvent('files-changed',{detail:{error,added:0}})),marker);
+ await feedback.waitFor();
+ if(await feedback.textContent()!==await localized('chat.attachmentUpdateFailed'))throw Error('Attachment feedback leaked the bridge error');
+ await page.evaluate(()=>window.dispatchEvent(new Event('files-changed')));
+ await feedback.waitFor({state:'hidden'});
+ // A proxy can return a non-JSON body while the original write is uncertain.
+ // Never show response excerpts, lose the draft or replay that write.
+ malformedSave=true;
+ const text='Unsent text after restart',editor=page.getByRole('textbox');
+ await editor.fill(text);
+ await feedback.waitFor();
+ const expected=await localized('chat.draftSaveFailed');
+ if(await feedback.textContent()!==expected||await page.getByText(marker,{exact:false}).count())throw Error('Draft feedback exposed an exception or response excerpt');
+ if(await editor.textContent()!==text||submits!==1)throw Error('Draft failure lost or sent the edit');
+ if(failedSaves.length!==1||!failedSaves[0]||receiptChecks.length!==3||!receiptChecks.every(id=>id===failedSaves[0]))
+  throw Error('Draft failure replayed the write or lost its original receipt');
  if(errors.length)throw Error(errors.join('\n'));
- return {fixture:true,submits,equalRevision:true,lowerRevision:true,resetFallback:true,chatRetained:true,runtimeReplacement:true,retiredEpochRejected:true};
+ return {fixture:true,submits,equalRevision:true,lowerRevision:true,resetFallback:true,chatRetained:true,runtimeReplacement:true,retiredEpochRejected:true,
+  malformedDraftSaves:failedSaves.length,originalReceiptChecks:receiptChecks.length};
 }

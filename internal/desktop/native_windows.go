@@ -394,12 +394,12 @@ func (d *windowsDriver) tasks(value string) {
 		application.InvokeAsync(d.refreshTaskDock)
 	}
 }
-func (d *windowsDriver) taskFailure(message string)    { d.taskMessage(message) }
-func (d *windowsDriver) taskOpening(_, message string) { d.bubbleNotice(message, true) }
-func (d *windowsDriver) taskMessage(message string)    { d.bubbleNotice(message, false) }
-func (d *windowsDriver) bubbleNotice(message string, pending bool) {
+func (d *windowsDriver) taskFailure(message string)     { d.taskMessage(message) }
+func (d *windowsDriver) taskOpening(id, message string) { d.bubbleNotice(id, message, true) }
+func (d *windowsDriver) taskMessage(message string)     { d.bubbleNotice("", message, false) }
+func (d *windowsDriver) bubbleNotice(id, message string, pending bool) {
 	if d.bubbleWindow != nil {
-		b, _ := json.Marshal(map[string]any{"message": message, "pending": pending})
+		b, _ := json.Marshal(map[string]any{"taskId": id, "message": message, "pending": pending})
 		d.bubbleWindow.ExecJS("window.dispatchEvent(new CustomEvent('terminal-notice',{detail:" + string(b) + "}))")
 	}
 }

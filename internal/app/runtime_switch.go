@@ -31,7 +31,7 @@ func (a *Application) activateRuntimeSelection(ctx context.Context, order uint64
 	}
 	defer provider.Unlock()
 
-	entry, target, err := a.prepareResidentWhenAvailable(ctx, settings, func(prepare func() error) error {
+	entry, target, err := a.beginResidentConnection(ctx, settings, func(prepare func() error) error {
 		return a.withRuntimeSelectionLocks(ctx, order, func() error {
 			first = first && !a.HasRuntimeChoice()
 			if first {
@@ -48,6 +48,7 @@ func (a *Application) activateRuntimeSelection(ctx context.Context, order uint64
 	if err != nil {
 		return err
 	}
+	defer a.pendingConnections.Add(-1)
 
 	// Connect and validate on the destination engine without holding the
 	// application's update, plugin, or lifecycle locks.
@@ -218,6 +219,7 @@ func (a *Application) commitResidentSelection(ctx context.Context, order uint64,
 	entry.bot.Start(entry.engine)
 	entry.bot.RequestTick()
 	a.queuePluginReconcile()
+	a.queuePluginIndex()
 	return nil
 }
 
@@ -225,17 +227,23 @@ type residentPromotionPending struct{ worker *acp.Engine }
 
 func (*residentPromotionPending) Error() string { return "ACP Worker owner is busy" }
 
-func (a *Application) prepareResidentWhenAvailable(ctx context.Context, settings api.RuntimeSettings, withLocks func(func() error) error) (*residentRuntime, backend.RuntimeBinding, error) {
+// Register successful preparation before dropping lifecycleMu. This lets
+// update preflight see an in-flight handshake without serializing unrelated
+// provider selections. The caller releases its slot after publication.
+func (a *Application) beginResidentConnection(ctx context.Context, settings api.RuntimeSettings, withLocks func(func() error) error) (*residentRuntime, backend.RuntimeBinding, error) {
 	for {
 		var entry *residentRuntime
 		var target backend.RuntimeBinding
 		err := withLocks(func() error {
 			var err error
 			entry, target, err = a.prepareResident(ctx, settings)
+			if err == nil {
+				a.pendingConnections.Add(1)
+			}
 			return err
 		})
-		var pending *residentPromotionPending
-		if !errors.As(err, &pending) {
+		pending, ok := errors.AsType[*residentPromotionPending](err)
+		if !ok {
 			return entry, target, err
 		}
 		if err := pending.worker.WaitForResidentPromotion(ctx); err != nil {
@@ -305,8 +313,7 @@ func (a *Application) prepareResident(ctx context.Context, settings api.RuntimeS
 			}
 			entry, err = a.preparePeer(engine, settings)
 			if err != nil {
-				closeRuntimeEngine(engine)
-				return nil, target, err
+				return nil, target, errors.Join(err, closeRuntimeEngine(engine))
 			}
 		}
 		a.residentMu.Lock()
@@ -335,15 +342,16 @@ func (a *Application) restoreResident(ctx context.Context, runtime string) {
 		runtime == "caelis" && !caelis.HasResidentBinding(dir) || acpRuntime && !acp.HasResidentBinding(dir) {
 		return
 	}
-	entry, _, err := a.prepareResidentWhenAvailable(ctx, saved, func(prepare func() error) error {
+	entry, _, err := a.beginResidentConnection(ctx, saved, func(prepare func() error) error {
 		if err := lockwait.Lock(ctx, &a.lifecycleMu); err != nil {
 			return err
 		}
 		defer a.lifecycleMu.Unlock()
-		a.mu.Lock()
-		closed := a.closed
-		a.mu.Unlock()
-		if closed {
+		if a.closed {
+			return context.Canceled
+		}
+		if a.updatePrepared {
+			a.deferredRestores = append(a.deferredRestores, runtime)
 			return context.Canceled
 		}
 		return prepare()
@@ -351,14 +359,15 @@ func (a *Application) restoreResident(ctx context.Context, runtime string) {
 	if err != nil {
 		return
 	}
+	defer a.pendingConnections.Add(-1)
 	entry.bot.Start(entry.engine)
 	connectCtx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	_ = entry.engine.Connect(connectCtx)
 }
 
-func closeRuntimeEngine(engine api.Engine) {
+func closeRuntimeEngine(engine api.Engine) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	_ = engine.Close(ctx)
+	return engine.Close(ctx)
 }

@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/desktop"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
@@ -36,6 +37,13 @@ type fusionOwner struct {
 	observe    func(api.Snapshot)
 }
 
+func newFusionOwner(root, name string) *fusionOwner {
+	o := &fusionOwner{owner: "fixture-session-" + name, path: filepath.Join(root, "deliveries-"+name+".json")}
+	o.snapshot = api.Snapshot{RuntimeOwner: "fixture-connection-" + name, ChatOwner: o.owner, Connection: "ready", CanSend: true, Phase: "idle", Revision: 1,
+		Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}}
+	return o
+}
+
 func (o *fusionOwner) Snapshot() api.Snapshot {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -46,6 +54,17 @@ func (o *fusionOwner) Snapshot() api.Snapshot {
 
 func (o *fusionOwner) Connect(context.Context) error { return nil }
 func (o *fusionOwner) Close(context.Context) error   { return nil }
+
+func (o *fusionOwner) observeItem(item api.Item) {
+	// Only the adapter supplies durable reply provenance. The selected
+	// connection and the display ID are not evidence of a message owner.
+	item.ChatOwner = o.owner
+	o.mu.Lock()
+	o.snapshot.Revision++
+	update := api.Snapshot{RuntimeOwner: o.snapshot.RuntimeOwner, ChatOwner: o.owner, Items: []api.Item{item}}
+	o.mu.Unlock()
+	o.observe(update)
+}
 
 func (o *fusionOwner) Submit(ctx context.Context, input api.Submission, _ []api.InputFile) (api.Receipt, error) {
 	o.mu.Lock()
@@ -67,11 +86,11 @@ func (o *fusionOwner) Submit(ctx context.Context, input api.Submission, _ []api.
 			return api.Receipt{}, ctx.Err()
 		}
 	}
-	receipt := api.Receipt{ID: input.ID, Outcome: "accepted"}
+	receipt := api.Receipt{ID: input.ID, ChatOwner: o.owner, Outcome: "accepted"}
 	o.mu.Lock()
 	o.snapshot.LastReceipt = receipt
 	o.snapshot.Revision++
-	o.snapshot.Items = append(o.snapshot.Items, api.Item{ID: input.ID, RequestID: input.ID, Kind: "user", Text: input.ModelInputText(), Status: "completed"})
+	o.snapshot.Items = append(o.snapshot.Items, api.Item{ID: input.ID, RequestID: input.ID, ChatOwner: o.owner, Kind: "user", Text: input.ModelInputText(), Status: "completed"})
 	o.mu.Unlock()
 	o.observe(o.Snapshot())
 	return receipt, nil
@@ -86,9 +105,7 @@ func serveChatFusion(root, assets, addr string) error {
 	origin := "http://" + listener.Addr().String()
 	owners := map[string]*fusionOwner{}
 	for _, name := range []string{"A", "B"} {
-		owner := &fusionOwner{owner: "fixture-session-" + name, path: filepath.Join(root, "deliveries-"+name+".json")}
-		owner.snapshot = api.Snapshot{RuntimeOwner: owner.owner, Connection: "ready", CanSend: true, Phase: "idle", Revision: 1,
-			Items: []api.Item{}, Approvals: []api.Approval{}, Reviews: []api.Review{}, References: []api.Reference{}}
+		owner := newFusionOwner(root, name)
 		if data, err := os.ReadFile(owner.path); err == nil {
 			if err := json.Unmarshal(data, &owner.deliveries); err != nil {
 				return err
@@ -113,29 +130,7 @@ func serveChatFusion(root, assets, addr string) error {
 	mux := http.NewServeMux()
 	mux.Handle("/", http.FileServer(http.Dir(assets)))
 	mux.HandleFunc("GET /favicon.ico", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })
-	mux.HandleFunc("GET /wails/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/javascript")
-		_, _ = w.Write([]byte(`export const Call={async ByName(name,...args){
-			const method=name.split('/').at(-1).replace('.Service.','.');
-			const response=await fetch('/fixture/native',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args})});
-			if(!response.ok)throw new Error('fixture method failed: '+method);
-			return response.json();
-		}};`))
-	})
-	serveFusionNative(mux, map[string]any{
-		"desktop.LanguagePreferences": surface.LanguagePreferences,
-		"desktop.DisplayPreferences":  surface.DisplayPreferences,
-		"desktop.Plugins":             func() map[string]any { return map[string]any{"items": []any{}} },
-		"desktop.HistoryVisible":      func() bool { return true },
-		"desktop.SurfaceReady":        func(string) {},
-		"desktop.LocalChatSnapshot":   b.ChatSnapshot,
-		"desktop.DraftFiles":          surface.DraftFiles,
-		"backend.Draft":               b.Draft,
-		"backend.SaveDraft":           b.SaveDraft,
-		"backend.Submit":              b.Submit,
-		"backend.SubmitChatAnswers":   b.SubmitChatAnswers,
-		"backend.LoadEarlier":         b.LoadEarlier,
-	})
+	serveFusionNative(mux, b, surface)
 	var selection sync.Mutex
 	mux.HandleFunc("POST /fixture/chat", func(w http.ResponseWriter, r *http.Request) {
 		var input struct {
@@ -154,10 +149,7 @@ func serveChatFusion(root, assets, addr string) error {
 		}
 		switch input.Action {
 		case "item":
-			owner.mu.Lock()
-			owner.snapshot.Revision++
-			owner.mu.Unlock()
-			b.ObserveChat(api.Snapshot{RuntimeOwner: owner.owner, Items: []api.Item{input.Item}})
+			owner.observeItem(input.Item)
 		case "ready":
 			owner.mu.Lock()
 			owner.snapshot.CanSend = input.Ready
@@ -234,7 +226,35 @@ func serveChatFusion(root, assets, addr string) error {
 
 // This fixture-only transport calls exactly the allowlisted production service
 // methods. Native OS window and file-picker calls have no effect here.
-func serveFusionNative(mux *http.ServeMux, methods map[string]any) {
+func serveFusionNative(mux *http.ServeMux, b *backend.Service, surface *desktop.Service) {
+	mux.HandleFunc("GET /wails/runtime.js", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/javascript")
+		_, _ = w.Write([]byte(`export const Call={async ByName(method,...args){
+			const response=await fetch('/fixture/native',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({method,args})});
+			if(!response.ok)throw new Error('fixture method failed: '+method);
+			return response.json();
+		}};`))
+	})
+	// Match the entire name passed to Wails so a stale receiver cannot be
+	// mistaken for a successful call returning null.
+	const shell = "github.com/caelis-labs/caelis-bot/internal/desktop.Renderer."
+	const core = "github.com/caelis-labs/caelis-bot/internal/backend.Renderer."
+	methods := map[string]any{
+		shell + "LanguagePreferences": surface.LanguagePreferences,
+		shell + "DisplayPreferences":  surface.DisplayPreferences,
+		shell + "Appearance":          surface.Appearance,
+		shell + "Plugins":             func() map[string]any { return map[string]any{"items": []any{}} },
+		shell + "HistoryVisible":      func() bool { return true },
+		shell + "SurfaceReady":        func(string, uint64) {},
+		shell + "LocalChatSnapshot":   b.ChatSnapshot,
+		shell + "DraftFiles":          surface.DraftFiles,
+		core + "NativePlugins":        b.NativePlugins,
+		core + "Draft":                b.Draft,
+		core + "SaveDraft":            b.SaveDraft,
+		core + "Submit":               b.Submit,
+		core + "SubmitChatAnswers":    b.SubmitChatAnswers,
+		core + "LoadEarlier":          b.LoadEarlier,
+	}
 	contextType := reflect.TypeFor[context.Context]()
 	errorType := reflect.TypeFor[error]()
 	mux.HandleFunc("POST /fixture/native", func(w http.ResponseWriter, r *http.Request) {
@@ -249,7 +269,7 @@ func serveFusionNative(mux *http.ServeMux, methods map[string]any) {
 		}
 		handler, ok := methods[request.Method]
 		if !ok {
-			_ = json.NewEncoder(w).Encode(nil) // Unused native shell methods.
+			http.Error(w, "unknown fixture method", http.StatusNotFound)
 			return
 		}
 		fn := reflect.ValueOf(handler)
@@ -268,6 +288,10 @@ func serveFusionNative(mux *http.ServeMux, methods map[string]any) {
 			}
 			args = append(args, value.Elem())
 			j++
+		}
+		if j != len(request.Args) {
+			http.Error(w, "unexpected fixture argument", http.StatusBadRequest)
+			return
 		}
 		var result any
 		for _, value := range fn.Call(args) {

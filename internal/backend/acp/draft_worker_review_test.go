@@ -299,7 +299,12 @@ func TestACPV2WorkerRetainsPermissionSentBeforeResumeState(t *testing.T) {
 		if v.Task.Status != "awaiting_approval" || len(v.Approvals) != 1 || v.Approvals[0].Status != "pending" {
 			return false
 		}
-		card = v.Approvals[0]
+		// The workbench sees the wait. Only the owner supplies the choices.
+		native, err := e.ObserveWork(t.Context(), id)
+		if err != nil || len(native.Approvals) != 1 || native.Approvals[0].ID != v.Approvals[0].ID {
+			return false
+		}
+		card = native.Approvals[0]
 		return true
 	})
 	if card.TaskID != id || len(card.Choices) != 1 || card.Choices[0].ID != "resumed-deny" {

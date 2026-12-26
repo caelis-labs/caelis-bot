@@ -208,6 +208,22 @@ int main(int argc, char **argv) {
         assert(opened.count==4);
         [dock placeWithPet:pet bounds:screen visible:NO];
         assert(!dock.window.visible);
+        NSMutableArray *notices=[NSMutableArray new];
+        dock.notice=^(NSString *identifier,NSString *message,BOOL pending){
+            [notices addObject:@[identifier,message,@(pending)]];
+        };
+        [dock setOpening:@"task-9" message:@"Opening"];
+        NSTimer *stale=dock.openingTimer;
+        [dock setOpening:@"task-10" message:@"Closing"];
+        [stale fire];
+        assert(!stale.valid && notices.count==2);
+        [dock.openingTimer fire];
+        assert(([notices.lastObject isEqual:@[@"task-10",@"Closing",@YES]]));
+        [dock setOpening:@"" message:@""];
+        assert(([notices.lastObject isEqual:@[@"",@"",@YES]]));
+        [dock showFailure:@"Unavailable"];
+        assert(([notices.lastObject isEqual:@[@"",@"Unavailable",@NO]]));
+        assert(opened.count==4);
         [dock setShortcutHeld:YES];
         assert(dock.window.visible && dock.expanded);
         [dock stop];

@@ -74,11 +74,16 @@ func (s *Service) presentChatAttachments(item api.Item) api.Item {
 }
 
 func (s *Service) ConfigureUploadArtifactCopies(copies *workerfiles.Outputs) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	s.uploadArtifactCopies = copies
 }
 
 func (s *Service) uploadArtifactCopy(id string) (api.TaskFileCopy, error) {
-	if s.uploadArtifactCopies == nil {
+	s.mu.Lock()
+	copies := s.uploadArtifactCopies
+	s.mu.Unlock()
+	if copies == nil {
 		return api.TaskFileCopy{}, errors.New("attachment unavailable")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -89,7 +94,7 @@ func (s *Service) uploadArtifactCopy(id string) (api.TaskFileCopy, error) {
 	if err != nil {
 		return api.TaskFileCopy{}, err
 	}
-	copy, err := s.uploadArtifactCopies.Materialize(ctx, "resident-upload", id, true, func(context.Context) (api.WorkFileContent, error) {
+	copy, err := copies.Materialize(ctx, "resident-upload", id, true, func(context.Context) (api.WorkFileContent, error) {
 		return file, nil
 	})
 	copy.ID = id

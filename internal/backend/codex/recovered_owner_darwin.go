@@ -1,44 +1,23 @@
-//go:build darwin && cgo
-
 package codex
-
-/*
-#cgo LDFLAGS: -lbsm
-#include <errno.h>
-#include <stdint.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/un.h>
-#include <mach/message.h>
-#include <bsm/libbsm.h>
-#include <libproc.h>
-
-static int cb_read_peer_token(int fd, uint32_t values[8], int *pid) {
-	audit_token_t token;
-	socklen_t size = sizeof(token);
-	if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERTOKEN, &token, &size) != 0) return errno;
-	if (size != sizeof(token)) return EINVAL;
-	*pid = audit_token_to_pid(token);
-	if (*pid <= 1 || audit_token_to_pidversion(token) <= 0) return EINVAL;
-	memcpy(values, token.val, sizeof(token.val));
-	return 0;
-}
-
-static int cb_signal_peer_token(const uint32_t values[8], int signal) {
-	audit_token_t token;
-	memcpy(token.val, values, sizeof(token.val));
-	return proc_signal_with_audittoken(&token, signal);
-}
-*/
-import "C"
 
 import (
 	"errors"
 	"net"
 	"syscall"
 	"time"
-	"unsafe"
 )
+
+// mach/message.h defines audit_token_t as a struct containing eight
+// uint32s. Its contents are opaque. Only libbsm interprets the fields.
+type peerAuditToken struct{ Value [8]uint32 }
+
+func (token peerAuditToken) verifiedPID() int {
+	pid, version := token.process()
+	if pid <= 1 || version <= 0 {
+		return 0
+	}
+	return int(pid)
+}
 
 func readSocketPeerIdentity(conn net.Conn) socketPeerIdentity {
 	u, ok := conn.(*net.UnixConn)
@@ -49,17 +28,19 @@ func readSocketPeerIdentity(conn net.Conn) socketPeerIdentity {
 	if err != nil {
 		return socketPeerIdentity{}
 	}
-	var identity socketPeerIdentity
-	var pid C.int
-	var result C.int
+	var token peerAuditToken
+	var read bool
 	controlErr := raw.Control(func(fd uintptr) {
-		result = C.cb_read_peer_token(C.int(fd), (*C.uint32_t)(unsafe.Pointer(&identity.AuditToken[0])), &pid)
+		read = readPeerAuditToken(fd, &token)
 	})
-	if controlErr != nil || result != 0 {
+	if controlErr != nil || !read {
 		return socketPeerIdentity{}
 	}
-	identity.PID, identity.HasToken = int(pid), true
-	return identity
+	pid := token.verifiedPID()
+	if pid == 0 {
+		return socketPeerIdentity{}
+	}
+	return socketPeerIdentity{PID: pid, AuditToken: token.Value, HasToken: true}
 }
 
 func (o *ownedTools) releaseRecoveredHandles() {}
@@ -79,15 +60,15 @@ func stopRecoveredProcess(id ownerProcessIdentity, token [8]uint32, hasToken boo
 	if !hasToken {
 		return errors.New("原 owner 缺少可绑定身份的退出目标；需在应用外确认并清理原进程")
 	}
-	if privateOwnerLifecycle(id) != ownerAlive {
+	target := peerAuditToken{Value: token}
+	if !id.valid() || target.verifiedPID() != id.PID || privateOwnerLifecycle(id) != ownerAlive {
 		return errors.New("原 owner 身份或状态已改变，未发送退出信号；需在应用外核对")
 	}
 	signal := func(sig syscall.Signal) error {
-		result := C.cb_signal_peer_token((*C.uint32_t)(unsafe.Pointer(&token[0])), C.int(sig))
-		if result == 0 {
-			return nil
+		if result := target.signal(sig); result != 0 {
+			return errors.Join(errors.New("原 owner 的身份绑定退出信号未被接受；需在应用外核对"), result)
 		}
-		return errors.Join(errors.New("原 owner 的身份绑定退出信号未被接受；需在应用外核对"), syscall.Errno(result))
+		return nil
 	}
 	if err := signal(syscall.SIGTERM); err != nil {
 		return err

@@ -557,7 +557,7 @@ func (m *Manager) NotebookIdle() bool {
 		return false
 	}
 	for _, r := range m.state.Records {
-		if r == nil || r.Activity == "active" || !terminal(r.View.Status) || r.View.InputPending || r.ReportState == "dispatching" {
+		if r.blocksIdle() {
 			return false
 		}
 	}

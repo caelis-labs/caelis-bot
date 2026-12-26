@@ -2,6 +2,8 @@ package textchannel
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -171,25 +173,140 @@ func TestMarkedSecretAnswerNeverEntersPersistentControlState(t *testing.T) {
 }
 
 func TestPreDispatchRuntimeValidationKeepsOriginalRequestEditable(t *testing.T) {
-	var attempts []api.Decision
-	s, _ := Open(t.TempDir(), func(_ context.Context, d api.Decision) error {
-		attempts = append(attempts, d)
-		if d.Answers["amount"][0] == "0" {
-			return api.DecisionValidationError{Message: "数字不符合要求"}
-		}
-		return nil
-	})
-	a := api.Approval{ID: "form", Status: "pending", Choices: []api.Choice{{ID: "accept", Label: "提交"}}, Questions: []api.Question{{ID: "amount", Type: "integer", Required: true}}}
-	_, id, _ := s.Card(a)
+	const private = "PRIVATE_RUNTIME_DETAIL"
+	invalid := api.DecisionValidationError{Message: private}
+	for _, test := range []struct {
+		name     string
+		result   error
+		rejected bool
+	}{
+		{"value", invalid, true},
+		{"pointer", &invalid, true},
+		{"wrapped pointer", fmt.Errorf("adapter: %w", &invalid), true},
+		{"same message without proof", errors.New(private), false},
+		{"nil pointer without proof", (*api.DecisionValidationError)(nil), false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			var attempts []api.Decision
+			decide := func(_ context.Context, d api.Decision) error {
+				attempts = append(attempts, d)
+				if d.Answers["amount"][0] == "0" {
+					return test.result
+				}
+				return nil
+			}
+			s, err := Open(root, decide)
+			if err != nil {
+				t.Fatal(err)
+			}
+			a := api.Approval{ID: "form", Status: "pending", Choices: []api.Choice{{ID: "accept", Label: "提交"}}, Questions: []api.Question{{ID: "amount", Type: "integer", Required: true}}}
+			_, id, err := s.Card(a)
+			if err != nil {
+				t.Fatal(err)
+			}
+			snap := api.Snapshot{Approvals: []api.Approval{a}}
+			in := Inbound{Channel: "weixin", Conversation: "ctx", ID: "one", Text: "/answer " + id + " 0"}
+			got := s.Handle(t.Context(), in, snap)
+			if test.rejected {
+				if s.DecisionState(a.ID) != "" || !strings.Contains(got, "可修改回答后重试") || strings.Contains(got, "原请求仍待处理") {
+					t.Error("explicit refusal did not allow correction subject to a fresh request check")
+				}
+			} else if s.DecisionState(a.ID) != "unknown" || !strings.Contains(got, "不会重复提交") {
+				t.Error("uncertain response did not fence the original request")
+			}
+			b, err := os.ReadFile(s.path)
+			if err != nil || strings.Contains(string(b), private) || strings.Contains(got, private) || strings.Contains(strings.Join(noticeTexts(s.Notices()), "\n"), private) {
+				t.Fatal("channel feedback retained private validation details", err)
+			}
+			s, err = Open(root, decide)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Handle(t.Context(), in, snap) != got || len(attempts) != 1 {
+				t.Fatal("redelivery replayed an earlier input")
+			}
+			reply := s.Handle(t.Context(), Inbound{Channel: "telegram", Conversation: "chat", ID: "two", Text: "/answer " + id + " 4"}, snap)
+			if test.rejected {
+				if !strings.Contains(reply, "已提交") || len(attempts) != 2 || attempts[1].ID != a.ID || attempts[1].Answers["amount"][0] != "4" {
+					t.Fatal("explicit correction did not reach the original request")
+				}
+			} else if reply != got || len(attempts) != 1 {
+				t.Fatal("another channel repeated an uncertain decision")
+			}
+		})
+	}
+}
+
+func TestRejectedApprovalReleasesClaimWithOriginalInputReceipt(t *testing.T) {
+	root := t.TempDir()
+	attempts := 0
+	decide := func(context.Context, api.Decision) error {
+		attempts++
+		return api.DecisionValidationError{}
+	}
+	s, err := Open(root, decide)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := api.Approval{ID: "native", Status: "pending", Choices: []api.Choice{{ID: "allow", Label: "允许一次"}}}
+	_, id, err := s.Card(a)
+	if err != nil {
+		t.Fatal(err)
+	}
 	snap := api.Snapshot{Approvals: []api.Approval{a}}
-	if got := s.Handle(t.Context(), Inbound{Channel: "weixin", Conversation: "ctx", ID: "one", Text: "/answer " + id + " 0"}, snap); !strings.Contains(got, "可修改回答后重试") {
-		t.Fatal(got)
+	in := Inbound{Channel: "telegram", Conversation: "owner", ID: "original", Text: "/approve " + id + " 1"}
+	// Keep exactly the first durable checkpoint after the validation result.
+	// A restart here must allow a fresh choice but never replay this input.
+	write := s.write
+	s.write = func(path string, value any) error {
+		if attempts != 0 {
+			s.write = func(string, any) error { return os.ErrPermission }
+		}
+		return write(path, value)
 	}
-	if _, claimed := s.Claimed(a.ID); claimed {
-		t.Fatal("pre-dispatch validation claimed native request")
+	var notices []Notice
+	s.SetNoticeObserver(func(n Notice) { notices = append(notices, n) })
+	reply := s.Handle(t.Context(), in, snap)
+	s, err = Open(root, decide)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got := s.Handle(t.Context(), Inbound{Channel: "telegram", Conversation: "chat", ID: "two", Text: "/answer " + id + " 4"}, snap); !strings.Contains(got, "已提交") || len(attempts) != 2 || attempts[1].Answers["amount"][0] != "4" {
-		t.Fatalf("correction: %q %#v", got, attempts)
+	if s.DecisionState(a.ID) != "" || s.Handle(t.Context(), in, snap) != reply || attempts != 1 {
+		t.Fatal("reopening the original approval lost deduplication of its rejected input")
+	}
+	if len(notices) != 1 || notices[0].Text != reply {
+		t.Fatal("rejection feedback was not mirrored exactly once")
+	}
+}
+
+func TestRejectedDecisionPreservesConcurrentNativeResolution(t *testing.T) {
+	root := t.TempDir()
+	a := api.Approval{ID: "native", Owner: "conversation", Status: "pending", Choices: []api.Choice{{ID: "decline", Label: "拒绝"}}}
+	s, err := Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, id, err := s.Card(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.decide = func(context.Context, api.Decision) error {
+		settled := a
+		settled.Status = "resolved"
+		if err := s.Reconcile(api.Snapshot{Connection: "ready", Approvals: []api.Approval{settled}}); err != nil {
+			t.Fatal(err)
+		}
+		return &api.DecisionValidationError{}
+	}
+	in := Inbound{Channel: "weixin", Conversation: "owner", ID: "original", Text: "/approve " + id + " 1"}
+	reply := s.Handle(t.Context(), in, api.Snapshot{Approvals: []api.Approval{a}})
+	reopened, err := Open(root, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reopened.DecisionState(a.ID) != "resolved" || !strings.Contains(reply, "原请求已处理") {
+		t.Fatal("late local refusal lost a confirmed native resolution")
 	}
 }
 

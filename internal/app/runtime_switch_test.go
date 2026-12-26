@@ -106,8 +106,9 @@ func TestFailedRuntimeActivationRestoresOriginalClient(t *testing.T) {
 		t.Fatal(err)
 	}
 	service := a.Backend
-	if err := a.activateRuntime(t.Context(), api.RuntimeSettings{Runtime: "caelis"}, false); err == nil {
-		t.Fatal("failed handshake committed")
+	var blocked *api.SetupBlockedError
+	if err := a.activateRuntime(t.Context(), api.RuntimeSettings{Runtime: "caelis"}, false); !errors.As(err, &blocked) || blocked.Code != "worker_runtime_unavailable" {
+		t.Fatal("failed handshake did not certify a pre-selection refusal")
 	}
 	if a.Backend != service || a.Backend.ProviderInfo().ID != "codex" {
 		t.Fatal("old resident not restored")
@@ -254,7 +255,8 @@ func TestCancelledRuntimeActivationRestoresOriginalClient(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := a.activateRuntime(ctx, api.RuntimeSettings{Runtime: "caelis"}, false); !errors.Is(err, context.Canceled) {
+	var blocked *api.SetupBlockedError
+	if err := a.activateRuntime(ctx, api.RuntimeSettings{Runtime: "caelis"}, false); !errors.Is(err, context.Canceled) || errors.As(err, &blocked) {
 		t.Fatalf("cancel result = %v", err)
 	}
 	if a.Backend.ProviderInfo().ID != "codex" || (*engines)[0].Snapshot().Connection != "ready" {

@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -136,6 +135,7 @@ type document struct {
 	Inbox            []inbound           `json:"inbox,omitempty"`
 	Inputs           map[string]string   `json:"inputs"`
 	Outputs          map[string]outbound `json:"outputs"`
+	Receipts         *receiptIndex       `json:"receipts,omitempty"`
 	FileIssue        string              `json:"fileIssue,omitempty"`
 	InboundIssue     string              `json:"inboundIssue,omitempty"`
 	MirrorV2         bool                `json:"mirrorV2,omitempty"`
@@ -144,6 +144,8 @@ type document struct {
 type Bridge struct {
 	picker                        textchannel.ModelPicker
 	savedDigest, savedPath        string
+	checkpointConfirmed           bool
+	savedReceipts                 *receiptSnapshot
 	deliveryPayloadPath           string
 	deliveryPayloads              map[string]bool
 	deliveryPayloadDirConfirmed   bool
@@ -180,19 +182,15 @@ func Open(root string, host Host) (*Bridge, error) {
 	hash := sha256.Sum256([]byte(root))
 	account := hex.EncodeToString(hash[:])
 	b := &Bridge{path: filepath.Join(root, "weixin.json"), account: account, host: host, state: emptyDocument(), secretInbox: map[string]string{}, fileWork: map[string]bool{}, secrets: &secretstore.FileStore{Root: filepath.Join(root, "Credentials"), Namespace: "weixin", Legacy: secretstore.Functions{LoadFunc: loadSecret, DeleteFunc: deleteSecret}}}
-	f, err := os.Open(b.path)
+	// Only optional migration flags inherit defaults. A missing version or
+	// map in an existing checkpoint is not evidence of an empty ledger.
+	saved := document{MirrorV2: true, LocalIMSeeded: true}
+	digest, err := readCheckpointFile(b.path, "", weixinCheckpointLimit, &saved)
 	if errors.Is(err, os.ErrNotExist) {
 		return b, nil
 	}
-	if err != nil {
-		b.issue = "storage"
-		b.loadErr = true
-		return b, err
-	}
-	defer f.Close()
-	b.state.Delivery.NotePolicy = 0 // a document saved before the migration has no policy field
-	dec := json.NewDecoder(io.LimitReader(f, weixinCheckpointLimit))
-	if dec.Decode(&b.state) != nil || dec.Decode(new(any)) != io.EOF || (b.state.Version != inlineCheckpointVersion && b.state.Version != payloadCheckpointVersion) || b.state.Inputs == nil || b.state.Outputs == nil || b.loadDeliveryPayloads() != nil {
+	b.state = saved
+	if err != nil || b.loadReceipts() != nil || b.loadDeliveryPayloads() != nil {
 		b.state = emptyDocument()
 		b.issue = "storage"
 		b.loadErr = true
@@ -210,6 +208,9 @@ func Open(root string, host Host) (*Bridge, error) {
 		b.state.TurnPhases = map[string]string{}
 	}
 
+	// Reading the file proves identity for handoff, not durability. The first
+	// write in this process must still confirm the root and each sidecar.
+	b.savedDigest, b.savedPath = digest, b.path
 	b.migrateDeliveryNotes()
 	if b.state.PauseUntil > time.Now().UnixMilli() {
 		b.issue = "session_cooldown"
@@ -236,21 +237,30 @@ func (b *Bridge) writeStateLocked(state document) error {
 	// Idle scheduler polls must not fsync the same document repeatedly. Only
 	// confirmed writes populate this cache; every changed intent/window still
 	// crosses the existing durable write boundary before HTTP.
-	encoded, payloads, err := encodeCheckpoint(state)
+	previous := b.savedReceipts
+	if b.savedPath != b.path {
+		previous = nil
+	}
+	encoded, err := encodeCheckpoint(state, previous)
 	if err != nil {
 		b.issue = "storage"
 		return err
 	}
-	digest := textDigest(string(encoded))
-	if digest == b.savedDigest && b.path == b.savedPath {
+	digest := textDigest(string(encoded.data))
+	if b.checkpointConfirmed && digest == b.savedDigest && b.path == b.savedPath {
 		return nil
 	}
-	if err := b.writeCheckpoint(encoded, payloads); err != nil {
-		b.savedDigest, b.savedPath = "", ""
+	if err := b.writeCheckpoint(encoded.data, encoded.payloads); err != nil {
+		b.savedDigest, b.savedPath, b.savedReceipts = "", "", nil
+		b.checkpointConfirmed = false
 		b.issue = "storage"
 		return err
 	}
 	b.savedDigest, b.savedPath = digest, b.path
+	b.checkpointConfirmed = true
+	if previous == nil || encoded.receipts != previous.index {
+		b.savedReceipts = snapshotReceipts(encoded.receipts, state)
+	}
 	if b.issue == "storage" {
 		b.issue = ""
 	}

@@ -26,6 +26,20 @@ func nativeURLReference(task, id string) (string, error) {
 	}
 	return id, nil
 }
+
+// WorkURLSubmissionFingerprint matches the intent recorded by the execution
+// owner. Only the local presentation of a remote approval is task-scoped.
+func (s *Service) WorkURLSubmissionFingerprint(in api.WorkURLSubmission) (string, error) {
+	if s.route(in.TaskID) != "" {
+		id, err := nativeURLReference(in.TaskID, in.ApprovalID)
+		if err != nil {
+			return "", err
+		}
+		in.ApprovalID = id
+	}
+	return api.WorkFingerprint(in), nil
+}
+
 func (s *Service) ReadWorkURL(ctx context.Context, task, id string) (api.WorkURLPage, error) {
 	if s.route(task) == "" {
 		if p, ok := s.local.(api.WorkURLChallenge); ok {

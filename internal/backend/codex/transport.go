@@ -78,6 +78,16 @@ func (e *RequestError) Error() string {
 }
 func (e *RequestError) Unwrap() error { return e.Cause }
 
+// Only a native refusal or a failure before dispatch can retire a mutation
+// intent without reading back the original outcome.
+func definiteRequestRejection(err error) bool {
+	if _, ok := errors.AsType[*NativeError](err); ok {
+		return true
+	}
+	request, ok := errors.AsType[*RequestError](err)
+	return ok && !request.OutcomeUnknown
+}
+
 type Notification struct {
 	ReceivedAt  time.Time
 	EmittedAtMS int64
@@ -98,6 +108,15 @@ type response struct {
 	result json.RawMessage
 	err    error
 }
+
+func (r response) unpack(method string) (json.RawMessage, error) {
+	// A drained response proves dispatch, but not acceptance or rejection.
+	if errors.Is(r.err, ErrFrameTooLarge) {
+		return nil, &RequestError{Method: method, OutcomeUnknown: true, Cause: r.err}
+	}
+	return r.result, r.err
+}
+
 type connection interface {
 	io.ReadWriteCloser
 	SetWriteDeadline(time.Time) error
@@ -135,8 +154,8 @@ type transport struct {
 	sessionEpoch   atomic.Uint64
 }
 type serverRequestState struct {
-	sequence uint64
-	answered bool
+	sequence   uint64
+	canRespond bool
 }
 
 func newTransport(conn connection, stop func()) *transport {
@@ -318,13 +337,18 @@ func (t *transport) pump() {
 	}
 }
 
-// send serializes JSONL writes. A context can cancel a blocked pipe write without
-// leaving a goroutine holding the writer lock or interleaving another message.
-func (t *transport) send(ctx context.Context, message wireMessage) (bool, error) {
-	return t.sendFrame(ctx, message, false)
+type frameOptions struct {
+	finishFrame      bool
+	responseSequence *uint64 // Non-nil only for replies to tracked server requests.
 }
 
-func (t *transport) sendFrame(ctx context.Context, message wireMessage, finishFrame bool) (bool, error) {
+func (t *transport) send(ctx context.Context, message wireMessage) (bool, error) {
+	return t.sendFrame(ctx, message, frameOptions{})
+}
+
+// sendFrame serializes JSONL writes. A context can cancel a blocked pipe write
+// without leaving a goroutine holding the writer or interleaving another message.
+func (t *transport) sendFrame(ctx context.Context, message wireMessage, opts frameOptions) (bool, error) {
 	b, err := json.Marshal(message)
 	if err != nil {
 		return false, err
@@ -354,9 +378,15 @@ func (t *transport) sendFrame(ctx context.Context, message wireMessage, finishFr
 		_ = t.conn.SetWriteDeadline(time.Time{})
 		return false, api.ErrSystemDispatchExpired
 	}
+	// Native IDs may be resolved and reused while this frame waits for the
+	// writer. Claim the exact generation only at write admission.
+	if seq := opts.responseSequence; seq != nil && !t.claimResponse(message.ID, *seq) {
+		_ = t.conn.SetWriteDeadline(time.Time{})
+		return false, errors.New("request is no longer pending")
+	}
 	cancelDone := make(chan struct{})
 	cancel := func() bool { return true }
-	if !finishFrame {
+	if !opts.finishFrame {
 		cancel = context.AfterFunc(ctx, func() { _ = t.conn.SetWriteDeadline(time.Now()); close(cancelDone) })
 	}
 	n, err := t.conn.Write(append(b, '\n'))
@@ -416,13 +446,13 @@ func (t *transport) request(ctx context.Context, method string, params any, fini
 		delete(t.commandResults, id)
 		t.mu.Unlock()
 	}()
-	sent, err := t.sendFrame(ctx, wireMessage{ID: json.RawMessage(id), Method: method, Params: b}, finishFrame)
+	sent, err := t.sendFrame(ctx, wireMessage{ID: json.RawMessage(id), Method: method, Params: b}, frameOptions{finishFrame: finishFrame})
 	if err != nil {
 		return nil, &RequestError{method, sent, err}
 	}
 	select {
 	case reply := <-ch:
-		return reply.result, reply.err
+		return reply.unpack(method)
 	case <-ctx.Done():
 		err = ctx.Err()
 	case <-t.done:
@@ -435,7 +465,7 @@ func (t *transport) request(ctx context.Context, method string, params any, fini
 	select {
 	case reply := <-ch:
 		t.mu.Unlock()
-		return reply.result, reply.err
+		return reply.unpack(method)
 	default:
 		t.mu.Unlock()
 		return nil, &RequestError{method, true, err}
@@ -493,118 +523,117 @@ func (t *transport) read() {
 			m, err = readProjectedWire(reader, framed)
 		}
 		deadline.Stop()
-		if errors.Is(err, ErrFrameTooLarge) && (len(m.ID) > 0 || m.Method != "") {
-			// A fully drained oversized display/RPC payload is local to that
-			// request. Keep consuming approvals, terminal facts and later replies.
-			t.mu.Lock()
-			if ch := t.pending[string(m.ID)]; ch != nil {
-				delete(t.pending, string(m.ID))
-				ch <- response{err: ErrFrameTooLarge}
-			}
-			t.mu.Unlock()
-			t.diagnostics.Write(diagnosticlog.Record{Level: "warning", Component: "codex", Code: "payload_omitted", Method: m.Method, Limit: maxWireFrame})
-			if m.Method != "" {
-				params, _ := json.Marshal(map[string]any{"method": m.Method, "requestId": m.ID})
-				_ = t.enqueue(Notification{Method: "bot/projection/omitted", Params: params})
-			}
-			continue
-		}
-		if err != nil {
+		omitted := errors.Is(err, ErrFrameTooLarge) && (len(m.ID) > 0 || m.Method != "")
+		if err != nil && !omitted {
 			t.failWith(classifyReadError(err), "read", 0)
 			return
 		}
-		if m.Method != "" {
-			if len(m.Result) > 0 || m.Error != nil {
-				t.failWith(ErrProtocol, "read", 0)
-				return
-			}
-			if len(m.ID) > 0 {
-				// Plain transport clients reject requests using the ORIGINAL ID.
-				// Session clients opt into ordered, generation-checked handling.
-				if !validID(m.ID) {
-					t.failWith(ErrProtocol, "read", 0)
-					return
-				}
-				if t.handleRequests {
-					t.mu.Lock()
-					_, duplicate := t.serverPending[string(m.ID)]
-					t.serverSequence++
-					sequence := t.serverSequence
-					t.serverPending[string(m.ID)] = serverRequestState{sequence: sequence}
-					t.mu.Unlock()
-					if duplicate {
-						t.failWith(errors.Join(ErrProtocol, ErrDuplicateRequest), "read", 0)
-						return
-					}
-					if !t.enqueue(Notification{Method: m.Method, Params: m.Params, RequestID: m.ID, Sequence: sequence}) {
-						t.failWith(ErrEventOverflow, "read", 0)
-						return
-					}
-					continue
-				}
-				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-				_, err := t.send(ctx, wireMessage{ID: m.ID, Error: &NativeError{Code: -32601, Message: "Client method is not implemented"}})
-				cancel()
-				if err != nil {
-					t.fail(ErrClosed)
-					return
-				}
-			} else {
-				if m.Method == "serverRequest/resolved" {
-					var resolved struct {
-						RequestID json.RawMessage `json:"requestId"`
-					}
-					if json.Unmarshal(m.Params, &resolved) == nil {
-						t.mu.Lock()
-						delete(t.serverPending, string(resolved.RequestID))
-						t.mu.Unlock()
-					}
-				}
-				if !t.enqueue(Notification{Method: m.Method, Params: m.Params, EmittedAtMS: m.EmittedAtMS}) {
-					t.failWith(ErrEventOverflow, "read", 0)
-					return
-				}
-			}
-			continue
+		if omitted {
+			t.diagnostics.Write(diagnosticlog.Record{Level: "warning", Component: "codex", Code: "payload_omitted", Method: m.Method, Limit: maxWireFrame})
 		}
-		if !validID(m.ID) || (len(m.Result) == 0) == (m.Error == nil) {
-			t.failWith(ErrProtocol, "read", 0)
+		if err := t.receive(m, omitted); err != nil {
+			t.failWith(err, "read", 0)
 			return
 		}
-		t.mu.Lock()
-		if ch := t.pending[string(m.ID)]; ch != nil {
-			delete(t.pending, string(m.ID))
-			var err error
-			if m.Error != nil {
-				err = m.Error
-			}
-			ch <- response{m.Result, err}
-		}
-		t.mu.Unlock()
 	}
+}
 
+// IDs in opposite directions are independent. Even when the projection was
+// drained for size, only a response can settle an outbound request.
+func (t *transport) receive(m wireMessage, omitted bool) error {
+	if m.Method == "" {
+		return t.receiveResponse(m, omitted)
+	}
+	if len(m.Result) > 0 || m.Error != nil {
+		return ErrProtocol
+	}
+	event := Notification{Method: m.Method, Params: m.Params, EmittedAtMS: m.EmittedAtMS}
+	if len(m.ID) > 0 {
+		if !validID(m.ID) {
+			return ErrProtocol
+		}
+		if !t.handleRequests {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_, err := t.send(ctx, wireMessage{ID: m.ID, Error: &NativeError{Code: -32601, Message: "Client method is not implemented"}})
+			if err != nil {
+				return ErrClosed
+			}
+			return nil
+		}
+		t.mu.Lock()
+		if _, duplicate := t.serverPending[string(m.ID)]; duplicate {
+			t.mu.Unlock()
+			return errors.Join(ErrProtocol, ErrDuplicateRequest)
+		}
+		t.serverSequence++
+		event.RequestID, event.Sequence = m.ID, t.serverSequence
+		// An omitted request still occupies its ID until resolved. Without
+		// the original payload it must never authorize a response.
+		t.serverPending[string(m.ID)] = serverRequestState{sequence: event.Sequence, canRespond: !omitted}
+		t.mu.Unlock()
+	} else if m.Method == "serverRequest/resolved" {
+		var resolved struct {
+			RequestID json.RawMessage `json:"requestId"`
+		}
+		if json.Unmarshal(m.Params, &resolved) == nil {
+			t.mu.Lock()
+			delete(t.serverPending, string(resolved.RequestID))
+			t.mu.Unlock()
+		}
+	}
+	if omitted {
+		params, _ := json.Marshal(map[string]any{"method": m.Method, "requestId": m.ID})
+		event = Notification{Method: "bot/projection/omitted", Params: params}
+	}
+	if !t.enqueue(event) {
+		return ErrEventOverflow
+	}
+	return nil
+}
+
+func (t *transport) receiveResponse(m wireMessage, omitted bool) error {
+	if !validID(m.ID) || !omitted && (len(m.Result) == 0) == (m.Error == nil) {
+		return ErrProtocol
+	}
+	reply := response{result: m.Result}
+	if omitted {
+		reply.err = ErrFrameTooLarge
+	} else if m.Error != nil {
+		reply.err = m.Error
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if ch := t.pending[string(m.ID)]; ch != nil {
+		delete(t.pending, string(m.ID))
+		ch <- reply
+	}
+	return nil
 }
 
 // Claim an exact native request once. A failed write is never retried as approval.
+func (t *transport) claimResponse(id json.RawMessage, sequence uint64) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	request := t.serverPending[string(id)]
+	if !request.canRespond || request.sequence != sequence {
+		return false
+	}
+	request.canRespond = false
+	t.serverPending[string(id)] = request
+	return true
+}
+
 func (t *transport) respond(ctx context.Context, id json.RawMessage, sequence uint64, result any, nativeErr *NativeError) error {
 	b, err := json.Marshal(result)
 	if err != nil {
 		return err
 	}
-	t.mu.Lock()
-	request, pending := t.serverPending[string(id)]
-	if !pending || request.answered || request.sequence != sequence {
-		t.mu.Unlock()
-		return errors.New("request is no longer pending")
-	}
-	request.answered = true
-	t.serverPending[string(id)] = request
-	t.mu.Unlock()
 	m := wireMessage{ID: id, Result: b, Error: nativeErr}
 	if nativeErr != nil {
 		m.Result = nil
 	}
-	sent, err := t.send(ctx, m)
+	sent, err := t.sendFrame(ctx, m, frameOptions{responseSequence: &sequence})
 	if err != nil {
 		return &RequestError{"server response", sent, err}
 	}

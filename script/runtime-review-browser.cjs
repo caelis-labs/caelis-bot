@@ -10,7 +10,7 @@ async page => {
  const summary=page.locator('.runtime-model-summary');
  const picker=page.locator('.runtime-model-picker');
  if(!only||only==='draft'){
- await summary.first().getByText('fixture/model').waitFor();
+ await summary.first().getByText('Saved Model',{exact:true}).waitFor();
  await page.evaluate(()=>{window.fixtureHoldNextSave=true});
  await summary.first().click();
  await picker.getByRole('button',{name:'Additional codex'}).click();
@@ -36,19 +36,20 @@ async page => {
   url.searchParams.set('lang',locale);
   await page.goto(url.href);
   await page.locator('html[lang="'+locale+'"]').waitFor({timeout:3000});
-  await summary.first().getByText('fixture/model').waitFor();
+  await summary.first().getByText('Saved Model',{exact:true}).waitFor();
   await summary.first().click();
   await picker.getByRole('button',{name:'Additional codex'}).click();
   await page.evaluate(()=>{
    window.fixtureSaveFailure='codex';
-   window.fixtureSaveError='setup_blocked_worker_effort_unsupported';
+   const Message='setup_blocked_worker_effort_unsupported';
+   window.fixtureSaveError=Object.assign(new Error(Message),{name:'RuntimeError',cause:{Code:'worker_effort_unsupported',Message}});
   });
   await picker.getByRole('button',{name:confirm,exact:true}).click();
   const error=picker.locator('.operation-error');
   await error.waitFor();
   check((await error.innerText()).includes(message),'known rejection was not localized for '+locale+': '+await error.innerText());
   await image('model-save-error-'+locale);
-  await page.evaluate(()=>{window.fixtureSaveError='GET /private/token.txt?key=secret'});
+  await page.evaluate(()=>{window.fixtureSaveError=new Error('GET /private/token.txt?key=secret')});
   await picker.getByRole('button',{name:confirm,exact:true}).click();
   const safe=locale==='en'?'Could not confirm the save':'暂未确认保存结果';
   await error.getByText(safe,{exact:false}).waitFor({timeout:1800});

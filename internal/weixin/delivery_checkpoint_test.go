@@ -20,7 +20,8 @@ func TestDeliveryCheckpointVersionTracksPayloadDependencies(t *testing.T) {
 	state.Outputs["item:original:0"] = outbound{ClientID: "original-client", State: "accepted", Attempts: 1}
 	check := func(wantVersion, wantPayloads int) {
 		t.Helper()
-		data, payloads, err := encodeCheckpoint(state)
+		savedCheckpoint, err := encodeCheckpoint(state, nil)
+		data, payloads := savedCheckpoint.data, savedCheckpoint.payloads
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,7 +59,8 @@ func TestDeliveryCheckpointConfirmsExistingSidecarOnce(t *testing.T) {
 	b.state.Delivery.Queue = []queuedDelivery{{
 		Key: "item:card", Projection: &deliveryProjection{Item: api.Item{Kind: "assistant", Text: "<a2ui>fixture</a2ui>"}},
 	}}
-	_, payloads, err := encodeCheckpoint(b.state)
+	encoded, err := encodeCheckpoint(b.state, nil)
+	payloads := encoded.payloads
 	if err != nil || len(payloads) != 1 {
 		t.Fatalf("expected one sidecar, got %d: %v", len(payloads), err)
 	}

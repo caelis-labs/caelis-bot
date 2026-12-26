@@ -54,10 +54,6 @@ func (p residentInteractions) DecideWorkerApproval(ctx context.Context, d api.De
 	return p.decideWorkerApproval(ctx, d, p.owns)
 }
 
-func (p residentInteractions) PresentWorkerApproval(ctx context.Context, id string) (api.Receipt, error) {
-	return p.presentWorkerApproval(ctx, id, p.owns)
-}
-
 func (p residentInteractions) AnswerWorkerQuestion(ctx context.Context, id, value, request string) (api.Receipt, error) {
 	return p.answerBoundQuestion(ctx, id, value, request, p.owns)
 }

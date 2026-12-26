@@ -181,9 +181,14 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 	if s.workerQuestions != nil {
 		out.Questions = s.workerQuestions(id)
 	}
-	// Remote approval IDs have already been scoped by the machine route.
-	out.Approvals = v.Approvals
-	out.Items = slices.Clone(s.workerInteractionItems(ctx, id, out.Items, out.Approvals, out.Questions))
+	// Native details and choices stay with the resident Bot. Only a current
+	// task-bound website can be opened through the user's original ID.
+	for _, card := range v.Approvals {
+		challenge := card.URL != "" && card.ID != "" && card.Owner == "task" && card.TaskID == id &&
+			card.Status == "pending" && !card.HistoryOnly && (card.Available == nil || *card.Available)
+		out.Approvals = append(out.Approvals, api.WorkerApprovalStatus{ID: card.ID, Status: card.Status, URLChallenge: challenge})
+	}
+	out.Items = slices.Clone(s.workerInteractionItems(ctx, id, out.Items, v.Approvals, out.Questions))
 	for i := range out.Items {
 		out.Items[i] = presentInlineChatLinks(out.Items[i])
 	}
@@ -192,13 +197,13 @@ func (s *Service) WorkerTaskObservation(ctx context.Context, id string) (api.Wor
 		out.ActiveTurnKey = v.State.TurnKey
 	}
 	idle := v.State.Activity == "idle" &&
-		!slices.ContainsFunc(out.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
+		!slices.ContainsFunc(v.Approvals, func(a api.Approval) bool { return a.Status == "pending" && !a.HistoryOnly })
 	// Session-scoped input can remain available while the old foreground
 	// stops. The adapter owns ordering against the cancellation write.
 	sessionInput := out.Task.CanPromptWhileActive && v.State.SteerToken == ""
 	ready := v.Owner.Observe && !hasPendingWorkerQuestion(out.Questions)
 	if ready && v.Owner.Reconcile && (out.PendingFollowup == "" || out.Task.CanPromptWhileActive) && v.State.Task.StatusCurrent &&
-		!slices.ContainsFunc(out.Approvals, blocksWorkerSteer) {
+		!slices.ContainsFunc(v.Approvals, blocksWorkerSteer) {
 		out.SteerToken = v.State.CurrentSteerToken()
 	}
 	out.CanContinue = ready && (sessionInput || !v.State.StopPending && out.PendingFollowup == "" && idle || out.SteerToken != "")

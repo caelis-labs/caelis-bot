@@ -6,7 +6,7 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
-func TestSharedChannelNotificationsExcludeDeliveredWorkerApprovalsWhileDesktopKeepsThem(t *testing.T) {
+func TestSharedChannelAndDesktopKeepWorkerApprovalsOnBotPort(t *testing.T) {
 	worker := api.Approval{ID: "worker-request", Owner: "task", TaskID: "owned-worker", Status: "pending", Choices: []api.Choice{{ID: "allowOnce", Scope: "once"}}}
 	manual := api.Approval{ID: "manual", Owner: "conversation", Status: "pending", Choices: []api.Choice{{ID: "allow", Scope: "once"}}}
 	engine := &workerApprovalEngine{testEngine: newTestEngine(), snapshot: api.Snapshot{Connection: "ready", RuntimeOwner: "native", Approvals: []api.Approval{worker, manual}}}
@@ -23,7 +23,8 @@ func TestSharedChannelNotificationsExcludeDeliveredWorkerApprovalsWhileDesktopKe
 	if len(weixin.Approvals) != 1 || weixin.Approvals[0].ID != "manual" {
 		t.Fatal("Bot-owned request became a phone action", weixin.Approvals)
 	}
-	if len(before.Approvals) != 2 || len(after.Approvals) != 2 || len(engine.snapshot.Approvals) != 2 || before.RuntimeOwner != after.RuntimeOwner || len(before.Items) != len(after.Items) {
+	if len(before.Approvals) != 1 || before.Approvals[0].ID != manual.ID || len(after.Approvals) != 1 || after.Approvals[0].ID != manual.ID ||
+		len(a.WorkerApprovals()) != 1 || len(engine.snapshot.Approvals) != 2 || before.RuntimeOwner != after.RuntimeOwner || len(before.Items) != len(after.Items) {
 		t.Fatal("phone projection changed the desktop inbox or native record")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"slices"
 
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
 
@@ -66,7 +67,7 @@ func (a *Application) decideWorkerApproval(ctx context.Context, d api.Decision, 
 	if !offered {
 		return api.Approval{}, api.DecisionValidationError{Message: "choice is not offered by the original request"}
 	}
-	err := a.Backend.DecideWorkerApproval(ctx, d)
+	err := backend.DecideWorkerApproval(ctx, a.Backend, d)
 	for _, v := range a.WorkerApprovals() {
 		if v.ID == d.ID && v.TaskID == current.TaskID {
 			return v, err
@@ -80,41 +81,8 @@ func (a *Application) decideWorkerApproval(ctx context.Context, d api.Decision, 
 	return api.Approval{ID: d.ID, Owner: "task", Status: "unknown"}, err
 }
 
-func (a *Application) PresentWorkerApproval(ctx context.Context, id string) (api.Receipt, error) {
-	return api.Receipt{ID: id, Outcome: "rejected", Message: "Worker approvals are handled by the Bot"}, nil
-}
-
-func (a *Application) presentWorkerApproval(ctx context.Context, id string, owns func(string) bool) (api.Receipt, error) {
-	return api.Receipt{ID: id, Outcome: "rejected", Message: "Worker approvals are handled by the Bot"}, nil
-}
-
 func (a *Application) channelSnapshot() api.Snapshot {
-	return withoutWorkerApprovals(a.approvalsForNotifications(a.Backend.Snapshot()))
-}
-
-// Worker approvals belong to the Bot interaction port. They are never part of
-// the user-facing conversation snapshot or notification stream.
-func withoutWorkerApprovals(snapshot api.Snapshot) api.Snapshot {
-	snapshot.Approvals = slices.DeleteFunc(slices.Clone(snapshot.Approvals), func(card api.Approval) bool {
-		return card.Owner == "task"
-	})
-	return snapshot
-}
-
-// Phone and OS notifications suppress requests already delivered to the Bot.
-// The desktop inbox keeps the original card available while it is pending.
-func (a *Application) approvalsForNotifications(snapshot api.Snapshot) api.Snapshot {
-	snapshot.Approvals = slices.DeleteFunc(slices.Clone(snapshot.Approvals), a.suppressApprovalNotification)
-	return snapshot
-}
-
-func (a *Application) suppressApprovalNotification(card api.Approval) bool {
-	if card.Owner != "task" {
-		return false
-	}
-	resident := a.interactionResident(card.TaskID)
-	return resident != nil && resident.AcceptedSystemMessage(workerInteractionMessage("approval", approvalEvent(card))) &&
-		!a.textControl.PresentedApproval(card)
+	return a.Backend.Snapshot()
 }
 
 // A host report wakes the resident Bot once per original pending Worker

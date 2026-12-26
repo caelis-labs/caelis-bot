@@ -47,8 +47,22 @@ func (s *Service) BindWork(ctx context.Context, in api.TaskStart, id, runtime st
 	return s.bindLocked(ctx, in, id, runtime)
 }
 
+type unavailableRoute struct {
+	machine, runtime string
+}
+
 func (s *Service) bindLocked(ctx context.Context, in api.TaskStart, id, runtime string) (string, error) {
 	if s.loadErr != nil {
+		// The task ledger can still identify a remote task while its machine
+		// registry is unavailable. That only fences fallback to local work.
+		if runtime != "" && s.state.ProfileID == "" {
+			if s.unavailableRoutes == nil {
+				s.unavailableRoutes = make(map[string]unavailableRoute)
+			}
+			if _, retained := s.unavailableRoutes[id]; !retained {
+				s.unavailableRoutes[id] = unavailableRoute{machine: in.Machine, runtime: runtime}
+			}
+		}
 		return "", s.loadErr
 	}
 	if err := ctx.Err(); err != nil {

@@ -19,6 +19,15 @@ type messageReceiptRuntime struct {
 	recorded  bool
 }
 
+func (f *messageReceiptRuntime) open(t *testing.T, root string) *Manager {
+	t.Helper()
+	m, err := Open(filepath.Join(root, "tasks.json"), filepath.Join(root, "Tasks"), "codex", f, f, f.Snapshot)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
+}
+
 func (f *messageReceiptRuntime) SendWork(_ context.Context, in api.TaskMessage) (api.Task, error) {
 	f.calls++
 	f.requestID = in.RequestID

@@ -1,6 +1,6 @@
 export type PermissionID='accessibility'|'screenCapture'|'automation'|'notifications';
 export type PermissionRequestResult={state:'requested'|'authorized'|'settingsRequired'|'settingsOpened'};
-export type PermissionCall=<T=unknown>(method:string,...args:unknown[])=>Promise<T>;
+export type PermissionCall=<T=unknown>(method:'OpenSystemPermissionSettings'|'RequestSystemPermission',...args:unknown[])=>Promise<T>;
 
 // Only the host snapshot owns checked state. A click requests access or opens the
 // OS settings for revocation; it never resets grants or flips a local permission.

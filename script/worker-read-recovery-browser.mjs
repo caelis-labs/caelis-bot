@@ -1,4 +1,5 @@
-// Run with playwright-cli run-code --filename against script/input-menu-preview.mjs.
+// Run with playwright-cli run-code --filename against script/input-menu-preview.mjs
+// in a fresh context so no split-pane selections are restored from a prior run.
 // The desktop bridge and Web routes serve only synthetic Worker reads.
 async page=>{
  const base=new URL(page.url()).origin;
@@ -15,6 +16,12 @@ async page=>{
  const cursor='original-before',olderCursor='original-older';
  const transcript=(items,before='')=>({status:'running',messages:items.map(item=>({id:item.id,role:item.kind,text:item.text})),
   history:{items,paged:true,before}});
+ // Historical interaction notices follow the bounded native rows and can
+ // outgrow the host's incremental request limit on a long-lived Worker.
+ const archived=Array.from({length:514},(_,i)=>({...row('notice-'+i,'approvalNotice','approval'),interactionAfter:input.id}));
+ const incoming={...row('new-question','approvalNotice','question'),interactionAfter:reply.id,status:'answered'};
+ const deltas=[];
+ let checkingLimit=true;
  let attempts=[],earlierFailures=0,observationFailures=0,listFailures=0;
  let sseOffline=true,streamMisses=0,streamResets=0,persisted=false,revision=1;
  let pageStarted,releasePage,onEarlierErrors;
@@ -29,6 +36,16 @@ async page=>{
     check(id===task.id||id===second.id,'observation changed the original target');
     if(id===task.id&&observationFailures>0){observationFailures--;throw Error('fixture observation timeout');}
     const items=id===task.id?[input,reply]:[secondReply];
+    if(checkingLimit){
+     const known=before??{},count=Object.keys(known).length;
+     items.push(...archived);
+     if(deltas.length)items.push(incoming);
+     const changed=items.filter(item=>known[item.id]!=='original');
+     deltas.push({count,changed:changed.length});
+     if(count>512)throw Error('worker_observation_checkpoint_invalid');
+     return {observation:{task,items:changed,activeTurnKey:input.turnKey,revision:'same-native-rows'},
+      rows:items.map(item=>({id:item.id,revision:'original'}))};
+    }
     return {observation:{task:id===task.id?task:second,items,activeTurnKey:items[0].turnKey,revision:String(revision)},
      rows:items.map(item=>({id:item.id,revision:String(revision)}))};
    }
@@ -122,6 +139,13 @@ async page=>{
   check((await page.evaluate(()=>window.workerNoticeSamples)).length===0,surface+' announced retrying an earlier page');
  };
  await page.goto(base+'/?surface=worker-task&task='+task.id);
+ const newQuestion=chat.locator('[data-worker-message="new-question"]');
+ await page.waitForFunction(()=>document.querySelector('[data-worker-message="new-question"],.worker-chat[data-updates="unavailable"]'));
+ check(deltas[1]?.count===512,'Worker checkpoint rejected or incremental reads disabled: '+JSON.stringify(deltas));
+ check(deltas[1].changed===5,'only rows outside the checkpoint should be retransmitted');
+ check(await newQuestion.count()===1&&await visibleReply.count()===1,'incremental window lost the live reply or latest interaction');
+ checkingLimit=false;
+ await page.reload();
  await verifyRecovery('desktop window');
  attempts=[];
  await page.goto(base+'/?surface=context');

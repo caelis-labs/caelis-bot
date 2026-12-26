@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Temporary credential-free model + real MCP URL elicitation, never a Codex simulator."""
-import argparse, http.server, json, os, pathlib, re, secrets, sys, threading, time, urllib.parse, urllib.request
+import argparse, http.server, json, os, re, secrets, sys, threading, time, urllib.parse, urllib.request
 
 def emit(value): print(json.dumps(value), flush=True)
 def request(base, path, data=None):
@@ -42,6 +42,102 @@ def mcp(base):
         else:
             emit({'jsonrpc':'2.0','id':rid,'error':{'code':-32601,'message':'Unsupported isolated mock method'}});continue
         emit({'jsonrpc':'2.0','id':rid,'result':result})
+
+def user_messages(items):
+    return [part['text'] for item in items if item.get('role')=='user'
+            for part in item.get('content',[]) if isinstance(part,dict) and part.get('type')=='input_text']
+
+def tool_output(items, call):
+    # Read only the actual result for this invocation. Older turns and quoted
+    # assistant messages cannot supply an approval, an answer or a receipt.
+    for item in reversed(items):
+        if item.get('type')=='function_call_output' and item.get('call_id')==call:
+            body=item['output'].split('Output:\n')[-1]
+            return json.loads(body)
+    return None
+
+def model_turn(owner,case,step,items,environment,cases,base,event):
+    def tool(name,args,stage):
+        event['action']=stage
+        suffix=f'{owner}-{case}-{stage}'
+        namespace='mcp__caelis_bot' if owner=='A' else 'mcp__isolated_url_mock'
+        return {'type':'function_call','id':'mock-tool-'+suffix,'namespace':namespace,
+                'name':name,'arguments':json.dumps(args),'call_id':'mock-call-'+suffix}
+    def reply(text):
+        return {'type':'message','id':f'mock-final-{owner}-{case}-{step}','role':'assistant',
+                'status':'completed','phase':'final_answer','content':[{'type':'output_text','text':text,'annotations':[]}]}
+    idle=reply(f'REAL_CODEX_{owner}_{case}_IDLE')
+    if case=='IDLE':return idle
+    title='Real URL '+case
+    if step==1:
+        if owner=='B':return tool('challenge',{'case':case},'challenge')
+        return tool('delegate',{'prompt':'URL_CASE='+case,'title':title,'environment':environment},'delegate')
+    if owner=='B':
+        confirmed=any(v.get('type')=='function_call_output' and 'MOCK_URL_NATIVE_CONFIRMED' in str(v.get('output','')) for v in items)
+        if confirmed:
+            cases[case]['continuations']+=1
+            return reply('REAL_CODEX_URL_'+case+'_CONFIRMED')
+        return idle
+    if case not in cases:return idle
+    current=cases[case]
+    def result(stage):
+        return tool_output(items,'mock-call-A-'+case+'-'+stage)
+    messages=user_messages(items)
+    # The private notice carries identity only. Cross-check it against the
+    # original delegation receipt before asking the actual interactions tool.
+    if 'review' not in current:
+        notice=re.search(r'Pending Worker approval (worker-approval:[\w-]+) \(task ([\w-]+)\)',messages[-1] if messages else '')
+        if not notice:return idle
+        approval,task=notice.groups()
+        delegated=result('delegate')
+        assert delegated['ok'] and delegated['data']['id']==task and delegated['data']['title']==title
+        current['review']={'approval':approval,'task':task,'reads':0}
+        return tool('interactions',{'request':{'type':'read','id':approval,'kind':'approval'}},'read')
+    review=current['review']
+    approval=review['approval']
+    if review.get('receipt'):return idle
+    if review['reads']==1 and 'choice' not in review:
+        # An ordinary, explicit user reply is required for this one original
+        # challenge. Neither the challenge POST nor a control endpoint grants it.
+        answers={f'Please {choice} the original verification request for {title} once.':choice for choice in ('accept','decline')}
+        choice=answers.get(messages[-1]) if messages else None
+        if not choice:return idle
+        review['choice']=choice
+        return tool('interactions',{'request':{'type':'read','id':approval,'kind':'approval'}},'recheck')
+    if review['reads']<2:
+        original=result('read' if review['reads']==0 else 'recheck')
+        assert original['ok'] and original['taskId']==review['task']
+        card=original['data']
+        assert card['id']==approval and card['owner']=='task' and card['taskTitle']==title
+        assert card['status']=='pending' and card.get('available',True) and not card.get('historyOnly')
+        assert card['url']==base+'/challenge/'+current['nonce']
+        offered=[v['id'] for v in card['choices']]
+        assert 'accept' in offered and 'decline' in offered
+        review['reads']+=1
+        if review['reads']==1:
+            event['action']='ask'
+            return reply(f'Should I accept or decline the original verification request for {title}?')
+        assert review['choice'] in offered
+        return tool('interactions',{'request':{'type':'decide','approval':approval,'choice':review['choice']}},'decide')
+    # The peer can still show pending immediately after a successful write.
+    # Follow the original read instruction. Never repeat the decision.
+    checks=review.get('checks',0)
+    receipt=result('check'+str(checks) if checks else 'decide')
+    assert receipt['data']['id']==approval
+    status=receipt['data']['status'] if checks else receipt['outcome']
+    if checks:assert receipt['ok'] and receipt['taskId']==review['task']
+    if status not in ('sent','resolved'):
+        assert status in ('pending','unknown','sending','dispatching') and checks<3
+        request={'type':'read','id':approval,'kind':'approval'}
+        if not checks:assert receipt['next']=={'tool':'interactions','request':request}
+        review['checks']=checks+1
+        return tool('interactions',{'request':request},'check'+str(checks+1))
+    assert receipt['ok']
+    if status=='resolved':
+        assert receipt['data']['resolution']['choiceId']==review['choice']
+    review['receipt']=status
+    event['action']='receipt'
+    return reply('I sent your decision for '+title+'.')
 
 def serve():
     lock=threading.RLock();cases={};model_steps={};environment='';model_evidence=[]
@@ -97,20 +193,22 @@ def serve():
             if not match:return self.send(404)
             owner=match[1];inp=value.get('input',[])
             # Synthetic test prompts only; never store the whole native context.
-            text=json.dumps(inp);tags=re.findall(r'URL_CASE=([A-Z_]+)',text);case=tags[-1] if tags else 'IDLE'
+            tags=re.findall(r'URL_CASE=([A-Z_]+)','\n'.join(user_messages(inp)));case=tags[-1] if tags else 'IDLE'
             with lock:
                 key=(owner,case);step=model_steps.get(key,0)+1;model_steps[key]=step
-                model_evidence.append({'owner':owner,'case':case,'step':step,'toolOutputs':[str(v.get('output',''))[:2000] for v in inp if v.get('type')=='function_call_output']})
-                if case!='IDLE' and step==1:
-                    namespace='mcp__caelis_bot' if owner=='A' else 'mcp__isolated_url_mock'
-                    name='delegate' if owner=='A' else 'challenge'
-                    args={'prompt':'URL_CASE='+case,'title':'Real URL '+case,'environment':environment} if owner=='A' else {'case':case}
-                    item={'type':'function_call','id':'mock-tool-'+owner+'-'+case,'namespace':namespace,'name':name,'arguments':json.dumps(args),'call_id':'mock-call-'+owner+'-'+case}
-                else:
-                    confirmed=any(v.get('type')=='function_call_output' and 'MOCK_URL_NATIVE_CONFIRMED' in str(v.get('output','')) for v in inp)
-                    if owner=='B' and confirmed:cases[case]['continuations']+=1
-                    text=('REAL_CODEX_URL_'+case+'_CONFIRMED' if confirmed else 'REAL_CODEX_'+owner+'_'+case+'_IDLE')
-                    item={'type':'message','id':'mock-final-'+owner+'-'+case+'-'+str(step),'role':'assistant','status':'completed','phase':'final_answer','content':[{'type':'output_text','text':text,'annotations':[]}]}
+                event={'owner':owner,'case':case,'step':step}
+                model_evidence.append(event)
+                assert 'synthetic-confirmation' not in json.dumps(inp),'verification input entered model context'
+                try:item=model_turn(owner,case,step,inp,environment,cases,base,event)
+                except Exception as error:
+                    # Keep failure evidence useful without persisting tool output.
+                    event['error']=type(error).__name__
+                    event['line']=(error.__traceback__.tb_next or error.__traceback__).tb_lineno
+                    return self.send(400,{'error':{'message':'Isolated model check failed'}})
+            # Do not hold the server lock while the peer and the native MCP
+            # are settling the original decision.
+            if event.get('action','').startswith('check'):
+                time.sleep(.2*2**(int(event['action'][5:])-1))
             rid='mock-'+owner+'-'+case+'-'+str(step)
             events=[{'type':'response.created','response':{'id':rid,'status':'in_progress','output':[]}}, {'type':'response.output_item.done','output_index':0,'item':item}, {'type':'response.completed','response':{'id':rid,'status':'completed','output':[item],'usage':{'input_tokens':1,'output_tokens':1,'total_tokens':2}}}]
             self.send(200,''.join('data: '+json.dumps(v)+'\n\n' for v in events).encode(),'text/event-stream')

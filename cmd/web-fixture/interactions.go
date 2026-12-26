@@ -124,7 +124,7 @@ func newInteractionEngine(e *engine) *interactionEngine {
 			if strings.HasSuffix(id, "unknown") {
 				title = "可控 Runtime 审批待核对"
 			}
-			e.state.Approvals = append(e.state.Approvals, api.Approval{ID: id, Owner: "bot", Title: title, Status: "pending", Choices: []api.Choice{{ID: "accept", Label: "允许一次", Scope: "once"}, {ID: "decline", Label: "拒绝", Scope: "once"}}, Questions: []api.Question{{ID: "value", Title: "验收值", Type: "text", Required: true, Options: []api.Choice{}}}})
+			e.state.Approvals = append(e.state.Approvals, api.Approval{ID: id, Owner: "conversation", Title: title, Status: "pending", Choices: []api.Choice{{ID: "accept", Label: "允许一次", Scope: "once"}, {ID: "decline", Label: "拒绝", Scope: "once"}}, Questions: []api.Question{{ID: "value", Title: "验收值", Type: "text", Required: true, Options: []api.Choice{}}}})
 		}
 	}
 	r.journal()

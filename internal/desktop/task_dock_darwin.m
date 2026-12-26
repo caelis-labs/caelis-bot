@@ -603,7 +603,7 @@ static NSPanel *taskPanel(NSString *title) {
     [self updateHitAt:NSEvent.mouseLocation];
 }
 - (void)showFailure:(NSString *)message {
-    if(self.notice)self.notice(message,NO);
+    if(self.notice)self.notice(@"",message,NO);
 }
 - (void)setTransitions:(NSDictionary *)transitions {
     _transitions=[transitions copy];
@@ -615,11 +615,11 @@ static NSPanel *taskPanel(NSString *title) {
     // Status changes must keep the actual mouse responder and hover target.
     // Rebuilding the cards here loses a subsequent mouse-down/up mid-transition.
     [self updateActivity];
-    if(self.notice)self.notice(@"",YES);
+    if(self.notice)self.notice(@"",@"",YES);
     if(identifier.length && message.length) {
         __weak BotTaskDock *weak=self;
         self.openingTimer=[NSTimer scheduledTimerWithTimeInterval:0.65 repeats:NO block:^(NSTimer *timer){
-            if(!weak.stopped && [weak.opening isEqual:identifier] && [weak.openingMessage isEqual:message] && weak.notice)weak.notice(message,YES);
+            if(!weak.stopped && [weak.opening isEqual:identifier] && [weak.openingMessage isEqual:message] && weak.notice)weak.notice(identifier,message,YES);
         }];
     }
 }

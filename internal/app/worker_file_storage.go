@@ -25,6 +25,7 @@ func (a *Application) workerFileStorage(ctx context.Context, clean bool, trash f
 	a.mu.Lock()
 	manager := a.tasks
 	a.mu.Unlock()
+	peerServer := a.peer.serverSnapshot()
 	return backend.WithWorkerFileStorage(ctx, a.Backend, filepath.Join(a.root, "WorkerInputs"), clean, trash, func(base workerfiles.Protection, inputs backend.WorkerInputStorage) (api.AttachmentStorage, error) {
 		if clean {
 			// Recheck the existing guard after new resident submissions are fenced.
@@ -58,8 +59,8 @@ func (a *Application) workerFileStorage(ctx context.Context, clean bool, trash f
 				if err != nil {
 					return in, err
 				}
-				if a.peer != nil && a.peer.server != nil {
-					peer, err := a.peer.server.InputStorage(ctx, apply, trash)
+				if peerServer != nil {
+					peer, err := peerServer.InputStorage(ctx, apply, trash)
 					return addAttachmentStorage(in, peer), err
 				}
 				return in, nil

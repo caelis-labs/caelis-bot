@@ -85,7 +85,13 @@ func TestPublishedPromptProjectionKeepsOwnedMetadata(t *testing.T) {
 }
 
 func TestComposerQuickReadKeepsInteractionStateDuringPublication(t *testing.T) {
-	v := api.Snapshot{Revision: 9, CurrentTurn: "turn", CanSteer: true, Connection: "ready", LastReceipt: api.Receipt{ID: "prompt", Pending: true}, Approvals: []api.Approval{{Status: "pending", Action: "private"}, {Status: "resolved"}}, Items: []api.Item{{Text: "full message"}}, References: []api.Reference{{Name: "reference"}}, InputSources: []api.InputSource{{RequestID: "private"}}}
+	v := api.Snapshot{Revision: 9, CurrentTurn: "turn", CanSteer: true, Connection: "ready", LastReceipt: api.Receipt{ID: "prompt", Pending: true},
+		Approvals: []api.Approval{
+			{Status: "pending", Action: "private"},
+			{Status: "pending", Owner: "task", Action: "private Worker command"},
+			{Status: "resolved"},
+		},
+		Items: []api.Item{{Text: "full message"}}, References: []api.Reference{{Name: "reference"}}, InputSources: []api.InputSource{{RequestID: "private"}}}
 	s := &Session{}
 	s.cached.Store(&v)
 	s.mu.Lock()

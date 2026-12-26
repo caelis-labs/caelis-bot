@@ -48,9 +48,11 @@ type nativeThread struct {
 	Status struct {
 		Type string `json:"type"`
 	} `json:"status"`
-	Cwd      string `json:"cwd"`
-	Resident bool   `json:"fixtureResident"`
-	LastTask string `json:"fixtureLastTask,omitempty"`
+	Cwd           string `json:"cwd"`
+	Resident      bool   `json:"fixtureResident"`
+	LastTask      string `json:"fixtureLastTask,omitempty"`
+	reviewTask    string
+	pendingReview *fixtureReview
 }
 type nativeState struct {
 	Version      int                      `json:"version"`

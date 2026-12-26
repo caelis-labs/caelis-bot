@@ -584,8 +584,8 @@ void *bot_create(void *pet, void *bubble, void *history, void *prop, uintptr_t h
     __weak BotHost *weak = host;
     host.taskDock=[BotTaskDock new];
     host.taskDock.language=host.language;
-    host.taskDock.notice=^(NSString *message,BOOL pending){
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"message":message ?: @"",@"pending":@(pending)} options:0 error:nil];
+    host.taskDock.notice=^(NSString *identifier,NSString *message,BOOL pending){
+        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"taskId":identifier ?: @"",@"message":message ?: @"",@"pending":@(pending)} options:0 error:nil];
         NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
         if(json && weak.bubble)bot_js(weak.bubble,[NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('terminal-notice',{detail:%@}))",json]);
     };

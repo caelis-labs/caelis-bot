@@ -1,6 +1,10 @@
 package app
 
-import "errors"
+import (
+	"errors"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend"
+)
 
 var ErrManagedChannelHandoff = errors.New("channel handoff pending")
 
@@ -18,7 +22,7 @@ func (a *Application) PrepareManualUpdate() error {
 func (a *Application) prepareManagedUpdate(mode updateMode) error {
 	if a.setup != nil {
 		if !a.setup.mu.TryLock() {
-			return errors.New("runtime operation pending")
+			return errUpdateAdmissionBusy
 		}
 		defer a.setup.mu.Unlock()
 		if p := a.setup.InstallProgress(); p.State == "running" || p.State == "unknown" {
@@ -31,29 +35,20 @@ func (a *Application) prepareManagedUpdate(mode updateMode) error {
 func (a *Application) guardManagedUpdate() error {
 	// Do not call guardRuntimeChange here: task admission already holds its
 	// owner lock, and the scheduler holds its step lock.
-	if err := a.guardConversationChange(); err != nil {
-		return err
+	// Original async questions can outlive their native transcript page.
+	// The interaction ledger owns their current state, including dismissal.
+	if a.textControl != nil && !a.textControl.ChatQuestionsIdle() {
+		return errors.New("question pending")
 	}
-	// PrepareRestart holds backend admission; decorated Snapshot re-enters it.
-	v := a.currentEngine().Snapshot()
-	if v.Phase == "working" || v.Phase == "starting" {
-		return errors.New("work pending")
+	// PrepareRestart holds backend admission. Read the engines directly,
+	// including the selected engine before the first resident has started.
+	engines := a.residentEngines()
+	if len(engines) == 0 {
+		engines = append(engines, a.currentEngine())
 	}
-	if v.LoginPending {
-		return errors.New("authorization pending")
-	}
-	for _, approval := range v.Approvals {
-		if approval.Status != "resolved" {
-			return errors.New("decision pending")
-		}
-	}
-	for _, item := range v.Items {
-		for _, q := range item.QuestionCards {
-			switch q.State {
-			case "answered", "dismissed", "expired", "cancelled", "completed":
-			default:
-				return errors.New("question pending")
-			}
+	for _, engine := range engines {
+		if err := backend.CheckSessionIdle(engine.Snapshot()); err != nil {
+			return err
 		}
 	}
 	return nil

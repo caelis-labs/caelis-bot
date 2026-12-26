@@ -186,18 +186,6 @@ func nativeKeyboardLegacy(a api.Approval, buttons []textchannel.NativeButton) *t
 	return keys
 }
 
-// A numbered command or reply may refer to a prompt issued by a different
-// channel. A suppressed request needs its own confirmed Telegram binding.
-func (b *Bridge) controlSnapshot() api.Snapshot {
-	s := b.host.Snapshot()
-	if b.host.SuppressApproval != nil {
-		s.Approvals = slices.DeleteFunc(slices.Clone(s.Approvals), func(a api.Approval) bool {
-			return b.host.SuppressApproval(a) && !b.confirmedApproval(a)
-		})
-	}
-	return s
-}
-
 func (b *Bridge) FileReviewDelivered(a api.Approval, _ string) bool {
 	return b.confirmedApproval(a)
 }

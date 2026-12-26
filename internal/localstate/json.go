@@ -6,16 +6,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 )
-
-var writers sync.Map // One in-flight OS write per product document.
-
-func writerGate(path string) chan struct{} {
-	entry, _ := writers.LoadOrStore(path, make(chan struct{}, 1))
-	return entry.(chan struct{})
-}
 
 // ReadAfterWrites reads a checkpoint after any writer that outlived its caller.
 // A reopening owner must not rebuild state from a file about to be replaced.
@@ -29,14 +21,12 @@ func ReadAfterWritesWith(path string, read func(string) ([]byte, error)) ([]byte
 	started := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	gate := writerGate(path)
-	select {
-	case gate <- struct{}{}:
-		defer func() { <-gate }()
-		return read(path)
-	case <-ctx.Done():
-		return nil, &readWaitError{err: ctx.Err(), elapsed: time.Since(started)}
+	gate, err := acquireWriter(ctx, path)
+	if err != nil {
+		return nil, &readWaitError{err: err, elapsed: time.Since(started)}
 	}
+	defer gate.release()
+	return read(path)
 }
 
 func Write(path string, value any) error {
@@ -108,34 +98,32 @@ func writeContext(parent context.Context, path string, value any, timeout time.D
 	if guardPublication {
 		attempt.ctx = ctx
 	}
-	gate := writerGate(path)
 	attempt.stage.Store(writeQueue)
-	select {
-	case gate <- struct{}{}:
-	case <-ctx.Done():
-		return attempt.failure(ctx.Err())
+	gate, err := acquireWriter(ctx, path)
+	if err != nil {
+		return attempt.failure(err)
 	}
 	if deferred && ctx.Err() == nil {
 		attempt.stage.Store(writeEncode)
 		prepared, err := prepare()
 		if err != nil {
-			<-gate
+			gate.release()
 			return attempt.failure(err)
 		}
 		body, err = encodeDocument(prepared)
 		if err != nil {
-			<-gate
+			gate.release()
 			return attempt.failure(err)
 		}
 	}
 	if err := ctx.Err(); err != nil {
-		<-gate
+		gate.release()
 		return attempt.failure(err)
 	}
 	attempt.stage.Store(writeDispatch)
 	done := make(chan WriteCompletion, 1)
 	go func() {
-		defer func() { <-gate }()
+		defer gate.release()
 		err := commit(path, body, attempt)
 		done <- WriteCompletion{Err: err, Elapsed: time.Since(attempt.started)}
 	}()
@@ -163,10 +151,12 @@ func WriteConfirmed(path string, value any) error {
 	if err != nil {
 		return attempt.failure(err)
 	}
-	gate := writerGate(path)
 	attempt.stage.Store(writeQueue)
-	gate <- struct{}{}
-	defer func() { <-gate }()
+	gate, err := acquireWriter(context.Background(), path)
+	if err != nil {
+		return attempt.failure(err)
+	}
+	defer gate.release()
 	return writeBytes(path, body, attempt)
 }
 

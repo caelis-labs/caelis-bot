@@ -4,9 +4,15 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend"
 )
 
 type updateMode uint8
+
+// Returned only before pausing a channel, checkpointing an owner or
+// interrupting work. No handoff has begun while runtime admission is busy.
+var errUpdateAdmissionBusy = errors.New("runtime operation pending")
 
 const (
 	updateDesktop updateMode = iota
@@ -27,14 +33,30 @@ func (a *Application) prepareUpdate(mode updateMode) error {
 	manual := mode == updateManagedManual
 	a.updateMu.Lock()
 	defer a.updateMu.Unlock()
+	// A Runtime projection can still be changing the workspace or waiting
+	// for a native reload receipt. Do not race it with a restart.
+	if !a.pluginAdmission.TryLock() {
+		return errUpdateAdmissionBusy
+	}
+	defer a.pluginAdmission.Unlock()
+	// Startup, ledger repair and restoreResident can also publish owners.
+	// Freeze that set before checking and pausing it.
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	a.mu.Lock()
-	resident, tasks, closed, prepared := a.companion, a.tasks, a.closed, a.updatePrepared
+	tasks, started, closed, prepared := a.tasks, a.started, a.closed, a.updatePrepared
 	a.mu.Unlock()
 	if closed {
 		return errors.New(a.text("host.appStopped"))
 	}
 	if prepared {
 		return errors.New("正在重新启动")
+	}
+	if a.pendingConnections.Load() != 0 {
+		return errUpdateAdmissionBusy
+	}
+	if idleOnly && started && tasks == nil {
+		return errors.New("task state unavailable")
 	}
 	committed := false
 	if mode != updateDesktop {
@@ -59,62 +81,43 @@ func (a *Application) prepareUpdate(mode updateMode) error {
 			}
 		}
 	}
-	guard := func() error {
-		a.mu.Lock()
-		closed := a.closed
-		a.mu.Unlock()
-		if closed {
-			return errors.New(a.text("host.appStopped"))
-		}
-		if idleOnly {
-			if err := a.guardManagedUpdate(); err != nil {
-				return err
-			}
-		}
-		if !manual {
-			if err := a.Backend.CanDetachForUpdate(); err != nil {
-				return err
-			}
-		}
-		if a.localWork != nil {
-			return a.localWork.CanDetachForUpdate()
-		}
-		return nil
-	}
-	pauseTasks := func() error {
-		if tasks != nil {
+	guard := func() error { return a.guardUpdateOwners(mode) }
+	// Drain each scheduler separately before taking task or backend admission.
+	// A running Tick may itself need either lock to submit a report.
+	for _, entry := range a.residents {
+		if err := entry.bot.PauseIfIdle(func() error {
 			if idleOnly {
-				return tasks.PauseIfIdle(guard)
+				return backend.CheckSessionIdle(entry.engine.Snapshot())
 			}
-			return tasks.PauseForUpdate(guard)
+			return nil
+		}); err != nil {
+			return err
 		}
-		return guard()
+		defer func() {
+			if !committed {
+				entry.bot.ResumeAfterUpdate()
+			}
+		}()
 	}
-	// Do not hold Backend admission while waiting for a running scheduled Tick:
-	// Tick can itself be waiting for that admission lock to submit.
-	var err error
-	if resident != nil {
-		err = resident.PauseIfIdle(pauseTasks)
-	} else {
-		err = pauseTasks()
-	}
-	if err != nil {
+	if tasks != nil {
+		pause := tasks.PauseForUpdate
+		if idleOnly {
+			pause = tasks.PauseIfIdle
+		}
+		if err := pause(guard); err != nil {
+			return err
+		}
+		defer func() {
+			if !committed {
+				tasks.ResumeAfterUpdate()
+			}
+		}()
+	} else if err := guard(); err != nil {
 		return err
 	}
 	// Any user input that raced with the pause has now drained through this
 	// admission lock. Recheck detach readiness against its latest native state.
-	defer func() {
-		if committed {
-			return
-		}
-		if tasks != nil {
-			tasks.ResumeAfterUpdate()
-		}
-		if resident != nil {
-			resident.ResumeAfterUpdate()
-		}
-	}()
-	if err = a.Backend.PrepareRestart(guard); err != nil {
+	if err := a.Backend.PrepareRestart(guard); err != nil {
 		return err
 	}
 	if manual {
@@ -124,7 +127,7 @@ func (a *Application) prepareUpdate(mode updateMode) error {
 			}
 		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-		err = a.Backend.InterruptForUpdate(ctx)
+		err := a.Backend.InterruptForUpdate(ctx)
 		cancel()
 		if err != nil {
 			return err
@@ -140,21 +143,70 @@ func (a *Application) prepareUpdate(mode updateMode) error {
 	return nil
 }
 
+// Recheck under both task and resident admission. The manual path interrupts
+// only the current conversation before its final detach preflight.
+func (a *Application) guardUpdateOwners(mode updateMode) error {
+	if mode == updateManagedIdle {
+		if err := a.guardManagedUpdate(); err != nil {
+			return err
+		}
+	}
+	active := a.currentEngine()
+	for _, entry := range a.residents {
+		if entry.engine == active {
+			continue
+		}
+		if _, owned := entry.engine.(retainedWorker); owned {
+			// The Worker pool checks native detach support. Its legacy
+			// fallback only sees tasks, so also check the conversation.
+			if _, ok := entry.engine.(interface{ DetachForUpdate(context.Context) error }); !ok {
+				if err := backend.CheckSessionIdle(entry.engine.Snapshot()); err != nil {
+					return err
+				}
+			}
+			continue
+		}
+		if err := backend.PrepareRuntimeDetach(entry.engine); err != nil {
+			return err
+		}
+	}
+	if mode != updateManagedManual {
+		if err := a.Backend.CanDetachForUpdate(); err != nil {
+			return err
+		}
+	}
+	if a.localWork != nil {
+		return a.localWork.CanDetachForUpdate()
+	}
+	return nil
+}
+
 func (a *Application) CancelUpdate() {
 	a.updateMu.Lock()
 	defer a.updateMu.Unlock()
+	a.lifecycleMu.Lock()
+	defer a.lifecycleMu.Unlock()
 	a.mu.Lock()
-	resident, tasks := a.companion, a.tasks
+	if !a.updatePrepared || a.closed {
+		a.mu.Unlock()
+		return
+	}
+	tasks := a.tasks
 	a.updatePrepared = false
 	a.mu.Unlock()
+	a.resumePluginReconcile()
 	if tasks != nil {
 		tasks.ResumeAfterUpdate()
 	}
-	if resident != nil {
-		resident.ResumeAfterUpdate()
-	}
 	a.Backend.CancelRestart()
+	for _, entry := range a.residents {
+		entry.bot.ResumeAfterUpdate()
+	}
 	a.resumeUpdateChannels()
+	for _, runtime := range a.deferredRestores {
+		a.workers.Go(func() { a.restoreResident(a.runtimeCtx, runtime) })
+	}
+	a.deferredRestores = nil
 }
 
 func (a *Application) resumeUpdateChannels() {

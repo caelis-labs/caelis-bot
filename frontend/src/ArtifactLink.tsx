@@ -6,7 +6,7 @@ import { ChatActionMenu, useChatMenu } from './ChatActionMenu';
 import {isHTMLDocument,canPreview,canOpenExternally,documentAction} from './document-format';
 import { isLocalChatFile } from './message-url';
 import { backend, desktop } from './desktop';
-import type { Artifact,TaskFileCopy } from './backend/contract';
+import type { Artifact,DesktopMethod,TaskFileCopy } from './backend/contract';
 import { useI18n } from './i18n';
 import { XIcon } from './SettingsIcons';
 import {AttachmentPreview,textFile} from './AttachmentPreview';
@@ -69,7 +69,7 @@ export function ArtifactLink({ file, attachment = false, label, previewID }: { f
   setFailure(undefined);
   trigger.current?.focus({preventScroll:true});
  };
- const action = (method:string,...args:unknown[]) => {
+ const action = (method:DesktopMethod,...args:unknown[]) => {
   if(file.id.startsWith('task-file:'))void backend<TaskFileCopy>('WorkerFileCopy',file.id,false).then(setCopyInfo).catch(()=>{});
   void run(desktop(method,file.id,...args),method==='OpenHTMLDocument');
  };

@@ -57,6 +57,58 @@ func TestRemoteRecoveryFenceRefusesBeforeDispatchAndDiscardsStagedInput(t *testi
 	}
 }
 
+func TestRemoteRestartDefersQueuedInputUntilAdmissionReopens(t *testing.T) {
+	for _, outcome := range []string{"accepted", "unknown", "rejected"} {
+		t.Run(outcome, func(t *testing.T) {
+			s := NewService(&remoteRecoveryEngine{state: api.RecoveryState{Fence: "owner:9"}}, nil, nil, nil, nil)
+			in := api.Submission{ID: "weixin:bot:12", Text: "queued", IngressFence: s.RecoveryState().Fence}
+			calls := 0
+			s.SetUserSubmitter(func(_ context.Context, got api.Submission, _ []api.InputFile) (api.Receipt, error) {
+				calls++
+				if got.ID != in.ID || got.Text != in.Text || got.NativeIngressFence != "owner:9" {
+					t.Fatal("queued input lost its identity or native owner")
+				}
+				return api.Receipt{ID: got.ID, Outcome: outcome}, nil
+			})
+			if err := s.PrepareRestart(func() error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			// Both channels keep the original queue entry only on a proven
+			// pre-dispatch refusal. A terminal rejection consumes the input.
+			for range 2 {
+				receipt, err := SubmitRemote(t.Context(), s, in, nil)
+				if !errors.Is(err, api.ErrRecoveryPending) || receipt != (api.Receipt{}) || calls != 0 || len(s.outbox) != 0 {
+					t.Fatalf("restart consumed or staged queued input: receipt=%+v err=%v calls=%d", receipt, err, calls)
+				}
+			}
+			s.CancelRestart()
+			receipt, err := SubmitRemote(t.Context(), s, in, nil)
+			if err != nil || receipt.ID != in.ID || receipt.Outcome != outcome || calls != 1 {
+				t.Fatalf("original result after cancellation: receipt=%+v err=%v calls=%d", receipt, err, calls)
+			}
+		})
+	}
+}
+
+func TestRemoteRestartKeepsSetupAndQuestionRejections(t *testing.T) {
+	s := NewService(&remoteRecoveryEngine{}, nil, nil, nil, nil)
+	if err := s.PrepareRestart(func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	checkRejected := func(in api.Submission) {
+		t.Helper()
+		receipt, err := SubmitRemote(t.Context(), s, in, nil)
+		if err == nil || errors.Is(err, api.ErrRecoveryPending) || receipt.ID != in.ID || receipt.Outcome != "rejected" {
+			t.Fatalf("unexpectedly deferred explicit rejection: receipt=%+v err=%v", receipt, err)
+		}
+	}
+	checkRejected(api.Submission{ID: "question-answer", SystemOwner: "original", ModelInputOverride: "answer"})
+	checkRejected(api.Submission{ID: "legacy-answer", ModelInputOverride: "answer"})
+	checkRejected(api.Submission{Text: "missing request identity"})
+	s.RequireSetup(true)
+	checkRejected(api.Submission{ID: "telegram:123:1", Text: "setup required"})
+}
+
 func TestRemoteInputUsesResidentAdmissionAndPreservesDesktopDraft(t *testing.T) {
 	consumed := 0
 	calls, active := 0, 0

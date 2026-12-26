@@ -139,6 +139,41 @@ func TestWorkerTaskObservationProjectsEmptyItemsAsArray(t *testing.T) {
 	}
 }
 
+func TestWorkerWebsiteProjectsOnlyCurrentOriginalHandle(t *testing.T) {
+	const task = "original-worker"
+	card := api.Approval{ID: "current", Status: "pending", TaskID: task, Owner: "task", URL: "https://example.test/private-url",
+		Choices: []api.Choice{{ID: "private-choice"}}, Details: "private-request", Questions: []api.Question{{ID: "private-field"}}}
+	observation := api.WorkObservation{State: api.WorkState{Task: api.Task{ID: task}}, Approvals: []api.Approval{card}}
+	for name, change := range map[string]func(*api.Approval){
+		"unrelated":     func(a *api.Approval) { a.TaskID = "other" },
+		"unknown-owner": func(a *api.Approval) { a.Owner = "" },
+		"historical":    func(a *api.Approval) { a.HistoryOnly = true },
+		"resolved":      func(a *api.Approval) { a.Status = "resolved" },
+		"unavailable":   func(a *api.Approval) { a.Available = new(false) },
+		"ordinary":      func(a *api.Approval) { a.URL = "" },
+	} {
+		copy := card
+		copy.ID = name
+		change(&copy)
+		observation.Approvals = append(observation.Approvals, copy)
+	}
+	s := NewService(nil, nil, nil, nil, nil)
+	s.ConfigureWorkerTaskView(workerViewFixture{observation: observation})
+	result, err := s.WorkerTaskUpdates(t.Context(), task, nil)
+	if err != nil || len(result.Observation.Approvals) != len(observation.Approvals) {
+		t.Fatal("lost approval statuses", err)
+	}
+	for _, entry := range result.Observation.Approvals {
+		if entry.URLChallenge != (entry.ID == card.ID) {
+			t.Error("incorrect website availability", entry.ID)
+		}
+	}
+	data, err := json.Marshal(result)
+	if err != nil || strings.Contains(string(data), "private-") || observation.Approvals[0].URL != card.URL {
+		t.Fatal("projection exposed or changed the original request")
+	}
+}
+
 type workerMachineNames struct {
 	api.MachineController
 	values []api.Machine

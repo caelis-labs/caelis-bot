@@ -125,3 +125,37 @@ func TestResidentArtifactInputsKeepTheirOriginalOwnershipCheck(t *testing.T) {
 		t.Fatal("existing owned artifact route changed", v, err)
 	}
 }
+
+func TestResidentArtifactUsesInvokingProviderAfterSwitch(t *testing.T) {
+	owner := func(name string) *inputReferenceEngine {
+		path := filepath.Join(t.TempDir(), "result.txt")
+		if err := os.WriteFile(path, []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+		return &inputReferenceEngine{path: path, snapshot: api.Snapshot{
+			ChatOwner: name, Items: []api.Item{{Artifacts: []api.Artifact{{ID: "same-native-id"}}}},
+		}}
+	}
+	retained, current := owner("old-chat"), owner("new-chat")
+	a := &Application{Backend: backend.NewService(current, nil, nil, nil, nil), engine: current,
+		residents: map[string]*residentRuntime{"codex": {engine: retained}, "caelis": {engine: current}}}
+	invocation := api.ToolInvocation{Provider: "codex", Session: "old", CallID: "call", Turn: "turn", ChatOwner: "old-chat"}
+	resolve := func() (api.WorkFileContent, error) {
+		return a.residentWorkerFile(api.WithToolInvocation(t.Context(), invocation), "same-native-id")
+	}
+	if v, err := resolve(); err != nil || string(v.Data) != "old-chat" {
+		t.Fatal("tool read an artifact from the selected conversation", err)
+	}
+	retained.snapshot.ChatOwner = "replaced"
+	if _, err := resolve(); err == nil {
+		t.Fatal("stale invocation used a replacement conversation")
+	}
+	delete(a.residents, "codex")
+	if _, err := resolve(); err == nil || current.resolver != 0 || retained.resolver != 1 {
+		t.Fatal("missing owner fell through to the selected Runtime")
+	}
+	invocation = api.ToolInvocation{CallID: "incomplete"}
+	if _, err := resolve(); err == nil || current.resolver != 0 {
+		t.Fatal("malformed invocation fell through to the selected Runtime")
+	}
+}

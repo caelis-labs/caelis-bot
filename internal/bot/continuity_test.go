@@ -199,7 +199,7 @@ func TestContinuityCorruptStateAndWriteFailureDoNotDispatch(t *testing.T) {
 	if err := r.Tick(t.Context()); err == nil || len(f.inputs) != 0 || r.review.state.Pending != nil {
 		t.Fatal("failed preparation dispatched or consumed evidence", err)
 	}
-	if err := os.WriteFile(filepath.Join(filepath.Dir(r.path), "continuity-codex.json"), []byte("broken"), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(filepath.Dir(r.path), "continuity-codex.json"), []byte(`{"evaluated":1}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	reopened, err := New(r.path, nil)
@@ -208,8 +208,8 @@ func TestContinuityCorruptStateAndWriteFailureDoNotDispatch(t *testing.T) {
 	}
 	reopened.engine = f
 	reviewTicks(t, reopened)
-	if len(f.inputs) != 0 {
-		t.Fatal("corruption permitted notice")
+	if reopened.review.err == nil || len(f.inputs) != 0 {
+		t.Fatal("incomplete continuity record treated as healthy")
 	}
 	if receipt, err := reopened.SubmitUser(t.Context(), api.Submission{ID: "user", Text: "Continue"}, nil); err != nil || receipt.Outcome != "accepted" {
 		t.Fatal(receipt, err)

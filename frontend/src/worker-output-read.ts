@@ -18,9 +18,9 @@ export const workerTerminal=new Set(['completed','failed','cancelled','canceled'
 
 // A missing collection from an older host must not crash polling or erase text
 // already observed. An explicit empty array remains an authoritative empty view.
-export function normalizeWorkerObservation(value:WorkerTaskObservation,previous?:WorkerTaskObservation):WorkerTaskObservation {
+function normalizeWorkerObservation(value:WorkerTaskObservation,lastRows:Item[]=[]):WorkerTaskObservation {
  if(!value?.task||typeof value.task.status!=='string')throw new Error('worker_observation_unavailable');
- return {...value,items:Array.isArray(value.items)?value.items:previous?.items??[]};
+ return {...value,items:Array.isArray(value.items)?value.items:lastRows};
 }
 
 // This is a bounded presentation cache, not an event log or execution fact.
@@ -97,6 +97,18 @@ function needsTimelineRead(previous:Item[],current:Item[],retained:Item[],histor
  return !incoming.some(item=>previousIDs.has(workerItemIdentity(item))||persisted.has(workerItemIdentity(item)));
 }
 
+type PendingTimeline={before:Item[];current:Item[];projection:WorkerObservation};
+
+function settledRows(items:Item[]){
+ return JSON.stringify(items.flatMap(item=>{
+  if((item.kind==='user'||item.kind==='assistant')&&item.status==='completed')return [[item.id,item.text,item.artifacts]];
+  // A native command can settle after its turn. Reload the persisted order
+  // when that result appears, while ordinary output deltas stay live-only.
+  if((item.kind==='tool'||item.kind==='activity')&&(workerTerminal.has(item.status)||item.status==='declined'))return [[item.id,item.status]];
+  return [];
+ }));
+}
+
 // One reader belongs to one mounted task view. Reads are bounded by transport;
 // failures retain the caller's last successful projection and always free the
 // in-flight guard so the next scheduled read can recover.
@@ -118,6 +130,7 @@ export function createWorkerOutputReader(io:{
  let live=true,observing=false,historySettled=false,lastHistory=-Infinity,completedRevision='',status='';
  let previous=io.initialObservation,lastTranscript=io.initialHistory,unavailable=false,visibleRevision="",historyRequestedFor="";
  let observedRows:Item[]|undefined;
+ let pendingTimeline:PendingTimeline|undefined;
  let readingHistory:Promise<boolean>|undefined;
  let historyRefresh=0,refreshedHistory=0;
  let historyReadFailed=false,timelineFailed=false;
@@ -135,24 +148,53 @@ export function createWorkerOutputReader(io:{
   io.observationStale?.(false);
   observationFailure.recover();
  };
+ const publishTimeline=(next:WorkerObservation)=>{
+  pendingTimeline=undefined;
+  timelineFailure.recover();
+  const completed=settledRows(next.items);
+  if(completedRevision&&completedRevision!==completed)historySettled=false;
+  completedRevision=completed;
+  if(!workerTerminal.has(next.task.status)||status!==next.task.status)historySettled=false;
+  status=next.task.status;previous=next;
+  io.observation(next);
+ };
+ // Only the newest observation may fill a gap. A history read can span
+ // multiple polls, so never capture one poll's controls in its continuation.
+ const reconcileTimeline=()=>{
+  if(!pendingTimeline)return;
+  const {before,current,projection}=pendingTimeline;
+  if(needsTimelineRead(before,current,projection.items,lastTranscript)){
+   if(lastTranscript?.history){timelineFailure.fail();return;}
+   // Older owners can supply a bounded observation and chat messages only.
+   const first=projection.items.find(item=>item.kind!=='approvalNotice');
+   if(first)projection.windowStartsAt=workerItemIdentity(first);
+  }
+  publishTimeline(projection);
+ };
+ // A poll may start a history read, but subsequent polls must never queue
+ // behind it. The history owner reconciles the single pending projection.
+ const requestTimeline=async()=>{if(!readingHistory)await history(true);};
  const observe=async()=>{
   if(!live||observing||unavailable)return;
   observing=true;
   try{
    const value=await io.readObservation(io.id);
    if(!live||unavailable)return;
-   const next=normalizeWorkerObservation(value,previous);
+   // Only native rows can establish overlap. Reusing the merged projection
+   // here would manufacture an anchor on a controls-only observation.
+   const next=normalizeWorkerObservation(value,observedRows??previous?.items);
    if(next.task.id!==io.id)throw new Error('worker_observation_identity_changed');
    observedRows=next.items;
    const fingerprint=io.stableReads&&next.revision?JSON.stringify([next.revision,next.task.status,next.task.statusCurrent,workerTitleIdentity(next.task),next.activeTurnKey,next.approvals,next.questions,next.canContinue,next.steerToken,next.task.canPromptWhileActive,next.stopToken,next.pendingFollowup,next.followupReceipt,next.items.filter(item=>item.kind==='approvalNotice').map(item=>[item.id,item.status])]):'';
    // A continuation can start and finish between observations. In that case
    // the active-turn overlay is absent and the old page still looks complete.
    const latestInput=next.items.filter(item=>item.kind==='user'&&item.historyId).at(-1);
-   if(io.stableReads&&latestInput&&lastTranscript?.history?.paged&&!historyContains(workerItemIdentity(latestInput)))void history(true);
+   const missingInput=io.stableReads&&latestInput&&lastTranscript?.history?.paged&&!historyContains(workerItemIdentity(latestInput));
    if(fingerprint&&fingerprint===visibleRevision){
-    if(previous?.windowStartsAt&&lastTranscript?.history&&!historyContains(previous.windowStartsAt))void history(true);
-    timelineFailure.recover();
     acceptObservation();
+    if(pendingTimeline)return requestTimeline();
+    if(missingInput||previous?.windowStartsAt&&lastTranscript?.history&&!historyContains(previous.windowStartsAt))void history(true);
+    timelineFailure.recover();
     return;
    }
    const before=observationForHistory(previous?.items??[],lastTranscript,previous?.activeTurnKey),current=observationForHistory(next.items,lastTranscript,next.activeTurnKey);
@@ -162,41 +204,21 @@ export function createWorkerOutputReader(io:{
    if(!before.length&&first&&(first.kind==='tool'||first.kind==='activity'))windowStartsAt=workerItemIdentity(first);
    if(windowStartsAt&&historyContains(windowStartsAt))windowStartsAt=undefined;
    const needsHistory=io.stableReads&&needsTimelineRead(before,current,retained,lastTranscript);
+   const projection={...next,items:retained,windowStartsAt};
+   visibleRevision=fingerprint;
    acceptObservation();
    if(needsHistory){
     // Keep the last ordered timeline during a pending, failed or throttled
     // history read. Controls still receive the current native observation.
+    pendingTimeline={before,current,projection};
     io.observation({...next,items:before,windowStartsAt:previous?.windowStartsAt});
-    const read=await history(true);
-    if(!live||unavailable)return;
-    if(needsTimelineRead(before,current,retained,lastTranscript)){
-     if(!read||lastTranscript?.history){
-      if(read)timelineFailure.fail();
-      return;
-     }
-     // Older owners can supply a bounded observation and chat messages only.
-     if(first)windowStartsAt=workerItemIdentity(first);
-    }
-   }else if(windowStartsAt&&lastTranscript?.history){
+    return requestTimeline();
+   }
+   if(missingInput||windowStartsAt&&lastTranscript?.history){
     // The first live window can arrive before a canonical read covers its edge.
     void history(true);
    }
-   timelineFailure.recover();
-   next.items=retained;
-   const settled=next.items.flatMap(item=>{
-    if((item.kind==='user'||item.kind==='assistant')&&item.status==='completed')return [[item.id,item.text,item.artifacts]];
-    // A native command can settle after its turn. Reload the persisted order
-    // when that result appears, while ordinary output deltas stay live-only.
-    if((item.kind==='tool'||item.kind==='activity')&&(workerTerminal.has(item.status)||item.status==='declined'))return [[item.id,item.status]];
-    return [];
-   });
-   const completed=JSON.stringify(settled);
-   if(completedRevision&&completedRevision!==completed)historySettled=false;
-   completedRevision=completed;
-   if(!workerTerminal.has(next.task.status)||status!==next.task.status)historySettled=false;
-   status=next.task.status;previous={...next,windowStartsAt};
-   visibleRevision=fingerprint;
-   io.observation(previous);
+   publishTimeline(projection);
   }catch(error){
    if(live&&!unavailable){
     io.observationStale?.(true);
@@ -231,6 +253,7 @@ export function createWorkerOutputReader(io:{
     io.environmentUnavailable?.(false);
     historyFailure.recover();
     historySettled=generation===historyGeneration()&&(value.history?.paged||workerTerminal.has(value.status))&&workerTerminal.has(status);
+    reconcileTimeline();
     return true;
    }catch(error){
     if(live&&!unavailable){

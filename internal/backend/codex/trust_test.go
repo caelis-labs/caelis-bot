@@ -53,6 +53,10 @@ func trustSessionFixture(t *testing.T, initial string) (*Session, func() (int, [
 				case "account/read":
 					result = map[string]any{"account": map[string]string{"type": "apiKey"}, "requiresOpenaiAuth": true}
 				case "config/read":
+					if level == "read_failure" {
+						nativeErr = &NativeError{Code: -32603, Message: "synthetic private configuration"}
+						break
+					}
 					projects := map[string]any{}
 					if level != "" && level != "concurrent_untrusted" && level != "missing_version" {
 						trust := level
@@ -60,7 +64,7 @@ func trustSessionFixture(t *testing.T, initial string) (*Session, func() (int, [
 							trust = "trusted"
 						}
 						path := directory
-						if level == "ancestor_trusted" {
+						if level == "ancestor_trusted" || level == "enabled_ancestor" {
 							path, trust = root, "trusted"
 						}
 						projects[path] = map[string]string{"trust_level": trust}
@@ -68,7 +72,7 @@ func trustSessionFixture(t *testing.T, initial string) (*Session, func() (int, [
 					reason := ""
 					if level == "trusted_policy" {
 						reason = "disabled by organization policy"
-					} else if level != "trusted" {
+					} else if level != "trusted" && level != "enabled_ancestor" {
 						reason = "untrusted"
 					}
 					layers := []any{map[string]any{"name": map[string]string{"type": "project", "dotCodexFolder": filepath.Join(directory, ".codex")}, "disabledReason": reason}}
@@ -86,9 +90,27 @@ func trustSessionFixture(t *testing.T, initial string) (*Session, func() (int, [
 					}
 					result = map[string]any{"config": map[string]any{"projects": projects}, "layers": layers}
 				case "config/batchWrite":
-					if level == "write_unknown" {
+					// A process exit now must leave enough evidence for the next
+					// connection to read back trust without another mutation.
+					var checkpoint binding
+					data, err := os.ReadFile(s.opts.StateFile)
+					if err != nil || json.Unmarshal(data, &checkpoint) != nil || !checkpoint.TrustWriteUnknown {
+						t.Errorf("trust write reached the server before its durable intent: %v", err)
+					}
+					if level == "write_unknown" || level == "write_oversized" {
 						writes++
-						disconnect = true
+						if level == "write_oversized" {
+							result = map[string]string{"padding": strings.Repeat("x", maxWireFrame)}
+						} else {
+							disconnect = true
+						}
+						break
+					}
+					if level == "unconfirmed_readback" || level == "ancestor_readback" {
+						writes++
+						if level == "ancestor_readback" {
+							level = "enabled_ancestor"
+						}
 						break
 					}
 					if level == "write_policy" {
@@ -155,6 +177,7 @@ func TestBotWorkspaceTrustGate(t *testing.T) {
 	}{
 		{"absent", "", "", 1, 1},
 		{"ancestor_trusted_but_project_disabled", "ancestor_trusted", "", 1, 1},
+		{"ancestor_trusted_and_project_enabled", "enabled_ancestor", "", 0, 1},
 		{"trusted", "trusted", "", 0, 1},
 		{"untrusted_accept", "untrusted", "accept", 1, 1},
 		{"untrusted_decline", "untrusted", "decline", 0, 0},
@@ -271,20 +294,69 @@ func TestBotWorkspacePolicyBlocksBeforeThread(t *testing.T) {
 	}
 }
 
-func TestBotWorkspaceWritePolicyReasonIsShown(t *testing.T) {
-	s, _ := trustSessionFixture(t, "write_policy")
-	if err := s.Connect(t.Context()); err == nil {
-		t.Fatal("policy-rejected trust write was accepted")
-	}
-	if state := s.Snapshot(); state.ConnectionIssue != "workspace_trust" || !strings.Contains(state.Message, "organization policy denies this project") {
-		t.Fatal("native policy reason was hidden", state.ConnectionIssue, state.Message)
+func TestBotWorkspaceTrustKeepsNativeDetailsOutOfProductMessages(t *testing.T) {
+	for _, mode := range []string{"write_policy", "trusted_policy", "read_failure"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _ := trustSessionFixture(t, mode)
+			err := s.Connect(t.Context())
+			state := s.Snapshot()
+			if err == nil || state.ConnectionIssue != "workspace_trust" || !strings.Contains(state.Message, "信任") {
+				t.Fatal("missing workspace trust guidance")
+			}
+			for _, private := range []string{"organization policy", "synthetic private", "app server error", "config/read", "-32603"} {
+				if strings.Contains(state.Message, private) || strings.Contains(err.Error(), private) {
+					t.Fatal("native diagnostic was copied into the user surface")
+				}
+			}
+		})
 	}
 }
 
 func TestUnknownBotTrustWriteIsNotReplayed(t *testing.T) {
-	s, observe := trustSessionFixture(t, "write_unknown")
+	for _, initial := range []string{"write_unknown", "write_oversized", "unconfirmed_readback", "ancestor_readback"} {
+		t.Run(initial, func(t *testing.T) { checkUnknownTrustWrite(t, initial) })
+	}
+}
+
+func TestBotWorkspaceTrustRestartReconcilesOriginalDirectory(t *testing.T) {
+	for _, tc := range []struct {
+		name, initial string
+		confirmed     bool
+	}{
+		{"absent", "", false},
+		{"inherited", "enabled_ancestor", false},
+		{"exact", "trusted", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, observe := trustSessionFixture(t, tc.initial)
+			// Simulate a process exit after saving intent with no observed reply.
+			if err := os.WriteFile(before.opts.StateFile, raw(binding{Version: 1, TrustWriteUnknown: true}), 0600); err != nil {
+				t.Fatal(err)
+			}
+			s := NewSession(before.opts)
+			s.start = before.start
+			defer s.Close(context.Background())
+			err := s.Connect(t.Context())
+			writes, methods := observe()
+			if (err == nil) != tc.confirmed || writes != 0 || slices.Contains(methods, "thread/start") != tc.confirmed {
+				t.Fatal("unexpected workspace trust reconciliation", err, methods)
+			}
+			var saved binding
+			data, err := os.ReadFile(s.opts.StateFile)
+			if err != nil || json.Unmarshal(data, &saved) != nil || saved.TrustWriteUnknown == tc.confirmed {
+				t.Fatal("incorrect checkpoint after trust reconciliation", saved.TrustWriteUnknown, err)
+			}
+		})
+	}
+}
+
+func checkUnknownTrustWrite(t *testing.T, initial string) {
+	t.Helper()
+	s, observe := trustSessionFixture(t, initial)
 	if err := s.Connect(t.Context()); err == nil {
 		t.Fatal("lost trust write response was accepted")
+	} else if !strings.Contains(err.Error(), "不会重复写入") {
+		t.Error("initial trust failure did not explain how to verify the original write", err)
 	}
 	if err := s.Connect(t.Context()); err == nil {
 		t.Fatal("uncertain trust write was automatically retried")
@@ -302,6 +374,30 @@ func TestUnknownBotTrustWriteIsNotReplayed(t *testing.T) {
 		if method == "thread/start" || method == "thread/resume" {
 			t.Fatal("resident initialized with uncertain trust", methods)
 		}
+	}
+}
+
+func TestBotWorkspaceTrustRequiresDurableIntent(t *testing.T) {
+	s, observe := trustSessionFixture(t, "")
+	if err := os.Mkdir(s.opts.StateFile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Connect(t.Context()); err == nil {
+		t.Fatal("unwritable trust checkpoint allowed connection")
+	}
+	if writes, methods := observe(); writes != 0 || slices.Contains(methods, "thread/start") {
+		t.Fatal("mutation escaped a failed trust checkpoint", methods)
+	}
+	if err := os.Remove(s.opts.StateFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Connect(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var saved binding
+	data, err := os.ReadFile(s.opts.StateFile)
+	if writes, _ := observe(); writes != 1 || err != nil || json.Unmarshal(data, &saved) != nil || saved.TrustWriteUnknown {
+		t.Fatal("confirmed trust did not settle the one durable intent", writes, err)
 	}
 }
 

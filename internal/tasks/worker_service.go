@@ -205,17 +205,21 @@ func (m *Manager) workerStatusObserved(r *record, v api.WorkState) bool {
 	if v.Activity == "active" {
 		return true
 	}
-	if m.inflight[v.Task.ID] || r.unsettledFollowup() != "" {
-		return false
+	return !m.inflight[v.Task.ID] && !r.hasUnsettledInput()
+}
+
+func (r *record) hasUnsettledInput() bool {
+	if r.unsettledFollowup() != "" {
+		return true
 	}
 	// UserFollowup tracks only the workbench's last receipt. A delegation
 	// or question answer has its own identity, even across a restart.
 	for request, op := range r.Operations {
 		if op.Kind == "send" && !settledRequestOutcome(r.RequestOutcomes[request]) {
-			return false
+			return true
 		}
 	}
-	return true
+	return false
 }
 
 func (r *record) waitingForExecution(v api.WorkState) bool {

@@ -3,6 +3,7 @@ package websurface
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -48,7 +49,7 @@ func TestSetupChallengeIsSessionBoundAndNeverPersistedInReceipts(t *testing.T) {
 }
 
 func TestKnownSetupRefusalHasDurableReceiptWithoutReplaying(t *testing.T) {
-	for _, code := range []string{"runtime_recovery_required", "runtime_not_ready"} {
+	for _, code := range []string{"runtime_recovery_required", "runtime_not_ready", "worker_runtime_unavailable"} {
 		t.Run(code, func(t *testing.T) {
 			s := testServer(t)
 			c := pairClient(t, s)
@@ -64,9 +65,35 @@ func TestKnownSetupRefusalHasDurableReceiptWithoutReplaying(t *testing.T) {
 					t.Fatal(w.Code, w.Body.String())
 				}
 			}
-			if calls != 1 {
-				t.Fatal("original operation replayed", calls)
+			receipt := operationResponse(t, s, c, "original-activate")
+			if receipt["error"] != "setup_blocked_"+code || calls != 1 || !s.UpdateQuiescent() {
+				t.Fatal("original setup refusal was not terminal or replayed", calls)
 			}
 		})
+	}
+}
+
+func TestUnclassifiedSetupErrorRetainsOriginalUncertainty(t *testing.T) {
+	for _, failure := range []error{
+		errors.New("worker_runtime_unavailable"),
+		&api.SetupBlockedError{Code: "unclassified", Message: "private internal message"},
+	} {
+		s := testServer(t)
+		c := pairClient(t, s)
+		calls := 0
+		s.register(action{Path: "/api/test/activate", Function: func() error {
+			calls++
+			return failure
+		}})
+		body := map[string]any{"id": "unconfirmed-activate", "args": []any{}}
+		for range 2 {
+			w := c.request("/api/test/activate", body)
+			if w.Code != 409 || !strings.Contains(w.Body.String(), "operation_unconfirmed") || strings.Contains(w.Body.String(), "private") {
+				t.Fatal("unclassified setup failure was exposed or settled")
+			}
+		}
+		if calls != 1 || s.UpdateQuiescent() {
+			t.Fatal("an unconfirmed setup operation must remain outstanding and never replay")
+		}
 	}
 }

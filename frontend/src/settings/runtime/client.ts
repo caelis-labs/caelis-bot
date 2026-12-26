@@ -1,10 +1,10 @@
 import {recoverRead} from '../../read-recovery';
 import { backend } from '../../desktop';
-import type { ExecutionSettings, ModelOption, RuntimeSettings, SetupChoice, SetupOverview, SetupRequest, SetupState, Snapshot, WorkExecutionSettings, RuntimeConfiguration, RuntimeMutationResult, RuntimeFlow } from '../../backend/contract';
+import type { BackendMethod, ExecutionSettings, ModelOption, RuntimeSettings, SetupChoice, SetupOverview, SetupRequest, SetupState, Snapshot, WorkExecutionSettings, RuntimeConfiguration, RuntimeMutationResult, RuntimeFlow } from '../../backend/contract';
 import { acceptConnectionProgress, groupLegacyModels, withWorkUsage } from './state';
 import type { ConnectionFlow, RuntimeSettingsClient } from './types';
 
-type Invoke = <T>(method: string, ...args: unknown[]) => Promise<T>;
+type Invoke = <T>(method: BackendMethod, ...args: unknown[]) => Promise<T>;
 const setupRequest = (settings: RuntimeSettings, action: string, fields: Partial<SetupRequest> = {}): SetupRequest => ({ settings, action, provider: '', baseUrl: '', model: '', apiKey: '', ...fields });
 export class ConfigurationError extends Error {
  readonly unknown: boolean;

@@ -39,10 +39,8 @@ func TestWriteFailureDistinguishesFilesystemFromAdmissionDeadline(t *testing.T) 
 		t.Fatal("missing filesystem evidence", got)
 	}
 	path := filepath.Join(t.TempDir(), "blocked.json")
-	gate := make(chan struct{}, 1)
-	gate <- struct{}{}
-	writers.Store(path, gate)
-	defer writers.Delete(path)
+	release := HoldWriterForTest(path)
+	defer release()
 	err := Write(path, map[string]bool{"test": true})
 	got := DescribeFailure(err)
 	if !errors.Is(err, context.DeadlineExceeded) || got.Kind != "deadline" || got.Stage != "queue" {

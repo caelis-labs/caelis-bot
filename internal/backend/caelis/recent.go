@@ -5,14 +5,10 @@ import "github.com/caelis-labs/caelis-bot/internal/backend/api"
 // RecentSnapshot uses the existing event-published snapshot, filtering before
 // cloning. It neither refreshes history nor becomes a second state owner.
 func (s *Session) RecentSnapshot() api.Snapshot {
-	var v api.Snapshot
 	if cached := s.cached.Load(); cached != nil {
-		v = *cached
-	} else {
-		v = s.Snapshot()
+		return cached.RecentView()
 	}
-	v.Items = api.RecentItems(v.Items, v.CurrentTurn)
-	return copyProjection(v)
+	return s.Snapshot().RecentView()
 }
 
 func (s *Session) refreshProjectionLocked() *api.Snapshot {
@@ -49,15 +45,5 @@ func (s *Session) ComposerSnapshot() api.Snapshot {
 	if cached := s.cached.Load(); cached != nil {
 		v = *cached
 	}
-	v.Items = []api.Item{}
-	v.Reviews = []api.Review{}
-	v.InputSources, v.ScheduledSources, v.ReportSources = nil, nil, nil
-	pending := []api.Approval{}
-	for _, a := range v.Approvals {
-		if a.Status != "resolved" {
-			pending = append(pending, api.Approval{Status: a.Status})
-		}
-	}
-	v.Approvals = pending
-	return clone(v)
+	return v.ComposerView()
 }

@@ -20,12 +20,15 @@ import (
 )
 
 func TestUnavailableDeliveryLedgerHasPersistentStatusWithoutRepeatedWarnings(t *testing.T) {
-	for _, broken := range []string{"corrupt", "unreadable"} {
+	for _, broken := range []string{"corrupt", "unreadable", "missing-version", "missing-receipts"} {
 		t.Run(broken, func(t *testing.T) {
 			root := t.TempDir()
 			ledger := filepath.Join(root, "system-deliveries.json")
-			if broken == "corrupt" {
-				if err := os.WriteFile(ledger, []byte("{private-broken-record"), 0600); err != nil {
+			if broken != "unreadable" {
+				data := map[string]string{
+					"corrupt": "{private-broken-record", "missing-version": `{"records":{}}`, "missing-receipts": `{"version":1}`,
+				}
+				if err := os.WriteFile(ledger, []byte(data[broken]), 0600); err != nil {
 					t.Fatal(err)
 				}
 			} else if err := os.Mkdir(ledger, 0700); err != nil {

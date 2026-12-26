@@ -49,6 +49,13 @@ context. Marked-secret, URL and opaque fields may be present in the Runtime
 projection. Do not make up values or option IDs. The host applies Runtime policy
 to every route.
 
+When verification requires the user's browser, direct them to the website
+action in the original task if available. Keep login details on that surface.
+Opening a site or submitting its form leaves the Worker decision pending.
+Ask for any missing authorization in ordinary conversation. Read the same
+request again before choosing an original option. If the website is unavailable
+or submission is uncertain, preserve the original request and check its receipt.
+
 Use the returned receipt directly. `sent` confirms delivery only. `resolved`
 closes the request. Only `resolution` identifies a known decision, which may
 differ from the choice you attempted. Wait for the original Worker result to

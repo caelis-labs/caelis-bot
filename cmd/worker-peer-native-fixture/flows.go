@@ -27,6 +27,7 @@ type fixtureFile struct {
 }
 
 type fixtureRequest struct {
+	review      *fixtureReview   // Only an original host notice or an exact user reply supplies this.
 	Action      string           `json:"action"`
 	Environment string           `json:"environment,omitempty"`
 	Task        string           `json:"task,omitempty"`
@@ -69,8 +70,12 @@ func (s *nativeServer) runTurn(thread, turn string, input []nativeInput, residen
 		return
 	}
 	if resident && !controlled {
-		s.completeTurn(thread, turn, "completed", "Synthetic resident ready. No account or model was used.")
-		return
+		request.review = s.reviewInput(thread, inputText(input))
+		if request.review == nil {
+			s.completeTurn(thread, turn, "completed", "Synthetic resident ready. No account or model was used.")
+			return
+		}
+		request.Task = request.review.task
 	}
 	if resident && (request.Action == "delegate" || request.Action == "send") && len(request.Attachments) == 0 {
 		text := inputText(input)
@@ -173,6 +178,13 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 	if _, err := c.request("fixture-tools-list-"+turn, "tools/list", map[string]any{}); err != nil {
 		return err
 	}
+	if request.review != nil {
+		verify, err := s.reviewApproval(ctx, c, thread, turn, request.review)
+		if !verify || err != nil {
+			return err
+		}
+		// Verify the output independently after both original decisions.
+	}
 	if request.Action == "reconcile" {
 		result, err := c.request("fixture-original-reconcile-"+turn, "tools/call", map[string]any{"name": "tasks", "arguments": map[string]any{"request": map[string]any{"type": "read", "task": request.Task, "requestId": request.Operation}}})
 		if err != nil {
@@ -266,6 +278,9 @@ func (s *nativeServer) residentTurn(parent context.Context, thread, turn string,
 		}
 		s.mu.Lock()
 		s.state.Threads[thread].LastTask = request.Task
+		if request.Action == "delegate" && request.Title == "Synthetic original CSV" {
+			s.state.Threads[thread].reviewTask = request.Task
+		}
 		_ = s.saveLocked()
 		s.mu.Unlock()
 		if !request.Wait {

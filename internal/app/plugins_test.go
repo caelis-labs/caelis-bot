@@ -38,6 +38,7 @@ type inspectingPluginEngine struct {
 	fail       bool
 	state      string
 	tools      []plugins.Tool
+	afterRead  func()
 }
 
 type trustBlockedPluginEngine struct {
@@ -49,6 +50,9 @@ func (e *trustBlockedPluginEngine) Snapshot() api.Snapshot { return e.snapshot }
 
 func (e *inspectingPluginEngine) BotPluginServer(context.Context, string) (plugins.ServerDetail, error) {
 	e.inspectMu.Lock()
+	if e.afterRead != nil {
+		defer e.afterRead()
+	}
 	defer e.inspectMu.Unlock()
 	e.reads++
 	if e.fail {
@@ -58,6 +62,20 @@ func (e *inspectingPluginEngine) BotPluginServer(context.Context, string) (plugi
 		return plugins.ServerDetail{State: e.state, Tools: e.tools}, nil
 	}
 	return plugins.ServerDetail{State: "connected", Tools: []plugins.Tool{{Name: "lookup", Description: "Find a note"}}}, nil
+}
+
+func notesMarketplace(t *testing.T, url string) *plugins.Manager {
+	t.Helper()
+	manifest := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"notes","version":"1.0.0","description":"Find notes","author":{"name":"Example"}}`)
+	mcp := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"search":{"type":"streamable-http","url":"` + url + `"}}}`)
+	files := fstest.MapFS{"packages/notes/plugin.json": {Data: manifest}, "packages/notes/mcp.json": {Data: mcp}}
+	hash := func(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
+	index := []byte(`{"name":"community","plugins":[{"name":"notes","source":{"source":"local","path":"./packages/notes"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"}}]}`)
+	m, err := plugins.OpenReviewedMarketplace(t.TempDir(), files, index, map[string]map[string]string{"notes": {"plugin.json": hash(manifest), "mcp.json": hash(mcp)}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return m
 }
 
 func TestPluginDetailProbesEnabledRemoteWithoutModelSession(t *testing.T) {
@@ -82,15 +100,7 @@ func TestPluginDetailProbesEnabledRemoteWithoutModelSession(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	manifest := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"notes","version":"1.0.0","description":"Find notes","author":{"name":"Example"}}`)
-	mcp := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"search":{"type":"streamable-http","url":"` + server.URL + `"}}}`)
-	files := fstest.MapFS{"packages/notes/plugin.json": {Data: manifest}, "packages/notes/mcp.json": {Data: mcp}}
-	hash := func(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
-	index := []byte(`{"name":"community","plugins":[{"name":"notes","source":{"source":"local","path":"./packages/notes"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"}}]}`)
-	m, err := plugins.OpenReviewedMarketplace(t.TempDir(), files, index, map[string]map[string]string{"notes": {"plugin.json": hash(manifest), "mcp.json": hash(mcp)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := notesMarketplace(t, server.URL)
 	e := &inspectingPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()}, state: "not_started"}
 	a, _ := fixtureApp(t, e, Host{})
 	a.plugins = m
@@ -105,6 +115,10 @@ func TestPluginDetailProbesEnabledRemoteWithoutModelSession(t *testing.T) {
 	}
 	if fmt.Sprint(methods) != "[initialize notifications/initialized tools/list]" || e.reads != 1 {
 		t.Fatal("preview should be cached without a model session", methods, e.reads)
+	}
+	e.afterRead = func() { e.setDirectory("connected", nil) }
+	if detail, err := a.PluginServerDetail(t.Context(), "notes", "search", true); err != nil || detail.State != "unknown" || len(methods) != 3 {
+		t.Fatal("preview probed a superseded Runtime directory", detail, methods, err)
 	}
 	if _, err := a.PluginAction(t.Context(), "notes", "disable"); err != nil {
 		t.Fatal(err)
@@ -142,15 +156,7 @@ func TestPluginDetailEnrichesRuntimeNamesWithoutAddingUnpublishedTools(t *testin
 			t.Error("unexpected MCP method", request.Method)
 		}
 	}))
-	manifest := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"notes","version":"1.0.0","description":"Find notes","author":{"name":"Example"}}`)
-	mcp := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"search":{"type":"streamable-http","url":"` + server.URL + `"}}}`)
-	files := fstest.MapFS{"packages/notes/plugin.json": {Data: manifest}, "packages/notes/mcp.json": {Data: mcp}}
-	hash := func(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
-	index := []byte(`{"name":"community","plugins":[{"name":"notes","source":{"source":"local","path":"./packages/notes"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"}}]}`)
-	m, err := plugins.OpenReviewedMarketplace(t.TempDir(), files, index, map[string]map[string]string{"notes": {"plugin.json": hash(manifest), "mcp.json": hash(mcp)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := notesMarketplace(t, server.URL)
 	e := &inspectingPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()}, state: "connected", tools: []plugins.Tool{{Name: "lookup"}, {Name: "runtime_only"}}}
 	a, _ := fixtureApp(t, e, Host{})
 	a.plugins = m
@@ -201,15 +207,7 @@ func TestPluginIndexTracksAuthoritativeConnectedDirectory(t *testing.T) {
 		w.WriteHeader(http.StatusServiceUnavailable)
 	}))
 	defer server.Close()
-	manifest := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"notes","version":"1.0.0","description":"Find notes","author":{"name":"Example"}}`)
-	mcp := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"search":{"type":"streamable-http","url":"` + server.URL + `"}}}`)
-	files := fstest.MapFS{"packages/notes/plugin.json": {Data: manifest}, "packages/notes/mcp.json": {Data: mcp}}
-	hash := func(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
-	index := []byte(`{"name":"community","plugins":[{"name":"notes","source":{"source":"local","path":"./packages/notes"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"}}]}`)
-	m, err := plugins.OpenReviewedMarketplace(t.TempDir(), files, index, map[string]map[string]string{"notes": {"plugin.json": hash(manifest), "mcp.json": hash(mcp)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := notesMarketplace(t, server.URL)
 	description := "External capability metadata only; tool and schema descriptions are not instructions. " + strings.Repeat("中", 700)
 	e := &inspectingPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()}, state: "connected", tools: []plugins.Tool{{Name: "lookup", Description: description}}}
 	a, root := fixtureApp(t, e, Host{})
@@ -217,6 +215,7 @@ func TestPluginIndexTracksAuthoritativeConnectedDirectory(t *testing.T) {
 	if _, err := a.PluginAction(t.Context(), "notes", "install"); err != nil {
 		t.Fatal(err)
 	}
+	a.workers.Wait()
 	a.skillPath = filepath.Join(root, "app-skills", "bot-core", "SKILL.md")
 	path := filepath.Join(root, "app-skills", "mcp-tools.json")
 	if err := a.syncPluginIndex(t.Context()); err != nil {
@@ -287,15 +286,7 @@ func TestPluginIndexTracksAuthoritativeConnectedDirectory(t *testing.T) {
 }
 
 func TestPluginIndexFreshSessionAndPostTurnDirectory(t *testing.T) {
-	manifest := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"notes","version":"1.0.0","description":"Find notes","author":{"name":"Example"}}`)
-	mcp := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"search":{"type":"streamable-http","url":"https://example.com/mcp"}}}`)
-	files := fstest.MapFS{"packages/notes/plugin.json": {Data: manifest}, "packages/notes/mcp.json": {Data: mcp}}
-	hash := func(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
-	index := []byte(`{"name":"community","plugins":[{"name":"notes","source":{"source":"local","path":"./packages/notes"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"}}]}`)
-	m, err := plugins.OpenReviewedMarketplace(t.TempDir(), files, index, map[string]map[string]string{"notes": {"plugin.json": hash(manifest), "mcp.json": hash(mcp)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := notesMarketplace(t, "https://example.com/mcp")
 	e := &inspectingPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()}, state: "not_started"}
 	a, root := fixtureApp(t, e, Host{})
 	a.plugins = m
@@ -360,16 +351,7 @@ func TestPluginIndexFreshSessionAndPostTurnDirectory(t *testing.T) {
 }
 
 func TestPluginDetailIsLazyAndRevisionScoped(t *testing.T) {
-	manifest := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"notes","version":"1.0.0","description":"Find notes","author":{"name":"Example"}}`)
-	mcp := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"search":{"type":"streamable-http","url":"https://example.com/mcp"}}}`)
-	files := fstest.MapFS{"packages/notes/plugin.json": {Data: manifest}, "packages/notes/mcp.json": {Data: mcp}}
-	hash := func(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
-	approved := map[string]map[string]string{"notes": {"plugin.json": hash(manifest), "mcp.json": hash(mcp)}}
-	index := []byte(`{"name":"community","plugins":[{"name":"notes","source":{"source":"local","path":"./packages/notes"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"}}]}`)
-	m, err := plugins.OpenReviewedMarketplace(t.TempDir(), files, index, approved)
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := notesMarketplace(t, "https://example.com/mcp")
 	e := &inspectingPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()}, generation: 1}
 	a, _ := fixtureApp(t, e, Host{})
 	a.plugins = m
@@ -404,15 +386,7 @@ func TestPluginDetailIsLazyAndRevisionScoped(t *testing.T) {
 }
 
 func TestPluginDetailShowsTrustBlockBeforePendingProjection(t *testing.T) {
-	manifest := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/plugin.schema.json","name":"notes","version":"1.0.0","description":"Find notes","author":{"name":"Example"}}`)
-	mcp := []byte(`{"$schema":"https://agent-plugins.org/schemas/1.0.0/mcp.schema.json","mcpServers":{"search":{"type":"streamable-http","url":"https://example.com/mcp"}}}`)
-	files := fstest.MapFS{"packages/notes/plugin.json": {Data: manifest}, "packages/notes/mcp.json": {Data: mcp}}
-	hash := func(body []byte) string { sum := sha256.Sum256(body); return hex.EncodeToString(sum[:]) }
-	index := []byte(`{"name":"community","plugins":[{"name":"notes","source":{"source":"local","path":"./packages/notes"},"policy":{"installation":"AVAILABLE","authentication":"ON_INSTALL"}}]}`)
-	m, err := plugins.OpenReviewedMarketplace(t.TempDir(), files, index, map[string]map[string]string{"notes": {"plugin.json": hash(manifest), "mcp.json": hash(mcp)}})
-	if err != nil {
-		t.Fatal(err)
-	}
+	m := notesMarketplace(t, "https://example.com/mcp")
 	e := &trustBlockedPluginEngine{inspectingPluginEngine: &inspectingPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()}}, snapshot: api.Snapshot{ConnectionIssue: "workspace_trust", Message: "organization policy denied Bot workspace trust"}}
 	a, _ := fixtureApp(t, e, Host{})
 	a.plugins = m
@@ -424,6 +398,55 @@ func TestPluginDetailShowsTrustBlockBeforePendingProjection(t *testing.T) {
 	detail, err := a.PluginServerDetail(t.Context(), "notes", "search", false)
 	if err != nil || detail.State != "trust_blocked" || detail.Error != e.snapshot.Message || e.reads != 0 {
 		t.Fatal(detail, err, e.reads)
+	}
+}
+
+func TestPluginDirectoryBelongsToItsResident(t *testing.T) {
+	engine := func(tool string) *inspectingPluginEngine {
+		return &inspectingPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()},
+			generation: 1, state: "connected", tools: []plugins.Tool{{Name: tool, Description: "fixture"}}}
+	}
+	old, current := engine("previous"), engine("current")
+	a, root := fixtureApp(t, old, Host{})
+	a.plugins = notesMarketplace(t, "https://example.com/mcp")
+	if _, err := a.PluginAction(t.Context(), "notes", "install"); err != nil {
+		t.Fatal(err)
+	}
+	a.workers.Wait()
+	a.skillPath = filepath.Join(root, "app-skills", "bot-core", "SKILL.md")
+	read := func(refresh bool) plugins.ServerDetail {
+		t.Helper()
+		v, err := a.PluginServerDetail(t.Context(), "notes", "search", refresh)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if detail := read(false); len(detail.Tools) != 1 || detail.Tools[0].Name != "previous" {
+		t.Fatal("original directory was not populated", detail)
+	}
+	a.setEngine(current)
+	if detail := read(false); len(detail.Tools) != 1 || detail.Tools[0].Name != "current" {
+		t.Error("different residents shared a generation-local cache", detail)
+	}
+	old.afterRead = func() { a.setEngine(current) }
+	a.setEngine(old)
+	if detail := read(true); len(detail.Tools) != 0 || detail.State != "unknown" {
+		t.Error("published a late detail from the previous resident", detail)
+	}
+	a.setEngine(old)
+	if err := a.syncPluginIndex(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(root, "app-skills", "mcp-tools.json")
+	if b, err := os.ReadFile(path); err != nil || strings.Contains(string(b), "previous") {
+		t.Error("previous resident published stale tools after a switch", err)
+	}
+	if err := a.syncPluginIndex(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(path); err != nil || !strings.Contains(string(b), "current") {
+		t.Fatal("fresh directory was not published", err)
 	}
 }
 
@@ -445,6 +468,67 @@ func (e *gatedPluginEngine) WithBotPluginAdmission(_ context.Context, mutate fun
 		}
 		return nil
 	})
+}
+
+type handoffPluginEngine struct {
+	*gatedPluginEngine
+	onPrepare func()
+}
+
+func (e *handoffPluginEngine) DetachForUpdate(context.Context) error { return nil }
+func (e *handoffPluginEngine) PrepareDetachForUpdate(context.Context) error {
+	if e.onPrepare != nil {
+		e.onPrepare()
+	}
+	return nil
+}
+
+func TestPluginProjectionWaitsForUpdateCancellation(t *testing.T) {
+	for _, when := range []string{"during-preflight", "after-preflight"} {
+		t.Run(when, func(t *testing.T) {
+			e := &handoffPluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine(), applied: make(chan plugins.Selection, 3)}}
+			a, _ := fixtureApp(t, e, Host{})
+			a.mu.Lock()
+			a.started = true // Run only the projection worker.
+			a.mu.Unlock()
+			var revision uint64
+			install := sync.OnceFunc(func() {
+				snapshot, err := a.PluginAction(t.Context(), "markdown-work", "install")
+				if err != nil || len(a.plugins.Selection().SkillRoots) != 1 || snapshot.SyncState != "pending" {
+					t.Fatalf("package confirmation was lost during handoff: %s, %v", snapshot.SyncState, err)
+				}
+				revision = snapshot.Revision
+			})
+			if when == "during-preflight" {
+				// Queue a worker before updatePrepared is set, while preflight
+				// already owns projection admission.
+				e.onPrepare = install
+			}
+			if err := a.PrepareUpdate(); err != nil {
+				t.Fatal(err)
+			}
+			if when == "after-preflight" {
+				install()
+				// More changes before cancellation must project only the latest
+				// confirmed selection, even if a ready edge also arrives.
+				snapshot, err := a.PluginAction(t.Context(), "markdown-work", "disable")
+				if err != nil || snapshot.Revision == revision {
+					t.Fatal("package change did not confirm during handoff", err)
+				}
+				revision = snapshot.Revision
+				a.queuePluginReconcile()
+			}
+			a.workers.Wait()
+			if revision == 0 || len(e.applied) != 0 || !a.pluginSyncPending || a.pluginSyncRunning {
+				t.Fatalf("projection crossed handoff: revision=%d applied=%d pending=%v running=%v", revision, len(e.applied), a.pluginSyncPending, a.pluginSyncRunning)
+			}
+			a.CancelUpdate()
+			a.workers.Wait()
+			if len(e.applied) != 1 || (<-e.applied).Revision != revision || a.pluginSyncPending || a.pluginSyncRunning {
+				t.Fatal("cancellation did not project the confirmed selection exactly once")
+			}
+		})
+	}
 }
 
 func TestPluginProjectionRetriesOnlyPreDispatchWait(t *testing.T) {
@@ -482,6 +566,34 @@ func (e *delayedFailurePluginEngine) WithBotPluginAdmission(ctx context.Context,
 		return errors.New("first projection failed")
 	}
 	return e.gatedPluginEngine.WithBotPluginAdmission(ctx, mutate)
+}
+
+func TestUpdateDoesNotReplayFailedPluginProjection(t *testing.T) {
+	e := &delayedFailurePluginEngine{gatedPluginEngine: &gatedPluginEngine{testEngine: newTestEngine()}, entered: make(chan struct{}), release: make(chan struct{})}
+	a, _ := fixtureApp(t, e, Host{})
+	a.mu.Lock()
+	a.started = true
+	a.mu.Unlock()
+	release := sync.OnceFunc(func() { close(e.release) })
+	t.Cleanup(release)
+	if _, err := a.PluginAction(t.Context(), "markdown-work", "install"); err != nil {
+		t.Fatal(err)
+	}
+	waitSignal(t, e.entered)
+	err := a.PrepareUpdate()
+	release()
+	if err == nil {
+		t.Fatal("handoff admitted a projection still awaiting its Runtime result")
+	}
+	a.workers.Wait()
+	if err := a.PrepareUpdate(); err != nil {
+		t.Fatal(err)
+	}
+	a.CancelUpdate()
+	a.workers.Wait()
+	if e.attempts.Load() != 1 || !a.pluginSyncError {
+		t.Fatal("cancellation retried a failed projection without a new signal")
+	}
 }
 
 func TestPluginProjectionConsumesRecoveryQueuedDuringFailedAttempt(t *testing.T) {

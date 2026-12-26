@@ -233,19 +233,21 @@ func (s *Service) MachineMutation(id string) api.MachineMutationResult {
 		if localstate.SyncParent(s.registry) != nil {
 			return unknown
 		}
+		recovering := s.loadErr != nil && s.loadErr.Error() == "machine_save_unknown"
 		if receipt.CleanupPending {
+			// Cleanup can publish a newer receipt. Adopt the checked snapshot
+			// before it runs and never restore the pending version afterwards.
 			before := s.state
 			s.state = value
 			if p, exists := before.Profiles[receipt.Machine.ID]; exists {
 				s.forgetDeletedRuntimeLocked(p)
 			}
 			receipt = s.finishDeletionLocked(receipt)
+		} else if recovering {
+			s.state = value
 		}
 		s.mutations[id] = receipt
-		if s.loadErr != nil && s.loadErr.Error() == "machine_save_unknown" {
-			if !receipt.CleanupPending {
-				s.state, _ = s.readMutationRegistryLocked()
-			}
+		if recovering {
 			s.loadErr = nil
 		}
 		return receipt
@@ -297,29 +299,20 @@ func (s *Service) persistMutationReceiptLocked(r api.MachineMutationResult) erro
 	return nil
 }
 func (s *Service) readMutationRegistryLocked() (disk, error) {
-	b, err := os.ReadFile(s.registry)
+	b, err := localstate.ReadAfterWrites(s.registry)
 	legacy := os.IsNotExist(err) && s.legacyUnpublished
 	if legacy {
-		b, err = os.ReadFile(filepath.Join(s.root, "machines.json"))
+		b, err = localstate.ReadAfterWrites(filepath.Join(s.root, "machines.json"))
 	}
-	var value disk
 	if err != nil {
-		return value, err
+		return disk{}, err
 	}
-	if json.Unmarshal(b, &value) != nil || (!legacy && value.Version != 2) || (legacy && value.Version != 1) || value.ProfileID != s.state.ProfileID || value.Profiles == nil || value.Routes == nil || value.Runtimes == nil {
-		return value, errors.New("machine_store_invalid")
+	value, err := decodeRegistry(b)
+	if err != nil || (!legacy && value.Version != 2) || (legacy && value.Version != 1) || value.ProfileID != s.state.ProfileID {
+		return disk{}, errors.New("machine_store_invalid")
 	}
 	if legacy {
 		value = migratedLegacy(value)
-	}
-	if value.Mutations == nil {
-		value.Mutations = map[string]api.MachineMutationResult{}
-	}
-	if value.Reservations == nil {
-		value.Reservations = map[string]bool{}
-	}
-	if value.ReservationKeys == nil {
-		value.ReservationKeys = map[string]string{}
 	}
 	return value, nil
 }

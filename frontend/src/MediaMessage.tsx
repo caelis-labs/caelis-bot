@@ -1,7 +1,7 @@
 import {createContext,useContext,useEffect,useRef,useState,type CSSProperties} from 'react';
 import {createPortal} from 'react-dom';
 import {backend,desktop} from './desktop';
-import type {MediaImage,MediaPresentation} from './backend/contract';
+import type {DesktopMethod,MediaImage,MediaPresentation} from './backend/contract';
 import {useI18n} from './i18n';
 import {XIcon} from './SettingsIcons';
 import {AttachmentPreview} from './AttachmentPreview';
@@ -100,7 +100,7 @@ export function MessageImage({value,label=value.name,caption,inline=false,attach
    }
   }catch{reportFailure(t('chat.screenCopyFailed'));}
  };
- const fileAction=(method:string)=>void desktop(method,value.id).catch(()=>reportFailure(t('chat.artifactUnavailable')));
+ const fileAction=(method:DesktopMethod)=>void desktop(method,value.id).catch(()=>reportFailure(t('chat.artifactUnavailable')));
  const save=async()=>{
   if(!web)return fileAction(source==='screen'?'SaveScreenImageAs':'SaveChatImageAs');
   try{

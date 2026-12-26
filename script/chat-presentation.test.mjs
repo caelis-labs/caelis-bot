@@ -2,9 +2,23 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { activeReplyID, canSubmit, chatActivity, composerAction, incompleteAssistant, liveReplyIDs, settledChatWaitingTurn, shouldCloseHistoryOnKey, withOutgoing } from '../frontend/src/chat-presentation.ts';
 import { ConversationOrder } from '../frontend/src/chat-observation.ts';
+import { bubblePresentation, reduceBubbleNotice } from '../frontend/src/bubble-notice.ts';
 
 const running = { connection:'ready', phase:'working', currentTurn:'current',
  canInterrupt:true, canSend:false, canSteer:true, items:[], approvals:[], reviews:[] };
+
+test('only the visible pending bubble can target its original Worker',()=>{
+ const show=(id,taskId)=>({type:'show',notice:{id,taskId,message:'Waiting for confirmation',pending:true}});
+ const target=(notice,attention=false)=>bubblePresentation('Reply',true,attention,notice).taskId;
+ const first=reduceBubbleNotice(null,show(1,'original'));
+ assert.equal(target(first),'original');
+ assert.equal(target(first,true),undefined);
+ const second=reduceBubbleNotice(first,show(2,'next'));
+ assert.equal(target(reduceBubbleNotice(second,{type:'dismiss',id:1})),'next');
+ assert.equal(target(reduceBubbleNotice(second,{type:'clearPending'})),undefined);
+ assert.equal(target({...second,pending:false}),undefined);
+ for(const invalid of [undefined,null,17,'','   '])assert.equal(target(reduceBubbleNotice(second,show(3,invalid))),undefined);
+});
 
 test('Main Chat yields while streaming, resumes after progress, and retires only when the turn ends', () => {
  const order = new ConversationOrder();

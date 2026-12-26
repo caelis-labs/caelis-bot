@@ -112,7 +112,7 @@ func Run(assets fs.FS) error {
 		Name: appName, Description: "A quiet desktop companion",
 		Icon:                        appIcon,
 		Assets:                      application.AssetOptions{Handler: assetHandler},
-		Services:                    []application.Service{application.NewService(s), application.NewService(back)},
+		Services:                    rendererServices(s, back),
 		Mac:                         application.MacOptions{ActivationPolicy: application.ActivationPolicyAccessory, ApplicationShouldTerminateAfterLastWindowClosed: false},
 		DisableDefaultSignalHandler: true,
 		ShouldQuit: func() bool {

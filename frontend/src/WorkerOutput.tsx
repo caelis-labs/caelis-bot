@@ -1,6 +1,7 @@
 import {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import type {TaskConversation, WorkerTaskChanges, WorkerTaskObservation} from './backend/contract';
 import {backendRead} from './desktop';
+import {createWorkerObservationReader} from './worker-observation';
 import {createWorkerOutputReader,type WorkerObservation} from './worker-output-read';
 import {connectWorkerHistory,isEarlierWorkerHistoryAvailable,prependWorkerHistory,readWorkerHistoryPage,updateWorkerHistory,workerHistoryPageKey,type WorkerHistoryPages} from './worker-history-pages';
 import {questionExpiredInQueue} from './interaction-queue';
@@ -72,30 +73,10 @@ export function useWorkerOutput(id:string,active:boolean,
    if(!wantedEarlier)wantedEarlier={before:pages.before,beforeCommit};
    return readEarlier();
   };
-  let rows=new Map<string,WorkerTaskObservation['items'][number]>();
-  let checkpoint:Record<string,string>={};
-  let incremental=true;
   const reader=createWorkerOutputReader({id,stableReads,
-   readObservation:async()=>{
-    if(!incremental)return readObservation(id,signal);
-    const changes=await backendRead<WorkerTaskChanges>(signal,'WorkerTaskUpdates',id,checkpoint);
-    if(!changes?.observation){
-     incremental=false;
-     return readObservation(id,signal);
-    }
-    // Never let a reply from a different task seed the next checkpoint.
-    if(changes.observation.task?.id!==id)throw new Error('worker_observation_identity_changed');
-    const updated=new Map(changes.observation.items.map(item=>[item.id,item]));
-    const items=changes.rows.map(({id})=>updated.get(id)??rows.get(id));
-    if(items.some(item=>!item)){
-     rows.clear();checkpoint={};
-     return readObservation(id,signal);
-    }
-    const original=items as WorkerTaskObservation['items'];
-    rows=new Map(original.map(item=>[item.id,item]));
-    checkpoint=Object.fromEntries(changes.rows.map(({id,revision})=>[id,revision]));
-    return {...changes.observation,items:original};
-   },
+   readObservation:createWorkerObservationReader(id,
+    known=>backendRead<WorkerTaskChanges>(signal,'WorkerTaskUpdates',id,known),
+    ()=>readObservation(id,signal)),
    readHistory:async()=>{
     const next=await readPage('');
     bridge=await connectWorkerHistory(pages?.latest,next,readPage);

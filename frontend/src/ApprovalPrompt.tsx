@@ -5,6 +5,7 @@ import {XIcon} from '@phosphor-icons/react/dist/csr/X';
 import type {Approval,Decision} from './backend/contract';
 import {useI18n} from './i18n';
 import {backend} from './desktop';
+import {openApprovalWebsite} from './ApprovalPage';
 import {SetupButton} from './SetupLoading';
 import {decisionNotDispatched,approvalChoice,approvalOperation,approvalResult,approvalText,choiceStyle} from './approval-presentation';
 
@@ -18,7 +19,7 @@ function decisionKeys(event:KeyboardEvent<HTMLElement>) {
  buttons[next].focus();
 }
 
-export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, disabled }: { value: Approval; refresh: () => void; onOpenPage?:(id:string)=>void; onDismissNotice?:()=>void; disabled?:boolean }) {
+export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, disabled }: { value: Approval; refresh: () => void; onOpenPage:(id:string)=>void; onDismissNotice?:()=>void; disabled?:boolean }) {
   const {t,locale} = useI18n();
   const {title,text,location,directory,description}=approvalOperation(value,locale);
   const notice=['chat.caelisApproval','chat.workerApproval'].includes(value.noticeKey)?'':approvalText(locale,value.noticeKey,'');
@@ -77,10 +78,7 @@ export function ApprovalPrompt({ value, refresh, onOpenPage, onDismissNotice, di
       <pre tabIndex={0}>{section.text}</pre>
      </div>)}
     </details>}
-    {value.status==='pending' && value.url && <button className="text-action" disabled={!enabled} onClick={() => void backend('OpenApprovalURL',value.id).catch(cause => {
-     if(!String(cause).includes('remote_native_url_not_reachable')){setError(t('chat.urlPageUnavailable'));return;}
-     if(onOpenPage)onOpenPage(value.id);else window.dispatchEvent(new CustomEvent('approval-page-open',{detail:value.id}));
-    })}>{t('chat.approvalOpenUrl')}</button>}
+    {value.status==='pending' && value.url && <button className="text-action" disabled={!enabled} onClick={() => void openApprovalWebsite(value.id,onOpenPage).catch(()=>setError(t('chat.urlPageUnavailable')))}>{t('chat.approvalOpenUrl')}</button>}
     {value.status==='pending' && (value.questions ?? []).map(q => {
       const options = q.options?.length?q.options:q.type==='boolean'?[{id:'true',label:t('chat.yes')},{id:'false',label:t('chat.no')}]:[];
       const current = Object.hasOwn(answers,q.id)?answers[q.id]:[];

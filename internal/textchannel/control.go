@@ -85,8 +85,9 @@ type document struct {
 	AsyncReceipts              map[string]asyncQuestion `json:"asyncReceipts,omitempty"` // minimal uncertain input evidence, never actionable
 	AsyncClosed                map[string]asyncQuestion `json:"asyncClosed,omitempty"`   // retained generations, independent of recycled numbers and display identity
 	AsyncRetired               map[string]bool          `json:"asyncRetired,omitempty"`  // display retirement is independent of unknown answer receipts
-	PresentedApprovals         map[string]string        `json:"presentedApprovals,omitempty"`
-	AsyncActive                map[string]string        `json:"asyncActive,omitempty"` // item ID -> exact question fingerprint
+	// Read and round-trip pre-upgrade notification preferences. They carry no authority.
+	PresentedApprovals map[string]string `json:"presentedApprovals,omitempty"`
+	AsyncActive        map[string]string `json:"asyncActive,omitempty"` // item ID -> exact question fingerprint
 }
 type Store struct {
 	lastSaveError          error // transient diagnostic; never a business-state receipt
@@ -130,15 +131,17 @@ func openWithWriters(root string, decide func(context.Context, api.Decision) err
 		decide:         decide,
 		secretAnswers:  map[string]map[string][]string{},
 	}
-	s.state = document{AsyncRetired: map[string]bool{}, AsyncClosed: map[string]asyncQuestion{}, Version: 1, Origins: map[string]Origin{}, Prompts: map[string]prompt{}, Claims: map[string]claim{}, Answers: map[string]map[string][]string{}, Replies: map[string]string{}, ReplyTimes: map[string]int64{}, Cards: map[string]cardBinding{}, SecretShortIDs: map[string]bool{}, AsyncQuestions: map[string]asyncQuestion{}, AsyncActive: map[string]string{}}
 	b, err := localstate.ReadAfterWrites(s.path)
-	if errors.Is(err, os.ErrNotExist) {
-		return s, nil
-	}
-	if err != nil {
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		s.state = document{
+			Version: 1, Origins: map[string]Origin{}, Prompts: map[string]prompt{},
+			Claims: map[string]claim{}, Replies: map[string]string{},
+		}
+	case err != nil:
 		return nil, err
-	}
-	if json.Unmarshal(b, &s.state) != nil || s.state.Version != 1 || s.state.Origins == nil || s.state.Prompts == nil || s.state.Claims == nil || s.state.Replies == nil {
+	case json.Unmarshal(b, &s.state) != nil || s.state.Version != 1 || s.state.Origins == nil ||
+		s.state.Prompts == nil || s.state.Claims == nil || s.state.Replies == nil:
 		return nil, errors.New("text channel control state unavailable")
 	}
 	if s.state.Answers == nil {
@@ -716,34 +719,6 @@ func approvalIntro(a api.Approval) []string {
 	return lines
 }
 
-// Presenting a native card changes notification visibility only. Bind it to
-// the exact request so a recycled ID cannot inherit a prior presentation.
-func (s *Store) PresentWorkerApproval(a api.Approval) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	fingerprint := catalogFingerprint(a)
-	if s.state.PresentedApprovals[a.ID] == fingerprint {
-		return nil
-	}
-	previous := s.state.PresentedApprovals
-	s.state.PresentedApprovals = maps.Clone(previous)
-	if previous == nil {
-		s.state.PresentedApprovals = make(map[string]string)
-	}
-	s.state.PresentedApprovals[a.ID] = fingerprint
-	if err := s.save(); err != nil {
-		s.state.PresentedApprovals = previous
-		return err
-	}
-	return nil
-}
-
-func (s *Store) PresentedApproval(a api.Approval) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.state.PresentedApprovals[a.ID] == catalogFingerprint(a)
-}
-
 func catalogFingerprint(a api.Approval) string {
 	a.Status, a.Resolution, a.TitleKey, a.NoticeKey = "", nil, "", ""
 	b, _ := json.Marshal(a)
@@ -1245,6 +1220,12 @@ func (s *Store) Handle(ctx context.Context, in Inbound, snapshot api.Snapshot) s
 		decision.Choice = p.Options[n-1].ID
 	}
 	s.mu.Lock()
+	// A concurrent delivery may have passed the first replay check before
+	// another caller recorded a refusal and released this approval.
+	if previous, ok := s.replayReplyLocked(key); ok {
+		s.mu.Unlock()
+		return previous
+	}
 	if prior = s.state.Claims[p.NativeID]; prior.State != "" {
 		s.mu.Unlock()
 		return s.reply(key, prior.Feedback)
@@ -1299,18 +1280,10 @@ func (s *Store) Handle(ctx context.Context, in Inbound, snapshot api.Snapshot) s
 	}
 	s.mu.Unlock()
 	err := s.decide(ctx, decision)
-	var validation api.DecisionValidationError
-	if errors.As(err, &validation) {
-		s.mu.Lock()
-		old := s.state.Claims[p.NativeID]
-		delete(s.state.Claims, p.NativeID) // adapter guarantees no native write
-		if saveErr := s.save(); saveErr != nil {
-			s.state.Claims[p.NativeID] = old
-			s.mu.Unlock()
-			return s.reply(key, "Runtime 未接受这些字段，但本地状态未能更新；请先核对原请求。")
-		}
-		s.mu.Unlock()
-		return s.reply(key, "Runtime 未接受这些字段："+validation.Message+"。原请求仍待处理，可修改回答后重试。")
+	_, rejected := errors.AsType[api.DecisionValidationError](err)
+	refusal, _ := errors.AsType[*api.DecisionValidationError](err)
+	if rejected || refusal != nil {
+		return s.rejectDecision(key, p.NativeID)
 	}
 	feedback := "决定已提交，等待 Runtime 确认。"
 	state := "submitted"
@@ -1325,6 +1298,29 @@ func (s *Store) Handle(ctx context.Context, in Inbound, snapshot api.Snapshot) s
 	_ = s.save()
 	s.mu.Unlock()
 	return s.reply(key, feedback)
+}
+
+// A typed refusal only proves this attempt was not sent. The request may
+// have settled elsewhere. Save the input receipt and release its claim in
+// one checkpoint so a restart cannot make the old command actionable again.
+func (s *Store) rejectDecision(key, nativeID string) string {
+	body := "本次决定未提交。请核对最新请求，若仍需处理，可修改回答后重试。"
+	s.mu.Lock()
+	old := s.state.Claims[nativeID]
+	if old.State == "resolved" {
+		s.mu.Unlock()
+		return s.reply(key, old.Feedback)
+	}
+	delete(s.state.Claims, nativeID)
+	seenAt := s.recordReplyLocked(key, body)
+	if err := s.save(); err != nil {
+		s.state.Claims[nativeID] = old
+		body = "本次决定未提交。记录暂时无法保存，请先核对原请求。"
+		s.recordReplyLocked(key, body)
+	}
+	observer := s.onNotice
+	s.mu.Unlock()
+	return notifyReply(observer, key, body, seenAt)
 }
 
 func parseAnswer(p prompt, tail string) ([]string, string) {
@@ -1512,6 +1508,10 @@ func (s *Store) replyForAdmission(key, body string, admission *pendingAnswerAdmi
 	}
 	observer := s.onNotice
 	s.mu.Unlock()
+	return notifyReply(observer, key, body, seenAt)
+}
+
+func notifyReply(observer func(Notice), key, body string, seenAt int64) string {
 	if observer != nil && !strings.HasPrefix(key, "bot\x00resident\x00") && !routineAcknowledgement(body) {
 		observer(noticeFor(key, body, seenAt))
 	}

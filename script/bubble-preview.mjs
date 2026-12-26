@@ -993,7 +993,15 @@ export const Call={ByName:async(name,...args)=>{
  if(method==='HistoryVisible')return true;
  if(window.fixtureMediaActions&&['CloseHistory','OpenArtifact','ShowArtifactPreview','OpenMessageLink','CopyChatImage','RevealChatImage','CopyChatImagePath','SaveChatImageAs','SaveArtifactAs'].includes(method)){window.fixtureMediaActions.push([method,...args]);return;}
  if(method==='CopyText'){window.fixtureCopiedText=args[0];return;}
- if(window.fixtureBubbleCalls&&['OpenHistory','OpenMessageLink','DismissPreview','Interrupt'].includes(method))window.fixtureBubbleCalls.push(method);
+ if(window.fixtureBubbleCalls){
+  if(method==='OpenWorkerTask'){
+   window.fixtureBubbleCalls.push([method,...args]);
+   if(window.fixtureWorkerUnavailable==='delayed')return new Promise((_,reject)=>{window.fixtureRejectWorker=()=>reject(Error('fixture task expired'));});
+   if(window.fixtureWorkerUnavailable)throw Error('fixture task unavailable');
+   return;
+  }
+  if(['OpenHistory','OpenMessageLink','DismissPreview','Interrupt','ToggleTaskDock','ToggleWorkerTask','OpenTaskTerminal','OpenWorkerTerminal'].includes(method))window.fixtureBubbleCalls.push(method);
+ }
  if(method==='Interrupt')window.fixtureSet('stop');
  if(method==='DismissPreview')snapshot.previewDismissed=true;
  if(window.fixtureWorkerDrawer){

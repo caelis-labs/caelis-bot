@@ -218,6 +218,15 @@ func (e *routingEngine) WorkTerminal(context.Context, string) (api.TerminalTarge
 
 func routingApp(t *testing.T) (*Application, map[string]*routingEngine) {
 	t.Helper()
+	a, engines := newRoutingApp(t)
+	if err := a.Start(); err != nil {
+		t.Fatal(err)
+	}
+	return a, engines
+}
+
+func newRoutingApp(t *testing.T) (*Application, map[string]*routingEngine) {
+	t.Helper()
 	root := t.TempDir()
 	if err := backend.SaveActiveRuntimeSettings(root, api.RuntimeSettings{Runtime: "codex"}); err != nil {
 		t.Fatal(err)
@@ -240,9 +249,6 @@ func routingApp(t *testing.T) (*Application, map[string]*routingEngine) {
 	for _, id := range api.WorkerHarnesses {
 		models, _ := newRoutingEngine(id, providerConfig{}).Models(t.Context())
 		seedCatalog(t, a.setup, id, models)
-	}
-	if err := a.Start(); err != nil {
-		t.Fatal(err)
 	}
 	return a, engines
 }
@@ -413,6 +419,10 @@ func TestRuntimeRouteConcurrentWorkerChoiceDoesNotCancelChatChoice(t *testing.T)
 	change := make(chan error, 1)
 	go func() { change <- chat("caelis") }()
 	waitSignal(t, entered)
+	if err := a.PrepareUpdate(); err == nil {
+		a.CancelUpdate()
+		t.Fatal("update passed a pending native connection")
+	}
 	workDone := make(chan error, 1)
 	go func() {
 		workDone <- a.Backend.SaveSelectedModel(t.Context(), "work", "codex", api.WorkExecutionSettings{Model: "codex-work"})

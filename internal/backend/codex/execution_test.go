@@ -200,10 +200,14 @@ func TestComposerSnapshotIsIsolatedAndExcludesTranscript(t *testing.T) {
 	s := NewSession(SessionOptions{StateFile: t.TempDir() + "/binding"})
 	s.state.Items = []api.Item{{Text: strings.Repeat("synthetic", 100000)}}
 	s.state.References = []api.Reference{{ID: "one", Name: "reference"}}
-	s.state.Approvals = []api.Approval{{Status: "pending", Action: "private command"}, {Status: "resolved"}}
+	s.state.Approvals = []api.Approval{
+		{Status: "pending", Action: "private command"},
+		{Status: "pending", Owner: "task", Action: "private Worker command"},
+		{Status: "resolved"},
+	}
 	s.state.CanSend = false
 	v := s.ComposerSnapshot()
-	if len(v.Items) != 0 || len(v.Approvals) != 1 || v.Approvals[0].Action != "" || v.CanSend {
+	if len(v.Items) != 0 || len(v.Approvals) != 1 || v.Approvals[0].Status != "pending" || v.Approvals[0].Action != "" || v.CanSend {
 		t.Fatal("quick projection leaked transcript/authority")
 	}
 	v.References[0].Name = "changed"

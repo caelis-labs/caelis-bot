@@ -1128,7 +1128,7 @@ func TestAGYV1WorkerSteerPermissionAndElicitationBoundaries(t *testing.T) {
 
 				// Trigger permission or elicitation; steering MUST immediately close.
 				releaseReceipt(t, workspace, "p1.ask", "go")
-				var card api.Approval
+				var card api.WorkerApprovalStatus
 				waitFor(t, e, func(api.Snapshot) bool {
 					obs, _ := service.WorkerTaskObservation(t.Context(), taskID)
 					if len(obs.Approvals) == 1 && obs.Approvals[0].Status == "pending" && !obs.Task.CanPromptWhileActive && !obs.CanContinue {
