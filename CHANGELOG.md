@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.39.4](https://github.com/caelis-labs/caelis-bot/compare/v0.39.3...v0.39.4) (2026-12-26)
+
+
+### Bug Fixes
+
+* **web:** keep settings responsive and bound appearance previews ([#672](https://github.com/caelis-labs/caelis-bot/issues/672)) ([14d3e7a](https://github.com/caelis-labs/caelis-bot/commit/14d3e7af573174757b511f00388a55d1d58f8c6d))
+
 ## [0.39.3](https://github.com/caelis-labs/caelis-bot/compare/v0.39.2...v0.39.3) (2026-12-26)
 
 
