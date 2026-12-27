@@ -24,9 +24,11 @@ when fitting the asymmetric bow. The hidden clip pad anchors it against the hair
   Rows follow the average length of the flared panels. Each embroidered berry
   takes positions, normals and weights from the same four neighboring skirt
   vertices, including over the folds.
-- The knit gathers behind a burgundy welt. Each ribbed cuff follows the
-  forearm axis, rolls back over the lip and narrows into a recessed lining.
-  The shadow inside the sleeve leaves the wrist readable as the palm turns.
+- The knit gathers behind a burgundy welt. Slice each fitted wrist 17 mm
+  behind the joint to find its offset and half widths. The ribbing tapers
+  from the circular gather to this oval, then folds 24 mm into the sleeve.
+  The lining meets the wrist below the lip. Only the cuff follows forearm
+  twist so that the large cables hold their shape when the palm turns.
   Fine stitches stay quieter than the broad cable pattern at desktop size.
 - The rolled shearling and sock blend
   between foot and lower leg near the ankle. The returning edge of each sock
@@ -114,6 +116,8 @@ node script/asset-pack.mjs verify
   triangles from the covered wrist to the fingertips and checks for
   intersections between triangles that share no vertex. Inspect the
   density of the palm silhouette at wave frame 31 and celebration frame 25.
+  Look up into the raised cuff at 67° in `ask` frame 44 and `plane_play`
+  frame 60. Check for an open rolled lip and a narrow recessed shadow.
 - In `wake-work` and `work-turn`, inspect the right fingertips and the
   top of the cuff under the moving jaw. The shared test samples skinned
   vertices with view morphs for each installed Caelis outfit. The relaxed

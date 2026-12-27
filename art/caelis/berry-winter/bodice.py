@@ -4,7 +4,7 @@ from math import atan2, cos, exp, pi, sin, tau
 from mathutils import Vector as V
 from mathutils.bvhtree import BVHTree
 
-from atelier import bead, brass, cord, cream, grid, knit, plaid, purl, recut, rig, sole, suede, unwrap, velvet, wine, wool
+from atelier import bead, brass, cord, cream, grid, knit, plaid, purl, recut, rig, scene, suede, unwrap, velvet, wine, wool
 from ribbon import bow
 
 
@@ -16,35 +16,77 @@ def taper(vertices, wrist, axis, setback, radius, ribs=0.):
         v.co = wrist - axis*setback + radial.normalized()*(radius + ribs*cos(i*pi))
 
 
+def wrist_section(wrist, axis, up, front):
+    """Return the center and half widths where the folded hem surrounds the skin."""
+    body = scene.objects["Caelis / continuous fitted body"].data
+    # The wrist turns off center as the fingers roll towards the palm.
+    depth = .017
+    section = []
+    for edge in body.edges:
+        a, b = (body.vertices[j].co - wrist for j in edge.vertices)
+        if a.length_squared > .09**2 or b.length_squared > .09**2:
+            continue
+        da, db = a.dot(axis) + depth, b.dot(axis) + depth
+        if (da < 0) != (db < 0):
+            p = a.lerp(b, da/(da-db))
+            section.append(V((p.dot(up), p.dot(front))))
+    assert len(section) >= 16
+    low = V([min(p[i] for p in section) for i in (0, 1)])
+    high = V([max(p[i] for p in section) for i in (0, 1)])
+    width = (high-low)*.5
+    assert all(.018 < r < .032 for r in width), "Unexpected wrist section"
+    return (low+high)*.5, width
+
+
 def cuff(side, sign, wrist, axis):
     obj = recut("wrist binding "+side, "Knitwear", "Turned cuff "+side, cream)
-    bone = "forearm."+side
+    # Let the band turn with the wrist. The round seam under the wine welt
+    # can slide over the end of the sleeve without winding up the cables.
+    bone = "forearm_twist."+side
+    obj.vertex_groups.clear()
+    obj.vertex_groups.new(name=bone).add(range(len(obj.data.vertices)), 1., "REPLACE")
     obj.data.materials.append(wool)
-    profile = ((.055, .053), (.050, .058), (.044, .057), (.027, .054), (.018, .051), (.014, .047))
-    for i, (back, radius) in enumerate(profile):
-        vertices = obj.data.vertices[i*32:i*32+32]
-        taper(vertices, wrist, axis, back, radius, .0013 if 2 <= i <= 4 else 0.)
+    up = V((0, -sign, 0)).cross(axis).normalized()
+    front = axis.cross(up)*sign
+    center, width = wrist_section(wrist, axis, up, front)
+    center.x += .003  # Room over the heel during a wave.
+
+    def loop(back, ease, fit, ribs=0.):
+        row = []
+        for j in range(32):
+            angle = sign*tau*j/32
+            u, v = cos(angle), sin(angle)
+            r = ease + ribs*cos(j*pi)
+            x = u*r + fit*(center.x + u*width.x)
+            y = v*r + fit*(center.y + v*width.y)
+            # A soft rise across the opening keeps the turn visible in profile.
+            roll = fit*(.0028*u + .0007*cos(4*angle))
+            row.append(wrist - axis*(back+roll) + x*up + y*front)
+        return row
+
+    # The outside tapers from the circular gather into the oval opening.
+    band = [loop(.055, .053, 0), loop(.050, .056, 0),
+            loop(.044, .046, .35, .0016), loop(.028, .030, .76, .0017),
+            loop(.018, .0185, .96, .0014), loop(.014, .012, 1)]
+    for i, row in enumerate(band):
+        for v, point in zip(obj.data.vertices[i*32:i*32+32], row, strict=True):
+            v.co = point
     for face in obj.data.polygons:
         if min(face.vertices) >= 64 and min(face.vertices) % 2:
             face.material_index = 1
 
-    def ring(index):
-        return [v.co.copy() for v in obj.data.vertices[index*32:index*32+32]]
-
-    # Return the edge into the sleeve so the wrist has visible clearance
-    # and the opening retains depth from the plane and greeting angles.
-    edge = ring(5)
-    center = sum(edge, V())/len(edge)
-    rows = [edge]
-    for back, r in ((.012, .045), (.014, .040), (.020, .038), (.025, .033), (.030, .010)):
-        rows.append([wrist - axis*back + (p-center).normalized()*r for p in edge])
-    facing = grid("Knitwear", "Cuff facing "+side, suede, rows, bone, flip=sign > 0)
-    facing.data.materials.append(sole)
+    # Turn the edge into the sleeve. The recessed lining meets the wrist below the lip.
+    rows = [band[-1], loop(.012, .009, 1), loop(.014, .0068, 1, .0005),
+            loop(.021, .0053, 1, .0012), loop(.029, .004, .95), loop(.036, -.008, .90)]
+    facing = grid("Knitwear", "Cuff facing "+side, wool, rows, bone)
+    facing.data.materials.append(purl)
+    facing.data.materials.append(suede)
     for face in facing.data.polygons:
-        if min(face.vertices) >= 64:
-            face.material_index = 1
-    cord("Knitwear", "Berry welt", wine, ring(1), .0062, bone, closed=True)
-    cord("Knitwear", "Cuff binding", cream, ring(5), .0026, bone, closed=True)
+        face.material_index = min(2, min(face.vertices)//32)
+    # The facing remains open under the visible roll and turns back into the sleeve.
+    assert len(facing.data.polygons) == 32*(len(rows)-1)
+    cord("Knitwear", "Berry welt", wine, band[1], .0062, bone, closed=True)
+    cord("Knitwear", "Cuff binding", cream, band[-1], .0025, bone, closed=True)
 
 
 def sleeve(data, side, sign, start):

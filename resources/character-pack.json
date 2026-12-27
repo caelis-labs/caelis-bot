@@ -101,7 +101,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "204543cc26f1f937ba0fdcdb26a718d375d4a45e6b9fbcf5444afd7c98dcdcc5",
+            "sourceSHA256": "c699c178dcfd2575b969bf19264e61d467555117674b9c19abfd294288c2c6dd",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -224,7 +224,7 @@
     {
       "path": "frontend/public/models/caelis-berry-winter-v1.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "204543cc26f1f937ba0fdcdb26a718d375d4a45e6b9fbcf5444afd7c98dcdcc5"
+      "sha256": "c699c178dcfd2575b969bf19264e61d467555117674b9c19abfd294288c2c6dd"
     },
     {
       "path": "frontend/public/portraits/caelis-berry-winter-v1/poster.png",

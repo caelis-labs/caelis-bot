@@ -1,4 +1,4 @@
-"""Run with the shipped, unmodified Sage Dress scene in Blender 5.2.1."""
+"""Cut Berry Winter on a fresh hand-fitted copy of Sage Dress v3 in Blender 5.2.1."""
 from pathlib import Path
 import sys
 
@@ -15,6 +15,9 @@ from ribbon import bow
 from skirt import skirt
 
 assert rig.matrix_world.is_identity
+assert scene.objects["Caelis / continuous fitted body"].get("caelisHandFit") == 1, (
+    "Run fit_hands.py on the original Sage Dress scene before cutting the cuffs"
+)
 original = [o for o in scene.objects if o.get("caelisLayer") in ("clothing", "accessories")]
 bodice()
 skirt()
