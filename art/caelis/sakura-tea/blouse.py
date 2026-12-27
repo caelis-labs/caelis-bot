@@ -1,107 +1,13 @@
 """Double puff sleeves with a fitted gusset, a lace bib and a round yoke."""
-from math import cos, exp, pi, sin, tau
+from math import cos, pi, sin, tau
 
 from mathutils import Vector as V
 from mathutils.bvhtree import BVHTree
 
 from ribbons import blossom, frame
 from sewing import (bead, blush, cream, eyelet, gem, gold, grid, lace, pearl, piping,
-                    recut, rose, satin, sections, unwrap, weights, wine)
-
-
-def sleeves(blouse):
-    mesh = blouse.data
-    assert len(mesh.vertices) == 1762 + 2*17*40
-    # Use the clearance of the Star Witch armscye and turned cuff on the
-    # same body. Recut the upper and lower gather on either side of the elbow.
-    for v in mesh.vertices:
-        p = v.co
-        ease = exp(-((abs(p.x)-.162)/.037)**2 - ((p.z-.905)/.048)**2 - ((p.y-.016)/.046)**2)
-        p.x += (.019 if p.x > 0 else -.019)*ease
-        p.y += .68*(p.y-.016)*ease
-    for side, sign, start in (("L", 1, 1762), ("R", -1, 2442)):
-        upper, forearm = "upper_arm." + side, "forearm." + side
-        gusset = []
-        for i in range(9):
-            a = (i/8-.5)*(pi-.08)
-            gusset.append([(.169*sign+.03*cos(a)*cos(b), .01+.042*cos(a)*sin(b), .902+.039*sin(a))
-                           for b in (tau*j/20 for j in range(20))])
-        grid("Blouse", "Underarm " + side, cream, gusset, [{"chest": .43, upper: .57}]*180, cap=True)
-        lift = V((.006*sign, .002, .006))
-        fullness = (0, .056, .24, .288, .225, .026, -.026, -.012, 0, .046,
-                    .193, .28, .346, .338, .186, .025, 0)
-        for row, amount in enumerate(fullness):
-            offset = start + row*40
-            verts = mesh.vertices[offset:offset+40]
-            center = sum((v.co for v in verts), V())/40
-            for j, v in enumerate(verts):
-                delta = v.co-center
-                back = min(1, max(0, delta.y/.046))
-                v.co += delta*amount*(1-back)*(1+.18*cos(8*tau*j/40))
-                if row >= 12:
-                    v.co += (lift + (v.co-center)*.285)*((row-11)/5)**1.5
-
-        # Gather the puff into a narrow ring. Follow the elbow weights at
-        # the seam, so the lace turns with the actual cuff and upper sleeve.
-        trim, skin = [], []
-        for i, factor in enumerate((1.037, 1.046, 1.19, 1.24)):
-            offset = start + (5 if i == 0 else 6)*40
-            vs = mesh.vertices[offset:offset+40]
-            center = sum((v.co for v in vs), V())/40
-            ring = []
-            for j, v in enumerate(vs):
-                lobe = (.5-.5*cos(8*tau*j/40))**.5
-                shift = (0, -.003, .002, .008+.012*lobe)[i]
-                ring.append(center + (v.co-center)*(factor+.026*lobe) + V((sign, -.13, -1))*shift)
-                skin.append(weights(blouse, v))
-            trim.append(ring)
-        obj = grid("Blouse", "Sleeve lace " + side, eyelet, trim, skin, flip=sign < 0)
-        unwrap(obj, 40, repeat=8)
-        piping("Blouse", "Puff binding", blush, trim[1], .003, skin[40:80], True)
-
-        cuff = recut("wrist binding " + side, "Cuffs", "Gather " + side, blush)
-        for row in range(6):
-            vs = cuff.data.vertices[32*row:32*(row+1)]
-            center = sum((v.co for v in vs), V())/32
-            for v in vs:
-                v.co += lift + V((.006*sign, -.0015, -.005))*row/5 + (v.co-center)*.259
-        # Close the underside of the gather around the wrist, then flare
-        # the lace over it. Leave fingers visible when presenting the plane.
-        rim = [v.co.copy() for v in cuff.data.vertices[160:192]]
-        axis = sum(rim, V())/32
-        facing, frill = [rim], [rim]
-        for width, advance in ((.82, .004), (.67, .003), (.50, .001), (.21, -.004), (.014, -.006)):
-            offset = V((sign, -.23, -.73))*advance
-            offset.y += (1-width)*.018
-            facing.append([axis + offset + (p-axis)*width for p in rim])
-        grid("Cuffs", "Facing " + side, cream, facing, forearm, flip=sign > 0)
-        for k, (radius, length) in enumerate(((1.12, .003), (1.265, .011), (1.31, .019))):
-            row = []
-            for j, p in enumerate(rim):
-                lobe = (.5-.5*cos(tau*j/4))**.55
-                # The fingertips come back over the dorsal edge in a wave.
-                dorsal = max(0., min(1., (p.y-axis.y)/.036))
-                # The other hand folds across the upper scallops while
-                # putting down the paper plane. Shorten just those lobes.
-                upper = max(0., min(1., (p.z-axis.z)/.03))
-                free = 1 - max(.72*dorsal, .91*upper)
-                shift = V((sign, -.23, -.73))*(length + .004*k*lobe)*free
-                flare = 1 + (radius+.034*k*lobe-1)*(1-.53*upper)
-                row.append(axis + (p-axis)*flare + shift)
-            frill.append(row)
-        obj = grid("Cuffs", "Wrist lace " + side, eyelet, frill, forearm, flip=sign > 0)
-        unwrap(obj, 32, repeat=8)
-        piping("Cuffs", "Wrist piping", rose, frill[1], .0022, forearm, True)
-
-    # The working pose folds the right hand under the cheek. Cut the outer
-    # corner of both cuffs on the bias. Apply the same ease to the sleeve,
-    # lining, wrist lace and piping so their shared edges stay together.
-    for piece in (blouse, *sections["Cuffs"].objects):
-        for v in piece.data.vertices:
-            p = v.co
-            excess = abs(p.x) - .415 - .23*(p.y+.05) - .21*(p.z-.755)
-            if excess > 0:
-                p += V((-1 if p.x > 0 else 1, .23, .65)) * (.56*excess)
+                    recut, rose, satin, unwrap, wine)
+from sleeves import sleeves
 
 
 def yoke(mesh):

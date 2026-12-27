@@ -101,7 +101,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "97fbcdcd2fdb1e281430b0ce88f40854d1ee347ef988b3a18b65e47f3ef67f16",
+            "sourceSHA256": "a491fc6273b5f08aa425acf85b312058b1a71e9b54be2d6cfda524ebdabef270",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -324,52 +324,52 @@
     {
       "path": "frontend/public/models/caelis-sakura-tea-v1.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "97fbcdcd2fdb1e281430b0ce88f40854d1ee347ef988b3a18b65e47f3ef67f16"
+      "sha256": "a491fc6273b5f08aa425acf85b312058b1a71e9b54be2d6cfda524ebdabef270"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/poster.png",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "5455744039c3f18dc57146a9eeca1ac6ffe6fd5116cfa9d932484cd1406d9dcf"
+      "sha256": "b61eeea0183cb60de7feb13aa3162aa3583fa1a6d6da320028528385b044567a"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/companion.webp",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "a78fecb2c09f52f01dd315943050afd1d3bdaa5958328a7c28e9e7300b37b56a"
+      "sha256": "4d3e95affeadcf69ddabc882cd94900fbca87d85b9ad7dc43d005489bd2707e9"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/think.webp",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "dccddf285cd853427071e4019d06052a37a872d0fa7e80b8272d599cbbf53422"
+      "sha256": "04aabfa9ebdb69ef98e781f93e9d030015340466432434a99bc207fee9ea08c7"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/scan.webp",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "993af1843ce766a274d688abe31aa018436cd54259c05eaa05d44823dc81ea60"
+      "sha256": "0ace6a08fe1878995a70e8824747342168f889269bc6eff33b15a91e6dbf93b5"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/focus.webp",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "1b3c2befa030a0b07c9644e6fdfac81aa49f9b0318f9341ee07674dc741117e5"
+      "sha256": "6e4a27effc2c7ad02a5d0fa06e65124edb497c9c9b72c583d9cb4ecb17048172"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/waiting.webp",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "c017f4633463f62f023eab14628cd6b7675de3760922381df6f4eee0b667dfe0"
+      "sha256": "e593b700071076a4ffc6dc0db8fd9819c471862d416d4391f957d537efe780ce"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/listen.webp",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "fc0cb5e03c95549f725c1d726cd2eb49cec9a901a1a4420f7df9f5200b20525b"
+      "sha256": "ae18ba574cad1e970b711b495b47626281ad3e116b6cc80ff859b2526c0038b0"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/delight.webp",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "9284553458e45e27cacbacecd5cf126a91de026847b56d4a757f32082cfd478e"
+      "sha256": "fc2c33c98824099dabafa4d802b373f43e7591f53353379bb13b1752e727d46c"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/dreaming.webp",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "6f5b557d9ec22e653414a8e78e83e2a11408cca220db1fe79f75549de11b7c59"
+      "sha256": "5c8b0b2d7f8e6317434ea408219418d68fd6ef2e6d5af5a9fc115daedef0e16c"
     }
   ],
   "version": "0.7.3"

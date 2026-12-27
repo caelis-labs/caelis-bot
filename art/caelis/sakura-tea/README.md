@@ -17,11 +17,13 @@ Both matched release `v0.39.3` at the time of fitting. The working scene contain
 one 61-joint armature. The face, amber eyes, curl, hair, body, all five clips
 and view corrections come from the common Caelis model.
 
-- [Blouse](blouse.py) gathers the two puffs around the existing elbow. The
-  underarm gussets and inward wrist facings close the sleeve from inside.
-  The upper scallops are shorter where the hand folds toward the wrist.
-  A diagonal cut keeps the lace clear of the jaw. The back neckline sits
-  outside the nape and the lace on each shoulder lifts with the upper arm.
+- [Blouse](blouse.py) fits the back neckline around the nape and lifts the
+  collar with each upper arm.
+- [Sleeves](sleeves.py) blends the two puffs through the elbow. The elbow
+  lace follows the neighboring cloth loops. Eight gathers taper into a
+  narrow rosewood binding. The wrist lace folds back into a recessed
+  lining, leaving an opening for the hand. Shorter scallops on the back
+  of the wrist give the jaw and palm room during flexion.
 - [Ribbons](ribbons.py) seats the pin on the left forelock and projects the
   two sash tails onto the skirt. The pearl stitches follow the folded ribbon.
   The back study temporarily hides the lower locks to reveal the clasp.
@@ -31,6 +33,12 @@ and view corrections come from the common Caelis model.
   The editable scene packs both PNGs.
 - [Shoes](shoes.py) fits the straps over the instep. The sock follows the foot
   at the toes and the shin at the lower calf so the leg stays covered on turns.
+
+![Same-frame comparison of ask, wave, celebrate and the paper plane](review/cuffs.png)
+
+The top row shows the previous cut at `84858c64`. The bottom row uses the
+same actor, expression and camera with the new garment. The paper plane
+column looks up at the hand from a 67° side angle.
 
 ## Build from the repository root
 
@@ -50,6 +58,13 @@ node script/asset-pack.mjs verify
 node --test script/night-rest.test.mjs
 go test ./internal/contentpack
 ```
+
+The cutter measures each wrist on the input body at 25 and 45 mm from the
+joint. When integrating a new common hand fit, apply it **once to the
+input body before cutting** in a scratch checkout. Run `export.sh --cut`
+there and regenerate the portraits. Changing the skin after the cut
+leaves the binding centered on the previous wrist. The committed scene
+and model here use the released body.
 
 The comparison is for an unchanged rebuild. To review intentional changes,
 copy the candidate GLB into its versioned path under `frontend/public/models`
@@ -84,6 +99,11 @@ and the typefaces on contact sheets can vary between browser builds.
 
 ## How to read the checks
 
+The fit check joins coincident cuff edges in memory. Each wrist must have
+two open rims, one at the gathers and one inside the lining. It rejects
+crossed triangles, broken seams and reversed panels. All layers at the
+opening move together on the same forearm twist joint.
+
 At 30 Hz the production motion driver records 3,735 frames across 32 episodes
 and 3,720 more across 12 interruptions. The body and garment check uses the
 recorded joint matrices on each Blender surface. Its 44 pairs include hair
@@ -101,9 +121,10 @@ gesture the right fingertips pass inside the cheek. In all three outfits
 the hand intersects the jaw on frames 123–206 of `wake-work` and on 80
 frames of `work-turn`. Compare frames 122, 136 and 203 in the first sequence
 and frame 86 in the second. The sleeves and cuffs on this outfit clear the
-jaw throughout. A shared correction could move the right wrist target
-outward as the head bows, with a check for the distance from the fingertips
-to the posed cheek. This cut leaves the shared gesture, rig and body intact.
+jaw throughout. In the two requested poses (`wake-work` 136 and
+`work-turn` 86), the nearest outer cuff vertices were 3.58 mm and 6.61 mm
+from the posed jaw. The shared hand and gesture work belongs to #675.
+This cut leaves the shared gesture, rig and body intact.
 
 The desktop plate measures the nontransparent height at 128, 160 and 240
 pixels. The portrait probe projects the barrette and curl into each circular

@@ -1,6 +1,6 @@
 """Sweep the actual actor's recorded skin matrices through the tailored pieces."""
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 from functools import cache
 from pathlib import Path
 import sys
@@ -57,6 +57,48 @@ def section(name):
 
 def sleeve(o):
     return any(token in o.name for token in ("Tea blouse", "Underarm", "Sleeve lace", "Puff binding"))
+
+
+def check_cuff(side):
+    # The gather, binding, lace and return all turn on one joint. Weld
+    # coincident seams for this test only. The two ends stay open.
+    points, triangles, edges = {}, [], Counter()
+    for obj in section("Cuffs"):
+        if not obj.name.endswith(" " + side):
+            continue
+        indices = []
+        for v in obj.data.vertices:
+            group, = v.groups
+            assert obj.vertex_groups[group.group].name == "forearm_twist." + side and group.weight == 1
+            position = tuple(obj.matrix_world @ v.co)
+            indices.append(points.setdefault(position, len(points)))
+        obj.data.calc_loop_triangles()
+        for tri in obj.data.loop_triangles:
+            a, b, c = (indices[i] for i in tri.vertices)
+            triangles.append((a, b, c))
+            edges.update(((a, b), (b, c), (c, a)))
+
+    tree = BVHTree.FromPolygons(list(points), triangles, all_triangles=True)
+    for i, j in tree.overlap(tree):
+        assert not set(triangles[i]).isdisjoint(triangles[j]), f"{side} cuff crosses itself"
+    assert all(n == 1 for n in edges.values()), f"{side} cuff has duplicate or reversed faces"
+    boundary = {}
+    for a, b in edges:
+        if (b, a) not in edges:
+            assert a not in boundary, f"{side} cuff has a split seam"
+            boundary[a] = b
+    rims = 0
+    while boundary:
+        start, end = boundary.popitem()
+        while end != start:
+            assert end in boundary, f"{side} cuff has an unfinished seam"
+            end = boundary.pop(end)
+        rims += 1
+    assert rims == 2, f"{side} cuff has a cap or broken seam"
+
+
+for side in ("L", "R"):
+    check_cuff(side)
 
 
 # Only four view keys move the skin of the jaw. Apply the same values
