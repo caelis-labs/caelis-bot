@@ -4,7 +4,7 @@ import {recoverRead} from './read-recovery';
 import { acceptDisplay, useDisplay, type DisplayState } from './theme/display';
 import { SettingsSelect } from './SettingsSelect';
 import { useEffectEvent, useEffect, useRef, useState } from 'react';
-import { defaultCharacterKey, starWitchKey, sakuraTeaKey } from './character/assets';
+import { berryWinterKey, defaultCharacterKey, sakuraTeaKey, starWitchKey } from './character/assets';
 import { desktop } from './desktop';
 import { acceptAppearance, useAppearance, type ContentState, type Selection } from './appearance';
 import { SettingGroup, SettingRow } from './SettingsUI';
@@ -19,6 +19,7 @@ export function AppearanceSettings(){
   switch(id){
    case defaultCharacterKey:return t('settings.caelisSage');
    case starWitchKey:return t('settings.caelisStarWitch');
+   case berryWinterKey:return t('settings.caelisBerryWinter');
    case sakuraTeaKey:return t('settings.caelisSakuraTea');
    default:return name;
   }

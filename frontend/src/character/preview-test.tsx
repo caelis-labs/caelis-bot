@@ -6,7 +6,7 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {CharacterPreview} from '../CharacterPreview';
 import type {Appearance} from '../appearance';
-import {defaultCharacterKey,fallbackCharacter,starWitchKey,sakuraTeaKey} from './assets';
+import {defaultCharacterKey,fallbackCharacter,starWitchKey,berryWinterKey,sakuraTeaKey} from './assets';
 import '../theme/caelis.css';
 import '../styles/base.css';
 import '../styles/settings-shell.css';
@@ -22,6 +22,7 @@ HTMLCanvasElement.prototype.getContext=function(this:HTMLCanvasElement,id:string
 const previews=[
  {name:'Caelis',key:defaultCharacterKey,model:''},
  {name:'Star Witch',key:starWitchKey,model:''},
+ {name:'Berry Winter',key:berryWinterKey,model:''},
  {name:'Sakura Tea',key:sakuraTeaKey,model:''},
  {name:'Stick',key:'fixture:stick',model:fallbackCharacter.url},
  {name:'Whale Girl',key:'builtin:whale-girl/maid',model:''},
@@ -77,6 +78,6 @@ function Regression(){
   }catch(error){setResult(`FAIL: ${String(error)}`);}finally{setBusy(false);}
  };
  const preview=mounted?<CharacterPreview appearance={appearance(model)}/>:null;
- return <main style={{maxWidth:760,margin:'30px auto',padding:24}}><h1>Character preview lifecycle regression</h1><p>Real WebGL: Caelis → Star Witch → Sakura Tea → Stick → Whale Girl → Caelis, then unmount; repeated in StrictMode.</p><button disabled={busy} onClick={()=>void run()}>Run regression</button><h2 role="status">{result}</h2><ol>{steps.map((step,i)=><li key={i}>{step}</li>)}</ol>{strict?<StrictMode>{preview}</StrictMode>:preview}</main>;
+ return <main style={{maxWidth:760,margin:'30px auto',padding:24}}><h1>Character preview lifecycle regression</h1><p>Real WebGL: Caelis → Star Witch → Berry Winter → Sakura Tea → Stick → Whale Girl → Caelis, then unmount; repeated in StrictMode.</p><button disabled={busy} onClick={()=>void run()}>Run regression</button><h2 role="status">{result}</h2><ol>{steps.map((step,i)=><li key={i}>{step}</li>)}</ol>{strict?<StrictMode>{preview}</StrictMode>:preview}</main>;
 }
 createRoot(document.getElementById('root')!).render(<Regression/>);

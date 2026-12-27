@@ -4,9 +4,9 @@ import assert from 'node:assert/strict';
 // Isolated browser checks with actual GLBs, the web CSP and an in-memory bridge.
 const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const [mode,dest,engine='chrome',variant='star-witch']=process.argv.slice(2);
-assert.ok(['star-witch','sakura-tea'].includes(variant));
-const modelFile='caelis-'+variant+'-v1.glb';
-const title=variant==='sakura-tea'?'樱粉茶会':'星空小魔女';
+const titles={'star-witch':'星空小魔女','berry-winter':'莓果冬日','sakura-tea':'樱粉茶会'};
+assert.ok(Object.hasOwn(titles,variant));
+const modelFile='caelis-'+variant+'-v1.glb',title=titles[variant];
 const measured=mode==='realtime'||mode==='realtime-quiet';
 const deterministic=['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles','masks','masks-quiet'];
 const travel=mode==='travel'&&engine==='chrome';
@@ -25,6 +25,7 @@ const page=await browser.newPage({viewport:mode==='settings'?{width:660,height:8
 const csp='default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' http: https: data: blob:; font-src \'self\'; connect-src \'self\'; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'';
 const errors=[],events=[],requests=[];
 const day='builtin:caelis',night=day+'/'+variant;
+const witch=day+'/star-witch',berry=day+'/berry-winter',tea=day+'/sakura-tea';
 const choose=(key,revision)=>page.evaluate(([key,r])=>window.choose(key,r),[key,revision]);
 const forward=(ms,count=1)=>page.evaluate(([ms,count])=>window.step(ms,count),[ms,count]);
 const wall=(hour,minute=0,event='focus')=>page.evaluate(args=>window.wall(...args),[hour,minute,event]);
@@ -136,7 +137,7 @@ try{
   assert.equal((await selected.textContent()).trim(),'鼠尾草裙');
   await label.click();
   const options=await page.getByRole('menuitemradio').allTextContents();
-  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','樱粉茶会','鲸鱼娘']);
+  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','莓果冬日','樱粉茶会','鲸鱼娘']);
   await page.keyboard.press('Escape');
   const canvas=page.locator('.character-preview canvas');
   await canvas.waitFor();
@@ -152,6 +153,15 @@ try{
   assert.equal((await selected.textContent()).trim(),title);
   await page.locator('.portrait-avatar img[src*="'+variant+'"]').waitFor();
   await shot('settings-night');
+  for(const [id,name] of Object.entries(titles)){
+   if(id===variant)continue;
+   await select(name);
+   assert.equal((await selected.textContent()).trim(),name);
+   await page.locator('.portrait-avatar img[src*="'+id+'"]').waitFor();
+   assert.equal(await canvas.count(),1);
+   await shot('settings-'+id);
+  }
+  assert.equal(await page.locator('.size-control output').textContent(),'100%');
   await page.evaluate(()=>{window.loseReply=true;});
   await select('鼠尾草裙');
   await selected.filter({hasText:/^鼠尾草裙$/}).waitFor({timeout:4000});
@@ -160,7 +170,7 @@ try{
   await label.click();await shot('settings-menu');
   await page.keyboard.press('Escape');
   await page.locator('.portrait-avatar img[src*="sage"]').waitFor();
-  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,2);
+  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,4);
   const sage=await canvas.elementHandle(),baseline=latest();
   fail=true;await label.click();await page.getByRole('menuitemradio',{name:title,exact:true}).click();
   await page.getByText(/仍显示上一次的预览/).waitFor({timeout:12000});
@@ -172,7 +182,7 @@ try{
   await select('鼠尾草裙');await select(title);
   assert.equal(await sage.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
-  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,5);
+  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,7);
  }else{
   const expected=['quiet','rest','masks','masks-quiet'].includes(mode)?night:day;
   await see(expected);const initial=await stats('initial');
@@ -212,13 +222,31 @@ try{
    assert.equal((await stats('noon stays night')).active,night);
    await choose(day,1);await forward(1000,2);
    assert.equal((await stats('manual and stale revision')).active,night);
+   // Freeze the working pose across all four draws. A full actor reload
+   // or an extra animation tick would invalidate the comparison.
+   await emit('pet-activity','working');await forward(1000/30,136);
+   const working=await stats('before work swaps');
+   for(const [key,name] of [[day,'sage'],[witch,'witch'],[tea,'tea'],[berry,'berry']]){
+    await choose(key);await see(key);
+    const live=await stats(name+' working');
+    assert.equal(live.activity,'working');
+    assert.equal(live.presentation,key);
+    assert.equal(live.attachments,1);
+    assert.equal(live.frames,working.frames);
+    await shot(name+'-working');
+   }
+   await forward(34,2);
+   assert.equal((await stats('mid-work swap')).activity,'working');
+   await wall(23,59,'pageshow');await forward(1000,60);
+   assert.equal((await stats('midnight stays berry')).active,berry);
+   await emit('pet-activity','idle');await forward(34,45);await shot('berry');
    await choose(day);await see(day);
    assert.equal((await stats('manual day')).active,day);
    assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
   }else if(mode==='cycles'){
    const counts={};
    for(let i=0;i<12;i++){
-    for(const key of [night,day]){
+    for(const key of [witch,berry,tea,day]){
      await choose(key);await see(key);await forward(34,3);
      const {Texture,Buffer}=await stats('cycle '+i);
      assert.ok(Texture>0&&Buffer>0);
@@ -267,7 +295,7 @@ try{
    const prior=await stats('before sleep');assert.ok(prior.depth<1);
    await forward(50);
    assert.equal((await stats('asleep')).depth,1);
-   for(const key of [night,day]){
+   for(const key of [witch,berry,tea,day]){
     await choose(key);await see(key);
     const {samples,misses,covered,back,frames}=await page.evaluate(()=>{
      // Compare actual visible pixels from the Retina canvas against the
@@ -357,6 +385,6 @@ try{
  console.log('PASS',mode,engine);
 }finally{
  hold.resolve();const final=await stats().catch(()=>null);
- writeFileSync(dest+'/check.json',JSON.stringify({mode,engine,events,requests,errors,eventLog,final},null,2));
+ writeFileSync(dest+'/check.json',JSON.stringify({mode,engine,variant,events,requests,errors,eventLog,final},null,2));
  await browser.close();
 }

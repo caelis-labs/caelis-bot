@@ -60,9 +60,13 @@ export class CharacterMotion {
  private restore(){this.pointer?.restore();return this.rig?.restore();}
  setActivity(activity:Activity,animate:boolean){
   this.sleeping=activity==='dreaming';
-  const running=this.restore();
+  // The host redraws between ticks. Keep the currently drawn rig pose
+  // while the mixer queues a crossfade. Immediate resets still resample.
+  const fade=this.rig&&animate&&!this.dragging&&!this.quiet&&!this.sleeping;
+  const running=!fade&&this.restore();
   if(this.sleeping)this.resetMotion();
-  this.character.player.setActivity(activity,animate&&!this.dragging);this.rig?.capture();
+  this.character.player.setActivity(activity,animate&&!this.dragging);
+  if(!fade)this.rig?.capture();
   // The host suppresses entry feedback while dragging. Synchronous draws
   // still need the current stride, without advancing it a second time.
   if(running&&!this.quiet&&!this.sleeping)this.rig?.resumeStride();
@@ -70,11 +74,10 @@ export class CharacterMotion {
  }
  react(feedback:Feedback){
   if(this.dragging||this.sleeping||this.quiet)return false;
-  const running=this.restore();
+  if(!this.rig)this.pointer?.restore();
   if(feedback==='touch')this.rig?.touch();
   const played=this.character.player.react(feedback);
-  this.rig?.capture();this.rig?.interrupt();
-  if(running)this.rig?.resumeStride();
+  this.rig?.interrupt();
   return played;
  }
  contextChanged(context?:DesktopContext){

@@ -137,7 +137,7 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 | v7 | 可选的间歇待机和工作动作，支持按片段指定安静时长 |
 
 首次启动和原有 `builtin:caelis` 选择都使用鼠尾草裙。在「设置 → 外观 → 角色与服装」
-可以手动选择[星空小魔女](../art/caelis/star-witch/README.md)、[樱粉茶会](../art/caelis/sakura-tea/README.md)或鲸鱼娘并持久保存，不会随时间自动换装。
+可以手动选择[星空小魔女](../art/caelis/star-witch/README.md)、[莓果冬日](../art/caelis/berry-winter/README.md)、[樱粉茶会](../art/caelis/sakura-tea/README.md)或鲸鱼娘并持久保存，不会随时间自动换装。
 旧配置中的 `builtin:caelis/local-time` 会在读取时解析为固定默认服装，已有手选保持不变。
 
 鲸鱼娘的模型、头像、动作与 [CC BY-NC-SA 4.0 署名](../frontend/public/models/whale-girl-SOURCES.md) 随包交付。

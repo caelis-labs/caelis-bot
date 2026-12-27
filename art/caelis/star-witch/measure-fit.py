@@ -36,6 +36,14 @@ parts = {
 }
 
 
+if sc.get("desktopPetCostume") == "berry-winter-v1":
+    parts["skirt"] += ["Pleated tartan", "Vanilla frill", "Bound hem", "Strawberry", "Seed", "Calyx", "Blanket stitch"]
+    parts["cuffs"] += ["Berry welt", "Cuff binding"]
+    parts["boots"] += ["Lace-up boot", "Shearling roll", "Quarter seam", "Heel seam", "Eyelet", "Cross lace", "Welt", "Lace loop", "Lace knot", "Lace end"]
+    parts["sock"] += ["Ribbed sock", "Sock facing"]
+    parts["sleeves"] += ["Underarm gusset"]
+
+
 class Block:
     def __init__(self, name, terms):
         points, weights, faces, objects = [], [], [], []
@@ -107,6 +115,6 @@ for name,frames in motion.items():
 with open(sys.argv[-1],'w') as out:
     json.dump(results,out)
 print(sum(map(len, motion.values())), "frames,", len(results), "episodes")
-if sc.get("desktopPetCostume") == "star-witch-v1":
+if sc.get("desktopPetCostume") in ("star-witch-v1", "berry-winter-v1"):
     assert all(set(row) <= {"body/sleeves"} for row in results.values()), "Review unexpected contacts"
     # Joint folds can be internal. Check actual visibility with render.mjs sleeves.

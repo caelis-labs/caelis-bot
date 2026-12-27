@@ -49,7 +49,7 @@ export class NearGesturePose {
    }
   }
  }
- apply(dt:number,frame:PerformanceFrame|undefined,enabled:boolean,run?:{amount:number;phase:number;pace:number;airplane?:boolean},stretch=0,prop=0){
+ apply(dt:number,frame:PerformanceFrame|undefined,enabled:boolean,run?:{amount:number;phase:number;pace:number;airplane?:boolean},stretch=0,prop=0,chinPitch=0){
   this.influence+=(Number(enabled)-this.influence)*(1-Math.exp(-dt/.14));
   const influence=run?run.amount:this.influence;
   const anatomical=this.root.userData.desktopPetArmMotion?.version===1;
@@ -84,6 +84,9 @@ export class NearGesturePose {
    const response=run?.10:anatomical?Math.max(.36,this.root.userData.desktopPetArmMotion.response):.28;
    springPoint(arm.wrist,arm.velocity,target,dt,response);
    target.copy(arm.wrist);
+   // The fitted rig's jaw travels about .18 model units per radian here.
+   // Applying this after the wrist spring avoids lag on a quick head turn.
+   if(anatomical&&arm.anchor&&arm.side===-1&&!run)target.y-=.18*chinPitch;
    this.root.updateMatrixWorld(true);this.root.localToWorld(target);
    const pole=run?new Vector3(arm.side*.46,.73,.20):arm.anchor&&arm.anchorPole?this.root.worldToLocal(arm.anchor.localToWorld(arm.anchorPole.clone())):arm.restPole.clone();
    if(score?.poles[key])pole.lerp(new Vector3().fromArray(score.poles[key]!),frame!.amount);
@@ -95,8 +98,8 @@ export class NearGesturePose {
    else this.solve(arm,target,pole,influence);
    // Near a straight-arm configuration, a small pole change can otherwise
    // produce a fast elbow swivel. Limit joint angular travel, not bone length.
-   // Running and authored clips retain their own timing and ownership.
-   if(anatomical&&enabled&&!run&&dt>0&&arm.previousUpper&&arm.previousLower){
+   // Keep the same limit as the lifted hand yields to a baked clip.
+   if(anatomical&&!run&&dt>0&&arm.previousUpper&&arm.previousLower){
     arm.upper.quaternion.copy(arm.previousUpper.rotateTowards(arm.upper.quaternion,4*dt));
     arm.lower.quaternion.copy(arm.previousLower.rotateTowards(arm.lower.quaternion,5*dt));
     this.root.updateMatrixWorld(true);
@@ -110,12 +113,14 @@ export class NearGesturePose {
    const desired=arm.localHand
     ?rootWorld.clone().invert().multiply(parentWorld).multiply(arm.localHand)
     :arm.restHand.clone();
-   if(arm.localHand&&frame?.gesture&&frame.amount>0&&!run){
-    const endpoint=this.root.userData.desktopPetHandGestures?.[frame.gesture]?.[arm.side===1?'L':'R'];
+   const cue=frame?.gesture??(!enabled&&frame?.expression==='joy'?'celebrate':undefined);
+   if(arm.localHand&&frame&&cue&&!run){
+    const endpoint=this.root.userData.desktopPetHandGestures?.[cue]?.[arm.side===1?'L':'R'];
     if(Array.isArray(endpoint)&&endpoint.length===4&&endpoint.every(Number.isFinite)){
      const endpointRotation=new Quaternion().fromArray(endpoint).normalize().multiply(arm.neutralHand);
      const turn=anatomical?Math.min(1,this.root.userData.desktopPetArmMotion.wristTurnLimit/Math.max(1e-6,desired.angleTo(endpointRotation))):1;
-     desired.slerp(endpointRotation,frame.amount*turn);
+     const amount=cue==='celebrate'?frame.expressionAmount:frame.amount;
+     desired.slerp(endpointRotation,amount*turn);
     }
    }
    const presentation=this.root.userData.desktopPetFingerRig?.gripBones?.[arm.side===1?'L':'R']?.presentation;

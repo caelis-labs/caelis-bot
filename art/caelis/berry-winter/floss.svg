@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <title>Berry Winter · long and short embroidery stitches</title>
+  <defs>
+    <pattern id="silk" patternUnits="userSpaceOnUse" width="12" height="32" patternTransform="rotate(18)">
+      <rect width="12" height="32" fill="#cc293d"/>
+      <path d="M3 -4Q9 9 2 22Q-2 9 3 -4M3 16Q9 30 2 40Q-2 30 3 16M9 -14Q14 0 9 9Q4 3 9 -14M9 6Q14 20 9 36Q3 23 9 6" fill="#ff5754"/>
+      <path d="M3 0L2 13M3 23L2 30M9 14L8 26M9 1L9 4" stroke="#ff9a72" stroke-width="1.5" stroke-linecap="round"/>
+    </pattern>
+    <radialGradient id="rim" cx=".41" cy=".39" r=".56">
+      <stop stop-color="#ff9260" stop-opacity=".24"/>
+      <stop offset=".5" stop-color="#ff364b" stop-opacity=".06"/>
+      <stop offset="1" stop-color="#b71535" stop-opacity=".42"/>
+    </radialGradient>
+  </defs>
+  <rect width="128" height="128" fill="url(#silk)"/>
+  <rect width="128" height="128" fill="url(#rim)"/>
+</svg>

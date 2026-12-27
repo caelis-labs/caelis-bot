@@ -36,8 +36,8 @@ function expression(name,p){
  return {weights,turn};
 }
 
-export async function render(buffer,preview=false,{tea}={}){
- const [centerX,centerY,radius]=tea?[.009,1.492,.644]:[.062,1.585,.75];
+export async function render(buffer,preview=false,{outfit}={}){
+ const {centerX,centerY,radius}=outfit?.portrait??{centerX:.062,centerY:1.585,radius:.75};
  const {scene:root}=await new GLTFLoader().parseAsync(buffer,'');
  pruneEmptyViewTargets(root);
  const views=new ViewCorrectives(root),scene=new Scene();
@@ -55,7 +55,7 @@ export async function render(buffer,preview=false,{tea}={}){
  // Keep the hair curl inside the tea portrait too, including head rolls.
  const hair=root.getObjectByName('Caelis_hair');
  const curl=[];
- if(tea){
+ if(outfit?.portrait?.checkCurl){
   const p=hair.geometry.attributes.position;
   for(let i=0;i<p.count;i++)if(p.getY(i)>1.97)curl.push(i);
   if(!curl.length)throw Error('Missing hair curl');

@@ -12,10 +12,11 @@ The selection persists. Caelis starts in the sage dress on a new profile.
 ## Construction
 
 The source for every cut is [shipped-sage-dress.blend](../shipped-sage-dress.blend).
-The GLB reference is [the released sage model](../../../frontend/public/models/caelis-garden-outfit-v3.glb).
-Both matched release `v0.39.3` at the time of fitting. The working scene contains
-one 61-joint armature. The face, amber eyes, curl, hair, body, all five clips
-and view corrections come from the common Caelis model.
+[The shared hand fit](../fit_hands.py) runs once on a temporary copy before
+cutting. The result uses the same body and hand poses as the [bundled sage
+dress](../../../frontend/public/models/caelis-garden-outfit-v3.glb), Star
+Witch and Berry Winter. The four outfits share the 61-joint armature, face,
+amber eyes, curl, hair, five clips and view corrections.
 
 - [Blouse](blouse.py) fits the back neckline around the nape and lifts the
   collar with each upper arm.
@@ -36,9 +37,14 @@ and view corrections come from the common Caelis model.
 
 ![Same-frame comparison of ask, wave, celebrate and the paper plane](review/cuffs.png)
 
-The top row shows the previous cut at `84858c64`. The bottom row uses the
-same actor, expression and camera with the new garment. The paper plane
-column looks up at the hand from a 67° side angle.
+The top row fits the sleeves from `84858c64` to the shared actor. The
+bottom row shows the recut sleeves on that same actor. Each column holds
+the pose, expression and camera fixed. The last column looks up at the
+paper plane from a 67° side angle.
+
+[Four outfits during work](review/working.png) shows a manual switch in a
+desktop browser fixture. Each row keeps the same live actor and draws the
+four outfits before the next animation tick.
 
 ## Build from the repository root
 
@@ -50,21 +56,21 @@ A product build only consumes the finished assets.
 source script/env.sh
 d=art/caelis/sakura-tea
 out=.cache/art/sakura
-# Re-export a saved scene. To regenerate both PNGs and replace the editable
-# scene from the common base instead, use bash "$d/export.sh" --cut
+# Re-export the saved scene, which already has the fitted hands.
 bash "$d/export.sh"
+# To regenerate the two prints and replace the scene from stock, run
+# bash "$d/export.sh" --cut
 cmp "$out/caelis-sakura-tea-v1.glb" frontend/public/models/caelis-sakura-tea-v1.glb
 node script/asset-pack.mjs verify
-node --test script/night-rest.test.mjs
+node --test script/night-rest.test.mjs script/content-pack.test.mjs
 go test ./internal/contentpack
 ```
 
-The cutter measures each wrist on the input body at 25 and 45 mm from the
-joint. When integrating a new common hand fit, apply it **once to the
-input body before cutting** in a scratch checkout. Run `export.sh --cut`
-there and regenerate the portraits. Changing the skin after the cut
-leaves the binding centered on the previous wrist. The committed scene
-and model here use the released body.
+The cutter requires the shared fit marker and measures the wrist at 25
+and 45 mm from each joint. Changing the skin after cutting would leave the
+binding centered on the previous wrist. Keep the stock scene intact for
+the other generators. Blender saves can differ in their serialized bytes.
+Use the finished GLB for the binary comparison.
 
 The comparison is for an unchanged rebuild. To review intentional changes,
 copy the candidate GLB into its versioned path under `frontend/public/models`
@@ -83,6 +89,8 @@ for suite in standard transitions; do
   run="$out/$suite"
   node "$review" motion "$run" "${flags[@]}"
   node "$review" sleeves "$run" "${flags[@]}"
+  blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
+    --python art/caelis/check-hands.py -- "$out/caelis-sakura-tea-v1.glb" "$run/frames.json"
   blender -b --factory-startup --disable-autoexec "$d/sakura-tea.blend" \
     --python-exit-code 1 --python "$d/measure-fit.py" -- "$run/frames.json" "$run/contact.json"
 done
@@ -116,15 +124,14 @@ from six directions at 315 × 420. All 44,730 dressed views in this cut had
 zero exposed arm pixels. These bounds apply to the recorded sequences.
 They do not cover every continuous pointer path or every fabric seam.
 
-A separate comparison found a shared hand pose issue. During the thinking
-gesture the right fingertips pass inside the cheek. In all three outfits
-the hand intersects the jaw on frames 123–206 of `wake-work` and on 80
-frames of `work-turn`. Compare frames 122, 136 and 203 in the first sequence
-and frame 86 in the second. The sleeves and cuffs on this outfit clear the
-jaw throughout. In the two requested poses (`wake-work` 136 and
-`work-turn` 86), the nearest outer cuff vertices were 3.58 mm and 6.61 mm
-from the posed jaw. The shared hand and gesture work belongs to #675.
-This cut leaves the shared gesture, rig and body intact.
+[The jaw comparison](review/jaw.png) shows `wake-work` frame 136 and
+`work-turn` frame 86. The top row uses the standalone cut and gestures
+from `f5007cc5`. The bottom row uses the recut sleeves and the matching
+shared gestures. With the earlier gestures, the recut model alone still
+intersected the cheek in both poses. With the matching gestures, the
+hands and sleeves cleared the jaw in both sequences. The palm orientation
+and jaw separation tests in [night-rest.test.mjs](../../../script/night-rest.test.mjs)
+run against every registered Caelis outfit.
 
 The desktop plate measures the nontransparent height at 128, 160 and 240
 pixels. The portrait probe projects the barrette and curl into each circular

@@ -8,15 +8,15 @@ import {CharacterMotion} from '../frontend/src/character/character-motion';
 import {AppearanceSettings} from '../frontend/src/AppearanceSettings';
 import {I18nProvider} from '../frontend/src/i18n';
 import {BotAvatar} from '../frontend/src/BotAvatar';
-import {defaultCharacterKey,starWitchKey,sakuraTeaKey,characterSource} from '../frontend/src/character/assets';
+import {defaultCharacterKey,starWitchKey,berryWinterKey,sakuraTeaKey,characterSource,isCostume} from '../frontend/src/character/assets';
 import {observeAppearance} from '../frontend/src/appearance';
 import '../frontend/src/application.css';
 
 const config=new URL(location.href).searchParams;
-const raw=key=>({key,model:key===defaultCharacterKey?'':characterSource(key,'').url,selection:{character:key,avatar:'follow'},avatar:'',revision:1});
+const raw=key=>({key,model:key!==defaultCharacterKey&&isCostume(key)?characterSource(key,'').url:'',selection:{character:key,avatar:'follow'},avatar:'',revision:1});
 let choice=raw(config.get('key')||defaultCharacterKey);
-const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,sakuraTeaKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'鲸鱼娘':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
-const info=window.info={masks:0,frames:0,changes:[],calls:[],depth:0,errors:0,active:'',presentation:'',snapshots:[],now:0,settled:0};
+const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,berryWinterKey,sakuraTeaKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'鲸鱼娘':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
+const info=window.info={masks:0,frames:0,attachments:0,changes:[],calls:[],depth:0,errors:0,active:'',presentation:'',snapshots:[],now:0,settled:0};
 const emit=window.send=(name,detail)=>window.dispatchEvent(new CustomEvent(name,{detail}));
 const choose=window.choose=(key,revision=choice.revision+1)=>{
  choice={...raw(key),revision};
@@ -32,7 +32,7 @@ const bridge=async(service,method,args)=>{
   case 'LanguagePreferences':return {revision:1,locale:'zh-CN',preference:'zh-CN'};
   case 'Appearance':return choice;
   case 'ContentState':if(config.has('settings'))await optionsReady;return state();
-  case 'Placement':return {visible:true,scale:1};
+  case 'Placement':return {visible:true,scale:1,x:400,y:310,positioned:true};
   case 'CharacterActivity':return 'idle';
   case 'DesktopContext':return null;
   case 'SelectAppearance':
@@ -97,20 +97,21 @@ if(config.has('settings')){
   };
  }
  const key=character=>{
-  const garment=character.root.userData.desktopPetSoftOutfit;
-  if(garment?.skirt==='orchard')return sakuraTeaKey;
-  return garment?.longBell?starWitchKey:defaultCharacterKey;
+  const outfit=character.root.userData.desktopPetSoftOutfit;
+  if(outfit?.skirt==='orchard')return sakuraTeaKey;
+  return outfit?.skirt==='tartan'?berryWinterKey:outfit?.longBell?starWitchKey:defaultCharacterKey;
  };
  const load=GLTFLoader.prototype.loadAsync;
  GLTFLoader.prototype.loadAsync=async function(url,...args){
   try{return await load.call(this,url,...args);}
-  finally{if([starWitchKey,sakuraTeaKey].some(key=>url.endsWith(characterSource(key,'').url)))info.settled++;}
+  finally{if([starWitchKey,berryWinterKey,sakuraTeaKey].some(key=>url.endsWith(characterSource(key,'').url)))info.settled++;}
  };
  const oldUpdate=CharacterMotion.prototype.update;
  for(const method of ['attach','changeOutfit']){
   const perform=CharacterMotion.prototype[method];
   CharacterMotion.prototype[method]=function(...args){
    perform.apply(this,args);
+   if(method==='attach')info.attachments++;
    info.active=key(this.character);info.changes.push(info.active);
   };
  }

@@ -2,13 +2,13 @@ import {after,test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {readFileSync} from 'node:fs';
-import {OrthographicCamera,Scene} from 'three';
+import {OrthographicCamera,Scene,Vector3} from 'three';
 import {parseGLB} from './parse-glb.mjs';
 
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
 after(()=>server.close());
 const load=name=>server.ssrLoadModule('/src/character/'+name+'.ts');
-const {characterSource,defaultCharacterKey:sage,starWitchKey:witch,sakuraTeaKey:tea}=await load('assets');
+const {characterSource,defaultCharacterKey:sage,starWitchKey:witch,berryWinterKey:berry,sakuraTeaKey:tea,isCostume}=await load('assets');
 const {lateNight}=await load('local-time');
 const {exchangeCostume,fitSageSleeves}=await load('costume');
 const {NightRest}=await load('night-rest');
@@ -53,7 +53,7 @@ test('visible quiet time gates drowsiness, waking resets it, reduced motion goes
 });
 
 test('the raised-arm fit affects only the original cotton underarms and never accumulates',async()=>{
- for(const key of [sage,witch,tea]){
+ for(const key of [sage,witch,berry,tea]){
   const actor=await model(key);
   try{
    const surfaces=[];
@@ -86,7 +86,13 @@ test('the raised-arm fit affects only the original cotton underarms and never ac
  }
 });
 
-for(const outfit of [witch,tea])test(outfit+' keeps the face, hair, body, joints, morphs and original clips',async()=>{
+test('only registered Caelis rig variants can exchange layers in place',()=>{
+ for(const key of [sage,witch,berry,tea])assert.ok(isCostume(key),key);
+ for(const key of ['builtin:caelis/local-time','builtin:caelis/unknown','builtin:whale-girl/maid','other/caelis/berry-winter'])
+  assert.equal(isCostume(key),false,key);
+});
+
+for(const outfit of [witch,berry,tea])test(`${outfit} keeps the face, hair, body, joints, morphs and original clips`,async()=>{
  const a=await model(sage),b=await model(outfit);
  try{
   const meshes=(root,part)=>{
@@ -130,9 +136,14 @@ for(const outfit of [witch,tea])test(outfit+' keeps the face, hair, body, joints
      assert.ok(equalBuffer(track.values,copy.tracks[i].values));
     }
    }
-   const fabric=Array.from(dressed.parser.associations.keys()).find(m=>m.map);
-   fabric.map=null;
-   assert.throws(()=>prepareCharacter(dressed,characterSource(outfit,'')),/Missing character fabric/);
+   const fabrics=Array.from(dressed.parser.associations.keys()).filter(m=>m.map);
+   assert.equal(new Set(fabrics.map(m=>m.map)).size,outfit===berry?3:2);
+   for(const fabric of fabrics){
+    const originalMap=fabric.map;
+    fabric.map=null;
+    assert.throws(()=>prepareCharacter(dressed,characterSource(outfit,'')),/Missing character fabric/);
+    fabric.map=originalMap;
+   }
   }finally{releaseModel(original.scene);releaseModel(dressed.scene);}
  }finally{a.dispose();b.dispose();}
 });
@@ -254,11 +265,11 @@ test('outfits continue the live clip, face, gesture, gaze and stride at the same
     assert.deepEqual(pose(),before,state);
    };
    assertLayers(a,b);
-   const sakura=await model(tea);
-   try{assertLayers(a,sakura);}finally{sakura.dispose();}
-   if(depth===1)assert.ok(face(a.root,'blinkLeft')>.99,state);
-   const day=await model(sage);
-   try{assertLayers(a,day);}finally{day.dispose();}
+   for(const key of [berry,tea,sage]){
+    const next=await model(key);
+    try{assertLayers(a,next);}finally{next.dispose();}
+    if(depth===1)assert.ok(face(a.root,'blinkLeft')>.99,state);
+   }
    if(state==='quiet')motion.rest(true);
    for(let i=0;i<30;i++)motion.update(1/30,4000+i*1000/30,activity,context,0);
    if(depth)assert.ok(face(a.root,'blinkLeft')<.1,'natural wake');
@@ -280,8 +291,10 @@ test('switching outfits preserves an in-flight prop request and its original rec
   assert.equal(calls.length,1);
   const [request]=calls;assert.equal(request[0],'LaunchPlane');
   motion.changeOutfit(b);
-  const sakura=await model(tea);
-  try{motion.changeOutfit(sakura);}finally{sakura.dispose();}
+  for(const key of [berry,tea]){
+   const next=await model(key);
+   try{motion.changeOutfit(next);}finally{next.dispose();}
+  }
   assert.equal(scene.children.length,1);assert.equal(scene.children[0],plane);
   launch.resolve(true);
   await new Promise(resolve=>setImmediate(resolve));
@@ -290,4 +303,128 @@ test('switching outfits preserves an in-flight prop request and its original rec
   assert.deepEqual(calls,[request,['FinishPlane',request[1],false]]);
  }finally{motion.dispose();a.dispose();b.dispose();}
  assert.equal(scene.children.length,0);assert.equal(calls.length,2);
+});
+
+test('a standing feedback crossfade keeps the drawn thinking pose until the next tick',async t=>{
+ propFixture(t);
+ t.mock.method(Math,'random',()=>.75);
+ for(const key of [sage,witch,berry,tea]){
+  const actor=await model(key),motion=await CharacterMotion.load(actor);
+  try{
+   const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);
+   camera.position.z=5;camera.updateMatrixWorld();
+   motion.attach(new Scene(),camera);motion.rest(false);motion.setActivity('working',true);
+   let frame=0,activity='working';
+   const tick=()=>{motion.update(1/30,++frame*1000/30,activity);motion.view();};
+   const point=name=>actor.root.getObjectByName(name).getWorldPosition(new Vector3());
+   const wrist=()=>point('handR').project(camera).multiply(new Vector3(90,120,0));
+   const axis=()=>actor.root.getObjectByName('handR').localToWorld(new Vector3(0,1,0)).sub(point('handR'));
+   const changed=action=>{
+    const before=['head','upper_armR','forearmR','handR'].map(point);
+    action();motion.view();
+    assert.deepEqual(['head','upper_armR','forearmR','handR'].map(point),before,'no bind pose flash between ticks');
+   };
+   while(frame<122)tick();
+   assert.ok(point('handR').y>1,'hand has reached cheek');
+   changed(()=>motion.setActivity(activity='idle',true));
+   while(frame<126)tick();
+   changed(()=>assert.equal(motion.react('celebrate'),true));
+   assert.equal(actor.player.feedback,'celebrate');
+   const initial=wrist();
+   let previous=initial,direction=axis();
+   for(let i=0;i<24;i++){
+    tick();
+    const current=wrist();
+    assert.ok(previous.distanceTo(current)<7,`wrist moved ${previous.distanceTo(current)} px on frame ${frame}`);
+    assert.ok(direction.angleTo(axis())<Math.PI/6,`palm snapped on frame ${frame}`);
+    previous=current;direction=axis();
+   }
+   assert.ok(initial.distanceTo(previous)>20,'the authored celebration takes over');
+  }finally{motion.dispose();actor.dispose();}
+ }
+});
+
+function caelisOutfits(){
+ const pack=JSON.parse(readFileSync('resources/character-pack.json','utf8'));
+ return pack.characters.find(c=>c.id===pack.defaultCharacter).variants.map(({id})=>({
+  id,key:id===pack.defaultVariant?sage:sage+'/'+id,
+ }));
+}
+
+test('the greeting, invitation and celebration turn the palms without flattening the wrist',async t=>{
+ propFixture(t);
+ t.mock.method(Math,'random',()=>.75);
+ for(const {id,key} of caelisOutfits())await t.test(id,async()=>{
+  const actor=await model(key);
+  const motion=await CharacterMotion.load(actor);
+  try{
+   const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);
+   camera.position.z=5;camera.updateMatrixWorld();
+   motion.attach(new Scene(),camera);
+   function play(name,frames){
+    motion.rest(false);motion.setActivity('idle',true);
+    if(name==='celebrate')assert.equal(motion.react(name),true);
+    else motion.preview('near',name,'idle');
+    for(let i=1;i<=frames;i++){motion.update(1/30,i*1000/30,'idle');motion.view();}
+   }
+   // Measure the palm plane after IK, wrist limits and smoothing.
+   function palm(side){
+    const at=name=>actor.root.getObjectByName(name+side).getWorldPosition(new Vector3());
+    const wrist=at('hand'),axis=at('middle01').sub(wrist);
+    assert.ok(axis.angleTo(wrist.sub(at('forearm')))<Math.PI/6,'the wrist follows the forearm');
+    return axis.cross(at('pinky01').sub(at('index01'))).normalize().multiplyScalar(side==='L'?1:-1);
+   }
+   play('wave',31);
+   assert.ok(palm('L').z<-.75,'the palm faces the viewer through the wave');
+   play('ask',44);
+   const ask=palm('L');
+   assert.ok(ask.y>.7&&ask.z<-.2,'the offered hand turns out and up');
+   play('celebrate',25);
+   for(const side of ['L','R'])assert.ok(palm(side).z>.75,'the open arms show both hand silhouettes');
+  }finally{motion.dispose();actor.dispose();}
+ });
+});
+
+test('working near a moving pointer keeps the right fingers and cuff clear of the jaw',async t=>{
+ propFixture(t);
+ const {transitionTake}=await import('../art/caelis/star-witch/transitions.js');
+ const takes={'wake-work':[122,136,176,203],'work-turn':[84,85,86,87,88,89,145,299]};
+ for(const {id,key} of caelisOutfits())for(const [take,frames] of Object.entries(takes))await t.test(id+' '+take,async()=>{
+  const actor=await model(key),motion=await CharacterMotion.load(actor);
+  try{
+   const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);
+   camera.position.z=5;camera.updateMatrixWorld();
+   motion.attach(new Scene(),camera);motion.rest(false);
+   const advance=transitionTake(take,motion);
+   // Check separating planes against the skinned vertices, including view
+   // morphs. The cuff sits further back under the jaw than the fingertips.
+   function extent(part,axis){
+    const face=part==='Caelis_face',v=new Vector3();
+    let edge=-Infinity;
+    actor.root.getObjectByName(part).traverse(mesh=>{
+     if(!mesh.isSkinnedMesh||face&&mesh.material.name!=='Peach blush gradient')return;
+     const p=mesh.geometry.attributes.position;
+     for(let i=0;i<p.count;i++){
+      // The shared right forearm, hand and cuff in bind space.
+      if(!face&&(p.getX(i)>-.305||p.getY(i)<.6))continue;
+      mesh.getVertexPosition(i,v).applyMatrix4(mesh.matrixWorld);
+      edge=Math.max(edge,v.dot(axis));
+     }
+    });
+    assert.ok(Number.isFinite(edge),part);
+    return edge;
+   }
+   for(let i=1;i<=frames.at(-1);i++){
+    advance(i);motion.view();
+    if(!frames.includes(i))continue;
+    actor.root.updateMatrixWorld(true);
+    for(const [part,axis] of [['Caelis_body',new Vector3(.3,1,-.3)],['Caelis_clothing',new Vector3(.3,1,-.1)]]){
+     axis.normalize();
+     const gap=-extent('Caelis_face',axis.clone().negate())-extent(part,axis);
+     assert.ok(gap>0,`${part} crossed the cheek plane on frame ${i} (gap ${gap})`);
+     if(part==='Caelis_body'&&(i===136||i===86))assert.ok(gap<.04,'keep the thinking hand near the cheek');
+    }
+   }
+  }finally{motion.dispose();actor.dispose();}
+ });
 });

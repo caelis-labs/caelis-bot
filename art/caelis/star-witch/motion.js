@@ -8,7 +8,7 @@ import {transitionEpisodes,transitionTake} from './transitions';
 import {installTransport} from '../../../frontend/src/transport';
 import {characterProfile} from '../../../frontend/src/character/profile';
 import {CharacterMotion} from '../../../frontend/src/character/character-motion';
-import {characterSource,defaultCharacterKey,starWitchKey,sakuraTeaKey} from '../../../frontend/src/character/assets';
+import {characterSource,defaultCharacterKey,starWitchKey} from '../../../frontend/src/character/assets';
 import {loadCharacter} from '../../../frontend/src/character/load';
 
 const w=315,h=420,half=1.05,bottom=-2.8*44/240,top=bottom+2.8;
@@ -61,9 +61,10 @@ function capOpenCuffs(root,material,rings){
   root.add(cap);
  }
 }
-function sleeveTest(root,renderer,scene,camera,rings){
- // The original body uses one material. Mark its arm (bind space excluding
- // hands) red. The dark occluders still participate in normal depth tests.
+function coverageTest(root,renderer,scene,camera,rings,sockHeight){
+ // Mark covered skin in bind space. Test the arms (excluding hands) and
+ // lower legs separately so that each gets its own positive control.
+ const region=sockHeight?'bindPos.y<'+sockHeight:'bindPos.y>.66 && bindPos.y<.985 && x>.092&&x<.398';
  const blocked=new MeshBasicMaterial({color:0x111111,side:DoubleSide});
  const mask=new MeshBasicMaterial({color:0xff0000,side:DoubleSide});
  // At MSAA edges the pixel center can be outside a narrow finger. Sample
@@ -72,7 +73,7 @@ function sleeveTest(root,renderer,scene,camera,rings){
  mask.onBeforeCompile=shader=>{
   shader.vertexShader='centroid varying vec3 bindPos;\n'+shader.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n bindPos=position;');
   shader.fragmentShader='centroid varying vec3 bindPos;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',
-   '#include <opaque_fragment>\n float x=abs(bindPos.x); gl_FragColor=vec4(bindPos.y>.66 && bindPos.y<.985 && x>.092&&x<.398 ? vec3(1.,0.,0.):vec3(0.,.2,.35),1.);');
+   '#include <opaque_fragment>\n float x=abs(bindPos.x); gl_FragColor=vec4('+region+' ? vec3(1.,0.,0.):vec3(0.,.2,.35),1.);');
  };
  if(rings)capOpenCuffs(root,blocked,rings);
  const previous=new Map();
@@ -98,12 +99,12 @@ function sleeveTest(root,renderer,scene,camera,rings){
   sample(frame){
    if(!rows.length){
     // Positive control per episode. Without the garment the same pixel
-    // test must actually see both bare arms.
+    // test must actually see the skin underneath.
     const hidden=Array.from(previous.keys()).filter(mesh=>mesh.visible&&mesh.material===blocked);
     for(const mesh of hidden)mesh.visible=false;
     const control=count();
     for(const mesh of hidden)mesh.visible=true;
-    if(control<100)throw Error('Inconclusive arm mask '+control);
+    if(control<100)throw Error('Inconclusive skin mask '+control);
    }
    for(const angle of angleList){
     const a=angle*Math.PI/180;
@@ -119,7 +120,7 @@ function sleeveTest(root,renderer,scene,camera,rings){
  };
 }
 
-function singleTake(name,motion){
+export function singleTake(name,motion){
  const activity=['working','waiting','dreaming'].includes(name)?name:'idle';
  motion.setActivity(activity,true);
  if(['nod','celebrate','attention'].includes(name))motion.react(name);
@@ -136,14 +137,15 @@ function singleTake(name,motion){
  };
 }
 
-export async function render(data,preview,{mode,sage,tea,rings,transitions}){
+export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
  const episodes=transitions?transitionEpisodes:singleEpisodes;
  const sampleEvery=transitions?2:6;
  installTransport(async(_service,method)=>{if(method==='LaunchPlane')return false;throw Error('Unexpected call '+method);});
- const sleeves=mode==='sleeves',url=URL.createObjectURL(new Blob([data]));
- const source={...characterSource(sage?defaultCharacterKey:tea?sakuraTeaKey:starWitchKey,''),url};
+ const coverage=mode==='sleeves'||mode==='boots',url=URL.createObjectURL(new Blob([data]));
+ const source={...characterSource(outfit?.key??(sage?defaultCharacterKey:starWitchKey),''),url};
+ if(!source.presentation.rig)throw Error('Review requires a registered rig');
  const renderer=new WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true});
- renderer.setClearColor(0,0);renderer.setSize(w,h);renderer.setPixelRatio(sleeves?1:1.6);
+ renderer.setClearColor(0,0);renderer.setSize(w,h);renderer.setPixelRatio(coverage?1:1.6);
  const camera=new OrthographicCamera(-half,half,top,bottom,.1,20);
  camera.position.z=5;camera.updateMatrixWorld();
  const report={},samples={},sheet=document.createElement('canvas');
@@ -163,7 +165,7 @@ export async function render(data,preview,{mode,sage,tea,rings,transitions}){
   const motion=await CharacterMotion.load(character);
   // Reproduce the actual in-memory underarm fit in the Blender BVH test.
   let cotton;
-  if(!index&&sage&&!sleeves)root.traverse(o=>{
+  if(!index&&sage&&!coverage)root.traverse(o=>{
    if(o.material?.name==='Caelis / garden cream cotton')cotton=o.geometry.attributes.position.array;
   });
   const original=cotton?.slice();
@@ -178,8 +180,8 @@ export async function render(data,preview,{mode,sage,tea,rings,transitions}){
   }
   if(scene.children.length!==2)throw Error('Missing prop');
   const advance=transitions?transitionTake(name,motion):singleTake(name,motion);
-  const lights=sleeves?undefined:characterProfile(renderer,scene,root,true);
-  const test=sleeves?sleeveTest(root,renderer,scene,camera,rings):undefined;
+  const lights=coverage?undefined:characterProfile(renderer,scene,root,true);
+  const test=coverage?coverageTest(root,renderer,scene,camera,rings,mode==='boots'?outfit.sockHeight:0):undefined;
   const frames=Math.round(duration*30),peakFrame=Math.round(peak*30);
   const box=new Box3(),episode=new Box3(),series=samples[name]=[];
   let skin,cheek;
@@ -187,14 +189,14 @@ export async function render(data,preview,{mode,sage,tea,rings,transitions}){
    if(o.isSkinnedMesh)skin=o.skeleton;
    if(o.material?.name==='Peach blush gradient')cheek=o;
   });
-  if(tea)samples.views??=['view3QLeft','view3QRight','viewSideLeft','viewSideRight'];
+  if(outfit?.recordFaceViews)samples.views??=['view3QLeft','view3QRight','viewSideLeft','viewSideRight'];
   samples.bones??=skin.bones.map(b=>b.name);
   if(skin.bones.length!==61)throw Error('Unexpected skeleton');
   for(let i=1;i<=frames;i++){
    advance(i);
    motion.view();
    if(test){
-    if(tea||i%sampleEvery===1||i===peakFrame||i===frames)test.sample(i);
+    if(outfit?.checkEveryFrame||i%sampleEvery===1||i===peakFrame||i===frames)test.sample(i);
     continue;
    }
    if(!preview||i%3===1||i===peakFrame||i===frames){
@@ -202,7 +204,7 @@ export async function render(data,preview,{mode,sage,tea,rings,transitions}){
     episode.union(box);
     const sample=[i,Array.from(skin.boneMatrices.subarray(0,skin.bones.length*16),x=>Math.round(x*1e7)/1e7)];
     // The tea cuff comes closest to the jaw during a head turn.
-    if(tea)sample.push(samples.views.map(key=>cheek.morphTargetInfluences[cheek.morphTargetDictionary[key]]));
+    if(outfit?.recordFaceViews)sample.push(samples.views.map(key=>cheek.morphTargetInfluences[cheek.morphTargetDictionary[key]]));
     series.push(sample);
    }
    if(i===peakFrame){
@@ -230,9 +232,9 @@ export async function render(data,preview,{mode,sage,tea,rings,transitions}){
   }
   motion.dispose();test?.dispose();lights?.dispose();character.dispose();
  }
- if(sleeves){
-  await window.save(rings?'sleeves-capped.json':'sleeves.json',JSON.stringify(report));
-  if(Object.values(report).flat().some(r=>r.exposed))throw Error('Inspect exposed arm pixels');
+ if(coverage){
+  await window.save(rings?'sleeves-capped.json':mode+'.json',JSON.stringify(report));
+  if(Object.values(report).flat().some(r=>r.exposed))throw Error('Inspect exposed skin for '+mode);
  }else{
   await window.save('frames.json',JSON.stringify(samples));
   await window.save('bounds.json',JSON.stringify(report,null,2));

@@ -27,7 +27,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "3d57095a5e101b9397d03bbe3496a9586b184cdd4f0022a07196e7ee6a402e90",
+            "sourceSHA256": "7ef170d3fa7c4be4dad2c4a09a7c7120f1a5c1d768141e50ee35eb9beb5b7be3",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -64,7 +64,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "24ab6aa93ddfb97a1633ed5b8ee620931b1767da6a76196283966c7029bba7d2",
+            "sourceSHA256": "6821753e46a2e79e019bbc4cc9ccd769df86fccc24ab0c210f7e60076fcaa287",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -79,6 +79,43 @@
               "listen": "frontend/public/portraits/caelis-star-witch-v1/listen.webp",
               "delight": "frontend/public/portraits/caelis-star-witch-v1/delight.webp",
               "dreaming": "frontend/public/portraits/caelis-star-witch-v1/dreaming.webp"
+            }
+          }
+        },
+        {
+          "id": "berry-winter",
+          "model": "frontend/public/models/caelis-berry-winter-v1.glb",
+          "capabilities": [
+            "body-v1",
+            "face-v1",
+            "hands-v1",
+            "view-v1",
+            "drag-run-v1"
+          ],
+          "presentation": {
+            "rig": "desktop-pet-v1",
+            "run": {"yaw": 1.15, "strideHz": [1.35, 2.5]},
+            "idle": ["idle"],
+            "activities": {"working": "working"},
+            "feedback": {"waiting": "attention", "attention": "attention", "nod": "nod", "celebrate": "celebrate"}
+          },
+          "portrait": {
+            "version": 1,
+            "sourceSHA256": "c699c178dcfd2575b969bf19264e61d467555117674b9c19abfd294288c2c6dd",
+            "frameSize": 128,
+            "columns": 12,
+            "frameCount": 120,
+            "fps": 20,
+            "poster": "frontend/public/portraits/caelis-berry-winter-v1/poster.png",
+            "clips": {
+              "companion": "frontend/public/portraits/caelis-berry-winter-v1/companion.webp",
+              "think": "frontend/public/portraits/caelis-berry-winter-v1/think.webp",
+              "scan": "frontend/public/portraits/caelis-berry-winter-v1/scan.webp",
+              "focus": "frontend/public/portraits/caelis-berry-winter-v1/focus.webp",
+              "waiting": "frontend/public/portraits/caelis-berry-winter-v1/waiting.webp",
+              "listen": "frontend/public/portraits/caelis-berry-winter-v1/listen.webp",
+              "delight": "frontend/public/portraits/caelis-berry-winter-v1/delight.webp",
+              "dreaming": "frontend/public/portraits/caelis-berry-winter-v1/dreaming.webp"
             }
           }
         },
@@ -101,7 +138,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "a491fc6273b5f08aa425acf85b312058b1a71e9b54be2d6cfda524ebdabef270",
+            "sourceSHA256": "51408d4dc656f0a511c9624b4512b6bf1ad0d3a900f3299b13a6a229d6243aac",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -169,12 +206,12 @@
     {
       "path": "frontend/public/models/caelis-garden-outfit-v3.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "3d57095a5e101b9397d03bbe3496a9586b184cdd4f0022a07196e7ee6a402e90"
+      "sha256": "7ef170d3fa7c4be4dad2c4a09a7c7120f1a5c1d768141e50ee35eb9beb5b7be3"
     },
     {
       "path": "frontend/public/models/caelis-star-witch-v1.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "24ab6aa93ddfb97a1633ed5b8ee620931b1767da6a76196283966c7029bba7d2"
+      "sha256": "6821753e46a2e79e019bbc4cc9ccd769df86fccc24ab0c210f7e60076fcaa287"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/poster.png",
@@ -222,6 +259,56 @@
       "sha256": "deafc94f54213a8f91ec941263b670a8fc4d33ab8ccb47ab8c69aa00c85fd997"
     },
     {
+      "path": "frontend/public/models/caelis-berry-winter-v1.glb",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "c699c178dcfd2575b969bf19264e61d467555117674b9c19abfd294288c2c6dd"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/poster.png",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "9cec21f9cf737e97f3e8725938aeb868887a90b1138eb5e6a638be4933708d28"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/companion.webp",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "7043909fa254355fc370486eec1d508405edd816f5e139f19dbde1ec906a30a3"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/think.webp",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "50c7c5f77bf37a59f3eb557eab969071ef0cd082bfdfb8e03c83483270c793ce"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/scan.webp",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "d5f223fbe121f493804c7a8a828923b98e9a1d64012b202c7a0d92be113078cc"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/focus.webp",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "9a6141b6cfb47812cef87977ec9d2b4863867c6c397a8d15dd9f249372d17685"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/waiting.webp",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "a8f581237b0c3e7147aded3c005a90cf7cc7b26987e22deb008e3783ee01aa6e"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/listen.webp",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "99e348e5365b98bebab58231de7cfa8e6abe902f99d3066f927c0ef42bff0557"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/delight.webp",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "1d9fca4d2bf2446614bf4b0ae6e8e8845f6cdef2972e011530c72f130a4627ab"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v1/dreaming.webp",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "e7396296b01d08493fef331df4830a830b6d801a977466d09cc993ba667ae9e4"
+    },
+    {
       "path": "frontend/public/models/stick.glb",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "5b443c2e6c850426a6bbc09f9960b8bb5dc51ebeccfbefe1f560ba4708022ede"
@@ -234,7 +321,7 @@
     {
       "path": "frontend/public/models/caelis-SOURCES.md",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "12a38bcc8b01112327bf3265cba37da835b5b2980032c8b2471320ba882b6f21"
+      "sha256": "d0dcec4f32ca8ce6016b1ac067cba8a74969f6d697a477feb7c202b355139b53"
     },
     {
       "path": "frontend/public/icons/caelis-avatar.png",
@@ -324,7 +411,7 @@
     {
       "path": "frontend/public/models/caelis-sakura-tea-v1.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "a491fc6273b5f08aa425acf85b312058b1a71e9b54be2d6cfda524ebdabef270"
+      "sha256": "51408d4dc656f0a511c9624b4512b6bf1ad0d3a900f3299b13a6a229d6243aac"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v1/poster.png",
@@ -372,5 +459,5 @@
       "sha256": "5c8b0b2d7f8e6317434ea408219418d68fd6ef2e6d5af5a9fc115daedef0e16c"
     }
   ],
-  "version": "0.7.3"
+  "version": "0.7.4"
 }

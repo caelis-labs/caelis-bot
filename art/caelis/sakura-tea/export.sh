@@ -12,7 +12,12 @@ if [[ "${1:-}" == --cut ]]; then
   for name in orchard eyelet; do
     rsvg-convert "$d/$name.svg" -o "$d/$name.png"
   done
-  run_blender art/caelis/shipped-sage-dress.blend "$d/make-outfit.py"
+  # Cut around the fitted wrists. The stock scene is also used by other generators.
+  fit_dir=$(mktemp -d "$out/hand-fit.XXXXXXXX")
+  master="$fit_dir/shipped-sage-dress.blend"
+  trap 'rm -f "$master"; rmdir "$fit_dir"' EXIT
+  run_blender art/caelis/shipped-sage-dress.blend art/caelis/fit_hands.py -- "$master"
+  run_blender "$master" "$d/make-outfit.py"
 elif [[ $# != 0 ]]; then
   echo 'Expected --cut or no argument' >&2
   exit 2

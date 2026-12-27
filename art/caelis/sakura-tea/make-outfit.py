@@ -1,11 +1,14 @@
-"""Run in a clean Blender process with the shared shipped-sage-dress.blend."""
+"""Cut Sakura Tea on the hand-fitted copy of Sage Dress v3 made by export.sh."""
 from pathlib import Path
 import sys
 
 import bpy
 
 here = Path(__file__).resolve().parent
-assert Path(bpy.data.filepath).resolve() == here.parent / "shipped-sage-dress.blend"
+assert Path(bpy.data.filepath).name == "shipped-sage-dress.blend"
+assert bpy.context.scene.objects["Caelis / continuous fitted body"].get("caelisHandFit") == 1, (
+    "Use export.sh --cut to fit the shared hands before measuring the wrists"
+)
 sys.path.insert(0, str(here))
 
 from blouse import blouse
@@ -21,7 +24,7 @@ skirt()
 barrette()
 for side, sign in (("L", 1), ("R", -1)):
     shoes(side, sign)
-    # Match the live wrist and elbow anchors used by both released outfits.
+    # Match the live wrist and elbow anchors of the other Caelis outfits.
     key = "left" if sign == 1 else "right"
     scene["desktopPetWristRest"][key] = [.397*sign, .667, .083]
     scene["desktopPetArmPole"][key] = [.42*sign, .767, -.054]

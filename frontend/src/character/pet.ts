@@ -1,5 +1,5 @@
 import { observeCharacterCanvas, petWidth as width, petHeight as height } from './canvas-resolution';
-import { characterSource, defaultCharacterKey, fallbackCharacter, starWitchKey, sakuraTeaKey } from './assets';
+import { characterSource, defaultCharacterKey, fallbackCharacter, isCostume } from './assets';
 import { observeAppearance, builtinAppearance, type Appearance } from '../appearance';
 import { MeshBasicMaterial, OrthographicCamera, Scene, WebGLRenderer, WebGLRenderTarget } from 'three';
 import { loadCharacter, type LoadedCharacter } from './load';
@@ -133,7 +133,6 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
   motion.dispose();profile.dispose();scene.remove(character.root);character.dispose();
  }
  let generation=0,requested='',retry=0,latestAppearance=builtinAppearance;
- const isCostume=(key:string)=>key===defaultCharacterKey||key===starWitchKey||key===sakuraTeaKey;
  const selected=(value:Appearance)=>{
   if(disposed||value.revision<latestAppearance.revision)return;
   const newer=value.revision>latestAppearance.revision;

@@ -36,7 +36,7 @@ async(page,noGL=false)=>{
   };
  });
  await open();await enter();await ready();
- for(const [name,folder] of [['鼠尾草裙','caelis-sage-v3'],['星空小魔女','caelis-star-witch-v1'],['樱粉茶会','caelis-sakura-tea-v1'],['鲸鱼娘','whale-girl-maid-v1']]){
+ for(const [name,folder] of [['鼠尾草裙','caelis-sage-v3'],['星空小魔女','caelis-star-witch-v1'],['莓果冬日','caelis-berry-winter-v1'],['樱粉茶会','caelis-sakura-tea-v1'],['鲸鱼娘','whale-girl-maid-v1']]){
   if(name!=='鼠尾草裙'){
    const request=page.waitForRequest(r=>r.url().endsWith('/'+folder+'/poster.png')&&r.resourceType()==='fetch');
    await choose(name);await request;await ready();
