@@ -99,7 +99,13 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
  const visibility=(e:Event)=>{visibilityEvents++;visible=(e as CustomEvent<boolean>).detail;lifecycleChanged();};
  const activityChanged=(e:Event)=>{
   const value=(e as CustomEvent<Activity>).detail;if(!activities.includes(value))return;
-  activityEvents++;wake();activity=value;current?.motion.setActivity(activity,acceptsFeedback());redraw();
+  activityEvents++;wake();activity=value;
+  // Only a live change has an outgoing pose. Initial loads, suspended
+  // drags and reduced motion still sample their resting frame immediately.
+  if(activity==='dreaming'&&current?.motion.whaleGirl&&canDraw()&&!reduced.matches&&!context?.interaction.dragging){
+   current.motion.settleToSleep();
+  }else current?.motion.setActivity(activity,acceptsFeedback());
+  redraw();
  };
  const contextChanged=(e:Event)=>{
   contextEvents++;context=(e as CustomEvent<DesktopContext>).detail;

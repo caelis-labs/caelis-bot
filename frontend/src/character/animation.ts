@@ -158,6 +158,13 @@ export class CharacterAnimation {
   if(value===this.reduced)return;
   this.rest(value);
  }
+ get enteringDream(){return this.activity==='dreaming'&&!!this.blend;}
+ fadeToBase(activity=this.activity){
+  this.activity=activity;
+  this.resetTimers();
+  // Cancel feedback immediately but keep its current pose in the crossfade.
+  this.play(this.base());
+ }
  setActivity(activity:Activity,animate=true){
   if(activity===this.activity)return;
   this.activity=activity;

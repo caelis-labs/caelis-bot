@@ -166,7 +166,7 @@ def finish_cels(scene, fabric, linear):
         return mat
 
     marine=ink("Marine contour","263252")
-    warm=ink("Warm skin contour","b27e79")
+    warm=ink("Warm skin contour","965c68")
     for obj in list(scene.objects):
         if obj.type!="MESH":continue
         name=obj.name

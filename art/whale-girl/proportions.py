@@ -296,3 +296,46 @@ def clear_curls(scene):
                 v.co.y-=.018*blend
                 v.co.x*=1-.022*blend
         obj.data.update()
+
+
+def seat_cuffs(scene, rig):
+    """Fit the two gathers to the new forearm and keep the band on that bone."""
+    for side in ('L','R'):
+        elbow=rig.data.bones['forearm.'+side].head_local
+        axis=(rig.data.bones['hand.'+side].head_local-elbow).normalized()
+        sleeve=scene.objects['Gathered sleeve and lace.'+side]
+        shell=scene.objects['Contour / '+sleeve.name]
+        button=scene.objects['Pearl cuff button.'+side]
+        n=SLEEVE_SECTIONS
+        # The old sleeve still carried upper-arm weights halfway down the
+        # forearm. Ease those out above the lace so a bent elbow cannot pull
+        # the inside of the band through the wrist.
+        def bind(obj,v,amount):
+            fore=obj.vertex_groups['forearm.'+side]
+            shifts=[(g.group,g.weight*amount) for g in v.groups if g.group!=fore.index]
+            for group,weight in shifts:
+                obj.vertex_groups[group].add([v.index],weight,'SUBTRACT')
+                fore.add([v.index],weight,'ADD')
+        for i in range(9,len(sleeve.data.vertices)//n):
+            ring=sleeve.data.vertices[i*n:i*n+n]
+            center=sum((v.co for v in ring),Vector())/n
+            shift=elbow+axis*(center-elbow).dot(axis)-center
+            fit=smooth(8,12,i)
+            if i==17:
+                anchor=min(ring,key=lambda v:(v.co-button.data.vertices[0].co).length).index
+            for v in ring:
+                radial=v.co-center
+                radial-=axis*radial.dot(axis)
+                # Preserve folds above and below the narrow woven band.
+                width=max(.044-radial.length,.007)
+                delta=(shift+radial.normalized()*width)*fit
+                for obj in (sleeve,shell):
+                    point=obj.data.vertices[v.index]
+                    point.co+=delta
+                    bind(obj,point,fit)
+                if i==17 and v.index==anchor:
+                    for point in button.data.vertices:
+                        point.co+=delta
+                        bind(button,point,1)
+        for obj in (sleeve,shell,button):
+            obj.data.update()

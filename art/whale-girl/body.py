@@ -287,7 +287,7 @@ def bind_clay(scene,rig,source):
     keep=set(outline_indices)
     bmesh.ops.delete(bm,geom=[v for v in bm.verts if v.index not in keep],context='VERTS')
     bm.normal_update()
-    for v in bm.verts:v.co+=.0008*v.normal
+    for v in bm.verts:v.co+=.0017*v.normal
     bmesh.ops.reverse_faces(bm,faces=list(bm.faces))
     bm.to_mesh(outline.data)
     bm.free()

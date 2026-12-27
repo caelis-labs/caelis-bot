@@ -272,17 +272,17 @@
     {
       "path": "frontend/public/models/whale-girl-maid-v1.glb",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "adaa629576efbf8469a73ea3628b3a52cd91136e9470488c4e89c1bb2a7d012b"
+      "sha256": "c709d54b6b189797b5679f15ab181249545484de18deb5ab3a934027d979ee42"
     },
     {
       "path": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "a31a75e41a1eb64fc11574179b3e63799543c55fc7d2a84ef4b7d0d24d828efb"
+      "sha256": "7d5639c686d486e1b17391013647ecfc7f7e77524ee4fd4b07fb1630b64dddde"
     },
     {
       "path": "frontend/public/models/whale-girl-SOURCES.md",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "9a905e268767047c4e1f11fe8110d910cfe206afa24a487dde1a2feb49722bc1"
+      "sha256": "12b37305e9ffc2e66526b8a727f416bc58a43e670ed699bcd3ac75544eae00d7"
     }
   ],
   "version": "0.7.5"

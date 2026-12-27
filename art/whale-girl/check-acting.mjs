@@ -134,9 +134,14 @@ console.log('Whale Girl: paired performances, resting posture, breathing and occ
 for(const clip of model.animations){
   const action=mixer.clipAction(clip).reset().setLoop(LoopOnce,1).play();
   action.clampWhenFinished=true;
-  let previous;
+  let previous,previousFan;
   for(let i=0;i<=Math.round(clip.duration*60);i++){
     mixer.setTime(i/60);
+    if(clip.name==='greet'){
+      const fan=model.scene.getObjectByName('tailfan').getWorldQuaternion(new Quaternion());
+      if(previousFan)assert.ok(fan.angleTo(previousFan)<.025,'the fluke should coast through a wave');
+      previousFan=fan;
+    }
     const weight=(mesh,key)=>mesh.morphTargetInfluences[mesh.morphTargetDictionary[key]];
     const blink=weight(faces[0],'Blink'),sleep=weight(faces[0],'Sleep');
     const closure=blink+weight(faces[0],'Joy');
@@ -171,6 +176,7 @@ for(const name of ['idle','nap','fluke']){
   const start=beat(1);
   if(name==='idle'){
     assert.ok(beat(49).head.x>start.head.x+.008&&beat(202).head.x<start.head.x-.008);
+    assert.ok(beat(196).blink>.99&&beat(206).blink<.01,'blink before the second turn settles');
     for(const f of [126,137,148]){
       const hold=beat(f);
       assert.ok(hold.head.distanceTo(start.head)<.001&&hold.tail.distanceTo(start.tail)<.001);
