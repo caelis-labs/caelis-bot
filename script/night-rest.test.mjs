@@ -340,3 +340,50 @@ test('a standing feedback crossfade keeps the drawn thinking pose until the next
   }finally{motion.dispose();actor.dispose();}
  }
 });
+
+test('working near a moving pointer keeps the right fingers and cuff clear of the jaw',async t=>{
+ propFixture(t);
+ const {transitionTake}=await import('../art/caelis/star-witch/transitions.js');
+ const takes={'wake-work':[122,136,176,203],'work-turn':[84,86,89,145,299]};
+ const pack=JSON.parse(readFileSync('resources/character-pack.json','utf8'));
+ const costumes=pack.characters.find(c=>c.id===pack.defaultCharacter).variants;
+ for(const {id} of costumes)for(const [take,frames] of Object.entries(takes))await t.test(id+' '+take,async()=>{
+  const key=id===pack.defaultVariant?sage:sage+'/'+id;
+  const actor=await model(key),motion=await CharacterMotion.load(actor);
+  try{
+   const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);
+   camera.position.z=5;camera.updateMatrixWorld();
+   motion.attach(new Scene(),camera);motion.rest(false);
+   const advance=transitionTake(take,motion);
+   // Check separating planes against the skinned vertices, including view
+   // morphs. The cuff sits further back under the jaw than the fingertips.
+   function extent(part,axis){
+    const face=part==='Caelis_face',v=new Vector3();
+    let edge=-Infinity;
+    actor.root.getObjectByName(part).traverse(mesh=>{
+     if(!mesh.isSkinnedMesh||face&&mesh.material.name!=='Peach blush gradient')return;
+     const p=mesh.geometry.attributes.position;
+     for(let i=0;i<p.count;i++){
+      // The shared right forearm, hand and cuff in bind space.
+      if(!face&&(p.getX(i)>-.305||p.getY(i)<.6))continue;
+      mesh.getVertexPosition(i,v).applyMatrix4(mesh.matrixWorld);
+      edge=Math.max(edge,v.dot(axis));
+     }
+    });
+    assert.ok(Number.isFinite(edge),part);
+    return edge;
+   }
+   for(let i=1;i<=frames.at(-1);i++){
+    advance(i);motion.view();
+    if(!frames.includes(i))continue;
+    actor.root.updateMatrixWorld(true);
+    for(const [part,axis] of [['Caelis_body',new Vector3(.3,1,-.3)],['Caelis_clothing',new Vector3(.3,1,-.1)]]){
+     axis.normalize();
+     const gap=-extent('Caelis_face',axis.clone().negate())-extent(part,axis);
+     assert.ok(gap>0,`${part} crossed the cheek plane on frame ${i} (gap ${gap})`);
+     if(part==='Caelis_body'&&(i===136||i===86))assert.ok(gap<.04,'keep the thinking hand near the cheek');
+    }
+   }
+  }finally{motion.dispose();actor.dispose();}
+ });
+});

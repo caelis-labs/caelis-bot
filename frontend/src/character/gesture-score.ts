@@ -20,7 +20,7 @@ export function gestureScore(frame:PerformanceFrame,relaxed=false):Score{
    chest:[-.025*w,-.025*w,-.030*w] as Point,
    head:[-.035*w,.055*w,(-.105+.016*beat)*w] as Point,rock:.18*beat*w};
   case 'think':return {...common,
-   wrists:{...(!relaxed?{left:[.22,.83,.29] as Point}:{}),right:[-.125,1.065,.24] as Point},
+   wrists:{...(!relaxed?{left:[.22,.83,.29] as Point}:{}),right:[-.125,relaxed?1.04:1.065,relaxed?.26:.24] as Point},
    poles:{...(!relaxed?{left:[.36,.74,.10] as Point}:{}),right:[relaxed?-.30:-.34,.77,relaxed?.14:.11] as Point},
    shift:.015*w,drop:.008*w,roll:-.038*w,pitch:.035*w,
    chest:[.025*w,.075*w,.06*w] as Point,

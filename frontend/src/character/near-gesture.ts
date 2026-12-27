@@ -49,7 +49,7 @@ export class NearGesturePose {
    }
   }
  }
- apply(dt:number,frame:PerformanceFrame|undefined,enabled:boolean,run?:{amount:number;phase:number;pace:number;airplane?:boolean},stretch=0,prop=0){
+ apply(dt:number,frame:PerformanceFrame|undefined,enabled:boolean,run?:{amount:number;phase:number;pace:number;airplane?:boolean},stretch=0,prop=0,chinPitch=0){
   this.influence+=(Number(enabled)-this.influence)*(1-Math.exp(-dt/.14));
   const influence=run?run.amount:this.influence;
   const anatomical=this.root.userData.desktopPetArmMotion?.version===1;
@@ -84,6 +84,9 @@ export class NearGesturePose {
    const response=run?.10:anatomical?Math.max(.36,this.root.userData.desktopPetArmMotion.response):.28;
    springPoint(arm.wrist,arm.velocity,target,dt,response);
    target.copy(arm.wrist);
+   // The fitted rig's jaw travels about .18 model units per radian here.
+   // Applying this after the wrist spring avoids lag on a quick head turn.
+   if(anatomical&&arm.anchor&&arm.side===-1&&!run)target.y-=.18*chinPitch;
    this.root.updateMatrixWorld(true);this.root.localToWorld(target);
    const pole=run?new Vector3(arm.side*.46,.73,.20):arm.anchor&&arm.anchorPole?this.root.worldToLocal(arm.anchor.localToWorld(arm.anchorPole.clone())):arm.restPole.clone();
    if(score?.poles[key])pole.lerp(new Vector3().fromArray(score.poles[key]!),frame!.amount);

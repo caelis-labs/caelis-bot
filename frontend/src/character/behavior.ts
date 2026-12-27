@@ -158,7 +158,10 @@ export class PoseLayer {
    this.rotate('hair.L',.04+Math.max(0,-turn)*.77,0,tilt*.7-.048);
    this.rotate('hair.R',.04+Math.max(0,turn)*.77,0,tilt*.7+.048);
   }
-  this.near.apply(dt,quiet||!nearEnabled||b==='stretch'?undefined:performance,nearEnabled,undefined,bell?stretch:0,care);
+  // Follow the same smoothed nod and release as the cheek, including when
+  // a pointer leaves or feedback interrupts the thinking pose.
+  const chinPitch=this.lastPerformance?.gesture==='think'?pitch*blend:0;
+  this.near.apply(dt,quiet||!nearEnabled||b==='stretch'?undefined:performance,nearEnabled,undefined,bell?stretch:0,care,chinPitch);
   const gestureWeight=quiet?0:performance?.amount??0;
   if(!anatomical){
    if(performance?.gesture==='think')this.rotate('head',gestureWeight*.065,0,gestureWeight*-.035);
