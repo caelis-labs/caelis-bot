@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256">
+  <title>Berry Winter · merlot twill, one complete sett</title>
+  <defs>
+    <g id="warp">
+      <path stroke="#4b0d22" stroke-width="73" opacity=".39" d="M128 0V256"/>
+      <path stroke="#3e0e26" stroke-width="9" opacity=".48" d="M79 0V256M177 0V256"/>
+      <path stroke="#631028" stroke-width="8" opacity=".5" d="M0 0V256M256 0V256"/>
+      <path stroke="#fc795c" stroke-width="22" opacity=".28" d="M25 0V256M231 0V256"/>
+      <path stroke="#ffb499" stroke-width="14" opacity=".65" d="M25 0V256M231 0V256"/>
+      <path stroke="#ffd4a3" stroke-width="3" opacity=".62" d="M12 0V256M38 0V256M218 0V256M244 0V256"/>
+      <path stroke="#ff8a76" stroke-width="3" opacity=".30" d="M101 0V256M155 0V256"/>
+    </g>
+    <pattern id="twill" patternUnits="userSpaceOnUse" width="16" height="16">
+      <path stroke="#24091b" stroke-width="3" opacity=".23" d="M-2 10L10-2M-2 26L26-2"/>
+      <path stroke="#ffe7c3" stroke-width="2" opacity=".14" d="M-2 6L6-2M-2 22L22-2"/>
+      <path stroke="#470f20" stroke-width="1" opacity=".19" d="M0 4H16M4 0V16M12 0V16M0 12H16"/>
+    </pattern>
+  </defs>
+  <path fill="#b72c38" d="M0 0H256V256H0Z"/>
+  <use xlink:href="#warp"/>
+  <use xlink:href="#warp" transform="rotate(90 128 128)" opacity=".92"/>
+  <path fill="url(#twill)" d="M0 0H256V256H0Z"/>
+</svg>

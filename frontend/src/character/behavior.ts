@@ -75,6 +75,7 @@ export class Spring {
 /** Restore pre-layer transforms even for constant tracks that PropertyMixer skips. */
 export class PoseLayer {
  private bones=new Map<string,{node:Object3D; base:Quaternion; position:Vector3}>();
+ private irisX=new Spring();private irisY=new Spring();
  private yaw=new Spring(); private pitch=new Spring(); private body=new Spring();
  private toss=new Spring(); private care=new Spring(); private stretch=new Spring(); private lean=new Spring();
  private sleep=new Spring();
@@ -115,6 +116,19 @@ export class PoseLayer {
   // Let the body complete wide turns instead of twisting through the cuff.
   const headYaw=bell?Math.max(-.28,Math.min(.28,targetYaw)):targetYaw;
   const yaw=this.yaw.step(headYaw*strength*gaze,dt,hover?.3:1.2),pitch=this.pitch.step(targetPitch*strength*gaze,dt,hover?.3:1.2);
+  // The eyes notice a nearby pointer before a hit on the silhouette.
+  // During a deliberate look, share the existing window or flight target.
+  let x=targetYaw*3,y=-targetPitch*5;
+  if(context&&!follow&&(hover||b!=='observe'&&b!=='inspect')){
+   const {actor,pointer}=context;
+   if(actor.width>0&&actor.height>0&&Number.isFinite(pointer.x)&&Number.isFinite(pointer.y)){
+    const dx=(pointer.x-actor.x)/actor.width-.5,dy=(pointer.y-actor.y)/actor.height-.70;
+    const near=ease((1.05-Math.hypot(dx,dy))/.4);
+    x=dx*2.55*near;y=dy*3.1*near;
+   }
+  }
+  const gain=(b==='dreaming'?0:strength)/Math.max(1,Math.hypot(x,y));
+  const ix=this.irisX.step(x*gain,dt,.115),iy=this.irisY.step(y*gain,dt,.115);
   const body=this.body.step(targetYaw*.45*strength,dt,.55);
   const care=this.care.step((b==='plane_care'||b==='plane_play')&&!quiet&&!oneShot?envelope:0,dt,.38);
   const toss=this.toss.step(b==='plane_play'&&!quiet&&!oneShot?ease((director.elapsed-1.35)/.6)*(1-ease((director.elapsed-2.4)/.8)):0,dt,.3);
@@ -137,19 +151,27 @@ export class PoseLayer {
   // A performance owns the whole posture. Props and one-shot clips keep their
   // own ownership, and direct interaction fades the standing pose away.
   const nearEnabled=b!=='dreaming'&&!oneShot&&b!=='plane_care'&&b!=='plane_play'&&(b!=='stretch'||bell);
-  const present=!quiet&&nearEnabled&&b!=='stretch'&&!!performance?.gesture;
+  // A work cue exists for a full second before the hand starts moving.
+  // Keep the outgoing wave or invitation while its spring is releasing.
+  const present=!quiet&&nearEnabled&&b!=='stretch'&&!!performance?.gesture&&performance.amount>0;
   if(present)this.lastPerformance=performance;
-  const blend=this.gestureBlend.step(present?performance!.amount:0,dt,.36);
+  const blend=this.gestureBlend.step(present?performance.amount:0,dt,.36);
   const anatomical=this.root.userData.desktopPetArmMotion?.version===1;
-  if(anatomical&&nearEnabled&&this.lastPerformance&&blend>.00001){
-   const score=gestureScore({...this.lastPerformance,amount:blend});
-   groundedPose(this.root,score.shift,score.drop,score.roll,score.pitch);
-   this.rotate('chest',...score.chest);this.rotate('head',...score.head);
-   tilt+=score.head[2]+score.chest[2];
-   this.rotate('hair.back',-score.pitch*.35,0,-score.roll*.3);
-  }else if(anatomical&&nearEnabled&&Math.abs(lean)>.00001){
-   groundedPose(this.root,-lean*.32,Math.abs(lean)*.12,-lean*.4,0);
-   this.rotate('head',0,0,-lean*.9);
+  if(anatomical){
+   const score=this.lastPerformance&&blend>.00001?gestureScore({...this.lastPerformance,amount:blend}):undefined;
+   // Share one planted stance. The idle weight shift recedes as a hand
+   // takes the lead, then returns without switching the whole torso.
+   const sway=lean*(1-blend);
+   if(score||Math.abs(sway)>.00001){
+    groundedPose(this.root,(score?.shift??0)-sway*.32,(score?.drop??0)+Math.abs(sway)*.12,
+     (score?.roll??0)-sway*.4,score?.pitch??0);
+    this.rotate('head',0,0,-sway*.9);
+   }
+   if(score){
+    this.rotate('chest',...score.chest);this.rotate('head',...score.head);
+    tilt+=score.head[2]+score.chest[2];
+    this.rotate('hair.back',-score.pitch*.35,0,-score.roll*.3);
+   }
   }
   if(bell){
    // Let gravity keep the ends of the long locks out of the widened skirt.
@@ -158,7 +180,13 @@ export class PoseLayer {
    this.rotate('hair.L',.04+Math.max(0,-turn)*.77,0,tilt*.7-.048);
    this.rotate('hair.R',.04+Math.max(0,turn)*.77,0,tilt*.7+.048);
   }
-  this.near.apply(dt,quiet||!nearEnabled||b==='stretch'?undefined:performance,nearEnabled,undefined,bell?stretch:0,care);
+  // Follow the same smoothed nod and release as the cheek, including when
+  // a pointer leaves or feedback interrupts the thinking pose.
+  const chinPitch=this.lastPerformance?.gesture==='think'?pitch*blend:0;
+  // During a one-shot the clip owns the arm. Its expression can still
+  // cue an authored wrist turn without starting another reach.
+  const handFrame=!quiet&&(oneShot||nearEnabled&&b!=='stretch')?performance:undefined;
+  this.near.apply(dt,handFrame,nearEnabled,undefined,bell?stretch:0,care,chinPitch);
   const gestureWeight=quiet?0:performance?.amount??0;
   if(!anatomical){
    if(performance?.gesture==='think')this.rotate('head',gestureWeight*.065,0,gestureWeight*-.035);
@@ -166,12 +194,16 @@ export class PoseLayer {
    if(performance?.gesture==='wave')this.rotate('head',0,0,gestureWeight*-.025);
   }
   this.hands.apply(dt,{performance:quiet||!nearEnabled?undefined:performance,dragging:context?.interaction.dragging,holding:director.holdsPlane&&!quiet&&!hover&&!oneShot});
+  // Ease back as the head catches up, without a reverse glance on exit.
+  const settle=1-.32*Math.max(0,Math.min(1,ix*yaw*4-iy*pitch*6));
+  return {x:ix*settle,y:iy*settle};
  }
  private sleepPose(depth:number,breath:number){
   this.rotate('head',depth*.12,0,-depth*.1);
   this.rotate('chest',depth*(.018+.008*breath));
  }
  stillSleep(){this.sleepPose(1,0);}
- settle(){this.near.reset();this.near.apply(0,undefined,true);this.hands.apply(0);}
- rest(){this.near.reset();this.restore();this.hands.reset();this.yaw.reset();this.pitch.reset();this.body.reset();this.care.reset();this.toss.reset();this.stretch.reset();this.lean.reset();this.sleep.reset();this.gestureBlend.reset();this.lastPerformance=undefined;}
+ distributeRoll(dt:number){this.near.distributeRoll(dt);}
+ settle(){this.near.reset();this.near.apply(0,undefined,true);this.hands.apply(0);this.distributeRoll(0);}
+ rest(){this.near.reset();this.restore();this.hands.reset();this.irisX.reset();this.irisY.reset();this.yaw.reset();this.pitch.reset();this.body.reset();this.care.reset();this.toss.reset();this.stretch.reset();this.lean.reset();this.sleep.reset();this.gestureBlend.reset();this.lastPerformance=undefined;}
 }

@@ -57,31 +57,38 @@ export class CharacterMotion {
   exchangeCostume(this.character.root,next.root);
  }
  get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run||this.character.presentation.lift);}
- private restore(){this.pointer?.restore();return this.rig?.restore();}
+ private restore(){this.pointer?.restore();this.rig?.restore();}
  setActivity(activity:Activity,animate:boolean){
   this.sleeping=activity==='dreaming';
-  const running=this.restore();
-  if(this.sleeping)this.resetMotion();
-  this.character.player.setActivity(activity,animate&&!this.dragging);this.rig?.capture();
-  // The host suppresses entry feedback while dragging. Synchronous draws
-  // still need the current stride, without advancing it a second time.
-  if(running&&!this.quiet&&!this.sleeping)this.rig?.resumeStride();
+  const {player}=this.character;
+  if(this.rig&&!this.quiet&&(this.sleeping||this.dragging)){
+   this.greeting.reset();
+   this.rig.resample(()=>player.setActivity(activity,false));
+  }else{
+   // Ordinary rig fades already start on the next tick. In reduced
+   // motion the base clip needs its relaxed arms immediately.
+   const fade=this.rig&&animate&&!this.quiet;
+   if(!fade)this.restore();
+   if(this.sleeping)this.resetMotion();
+   player.setActivity(activity,animate&&!this.dragging);
+   if(!fade)this.rig?.capture(this.quiet);
+  }
   if(activity!=='idle')this.rig?.interrupt();
  }
  react(feedback:Feedback){
   if(this.dragging||this.sleeping||this.quiet)return false;
-  const running=this.restore();
+  if(!this.rig)this.pointer?.restore();
   if(feedback==='touch')this.rig?.touch();
   const played=this.character.player.react(feedback);
-  this.rig?.capture();this.rig?.interrupt();
-  if(running)this.rig?.resumeStride();
+  this.rig?.interrupt();
   return played;
  }
  contextChanged(context?:DesktopContext){
   if(interactionBusy(context)||context?.pointer.hovering)this.rig?.interrupt();
   this.dragging=!!context?.interaction.dragging;
   if(this.character.player.oneShot&&(this.dragging||this.character.player.feedback==='greet'&&interactionBusy(context))){
-   this.restore();this.character.player.rest();this.rig?.capture();
+   if(this.rig)this.rig.resample(()=>this.character.player.rest());
+   else {this.restore();this.character.player.rest();}
   }
  }
  preview(kind:PreviewKind,name:string,activity:Activity){this.rig?.preview(kind,name,activity);}
@@ -89,6 +96,11 @@ export class CharacterMotion {
   const {player,root,presentation}=this.character;
   const awake=!this.quiet&&!this.sleeping;
   if(!this.quiet)this.restore();
+  // A running pet settles into sleep with its ordinary release curve.
+  if(this.rig&&this.sleeping&&this.drag.amount>0){
+   this.drag.update(dt);
+   if(this.drag.amount<.00001)this.drag.reset();
+  }
   if(awake){
    const drag=this.drag.update(dt,context);
    player.setDrag(drag.phase,drag.amount);

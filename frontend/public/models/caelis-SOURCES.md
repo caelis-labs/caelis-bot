@@ -39,3 +39,10 @@ studies and authoring scripts are in `art/caelis/star-witch`. The concept studie
 are separate from the runtime meshes and textures. The `caelis-star-witch-v1`
 portraits use the eight-clip format above and were rendered directly from the
 corresponding GLB. The same lineage and license limitations apply.
+
+Berry Winter v1 follows the fourth outfit in the supplied design. Its tartan,
+cable knit and embroidery prints, holly clip, rear closure and shearling boots
+were made for this variant. See `art/caelis/berry-winter` for the editable
+scene, vector artwork, authoring scripts and separate concept studies.
+The `caelis-berry-winter-v1` poster and eight portrait atlases come from the
+finished GLB. The Caelis lineage and license limitations above apply.

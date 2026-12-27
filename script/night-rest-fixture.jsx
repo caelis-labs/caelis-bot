@@ -8,21 +8,21 @@ import {CharacterMotion} from '../frontend/src/character/character-motion';
 import {AppearanceSettings} from '../frontend/src/AppearanceSettings';
 import {I18nProvider} from '../frontend/src/i18n';
 import {BotAvatar} from '../frontend/src/BotAvatar';
-import {defaultCharacterKey,starWitchKey,characterSource} from '../frontend/src/character/assets';
+import {defaultCharacterKey,starWitchKey,berryWinterKey,characterSource,isCostume} from '../frontend/src/character/assets';
 import {observeAppearance} from '../frontend/src/appearance';
 import '../frontend/src/application.css';
 
 const config=new URL(location.href).searchParams;
-const raw=key=>({key,model:key===starWitchKey?characterSource(key,'').url:'',selection:{character:key,avatar:'follow'},avatar:'',revision:1});
+const raw=key=>({key,model:key!==defaultCharacterKey&&isCostume(key)?characterSource(key,'').url:'',selection:{character:key,avatar:'follow'},avatar:'',revision:1});
 let choice=raw(config.get('key')||defaultCharacterKey);
-const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'鲸鱼娘':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
+const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,berryWinterKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'鲸鱼娘':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
 const info=window.info={masks:0,frames:0,changes:[],calls:[],depth:0,errors:0,active:'',presentation:'',snapshots:[],now:0,settled:0};
 const emit=window.send=(name,detail)=>window.dispatchEvent(new CustomEvent(name,{detail}));
 const choose=window.choose=(key,revision=choice.revision+1)=>{
  choice={...raw(key),revision};
  emit('appearance-changed',choice);
 };
-installTransport(async(service,method,args)=>{
+const fixtureCall=async(service,method,args)=>{
  if(method==='SetPackedHitMask'){
   info.masks++;info.mask=args[0];return;
  }
@@ -30,8 +30,12 @@ installTransport(async(service,method,args)=>{
  switch(method){
   case 'LanguagePreferences':return {revision:1,locale:'zh-CN',preference:'zh-CN'};
   case 'Appearance':return choice;
-  case 'ContentState':return state();
-  case 'Placement':return {visible:true};
+  case 'ContentState':
+   if(config.has('settings')&&!window.catalogReady)await new Promise(resolve=>{
+    window.showCatalog=()=>{window.catalogReady=true;resolve();};
+   });
+   return state();
+  case 'Placement':return {visible:true,scale:1,x:400,y:310,positioned:true};
   case 'CharacterActivity':return 'idle';
   case 'DesktopContext':return null;
   case 'SelectAppearance':
@@ -43,7 +47,11 @@ installTransport(async(service,method,args)=>{
   case 'LaunchPlane':return false;
   default:throw Error('Unexpected '+method);
  }
-});
+};
+// Installing a Web transport switches bundled previews to static posters.
+// Exercise the desktop GLB preview through a synthetic Wails module.
+if(config.has('settings'))window.fixtureCall=fixtureCall;
+else installTransport(fixtureCall);
 // Real-time samples use a late-night browser time zone. Deterministic
 // boundary cases drive civil and monotonic clocks separately.
 const measured=config.has('measured');
@@ -91,7 +99,10 @@ if(config.has('settings')){
    info.next=[...callbacks.values()].map(([when])=>when-info.now);
   };
  }
- const key=character=>character.root.userData.desktopPetSoftOutfit?.longBell?starWitchKey:defaultCharacterKey;
+ const key=character=>{
+  const outfit=character.root.userData.desktopPetSoftOutfit;
+  return outfit?.skirt==='tartan'?berryWinterKey:outfit?.longBell?starWitchKey:defaultCharacterKey;
+ };
  const load=GLTFLoader.prototype.loadAsync;
  GLTFLoader.prototype.loadAsync=async function(url,...args){
   try{return await load.call(this,url,...args);}
