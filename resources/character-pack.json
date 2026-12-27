@@ -111,7 +111,7 @@
             }
           },
           "avatar": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
-          "version": "1.37.0",
+          "version": "1.38.0",
           "notice": "frontend/public/models/whale-girl-SOURCES.md"
         }
       ]
@@ -272,18 +272,18 @@
     {
       "path": "frontend/public/models/whale-girl-maid-v1.glb",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "4adfef320ef25209dbbc7a2c082bb05a07e752e85403e9d7fb273c6b586e8fd6"
+      "sha256": "b433537b39c7947ddccba3ee83df906ea99e84b52f9ffc0463e7f38249eebc81"
     },
     {
       "path": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "bf16f066e77d58acddc91f9f507a9907da39639a1f437e3749535b34e85c842e"
+      "sha256": "e05a4f2de46958a7146d5ab244357ebf6508b2a5fef5cb27875991acf6879766"
     },
     {
       "path": "frontend/public/models/whale-girl-SOURCES.md",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "3e83b5ef32980021751033186e200fd104ee30496c3eec8346fc96981893c422"
+      "sha256": "c29bde3756795abd40e15267c8ee0683534e3815f1140d90f7c3f050e74d0277"
     }
   ],
-  "version": "0.7.1"
+  "version": "0.7.2"
 }

@@ -270,17 +270,26 @@ def countershade(obj,rings):
     for vertex in obj.data.vertices:
         i=vertex.index%rings
         angle=2*pi*i/rings
-        # Front-facing quarter of the lower surface catches the pale band.
-        ventral=-cos(angle)+(.24 if rings==12 else -.22)*sin(angle)
-        blend=max(0,min(1,(ventral-.38)/.46))
-        rgba=linear("374b8c").lerp(linear("b7c9f0"),blend*blend*(3-2*blend))
+        # Reserve the pale belly for the underside. Across the fan it
+        # narrows to a reflected blue rim, leaving the two blades indigo.
+        blade=rings==16
+        ventral=-cos(angle)+(-.10 if blade else .07)*sin(angle)
+        blend=max(0,min(1,(ventral-(.73 if blade else .37))/.32))
+        ridge=max(0,sin(angle)**2-.35*cos(angle)**2)
+        dorsal=linear("293e7b").lerp(linear("506cba"),ridge*.80)
+        belly=linear("809bd1" if blade else "c1d6ff")
+        rgba=dorsal.lerp(belly,blend*blend*(3-2*blend))
         paint.data[vertex.index].color=(*rgba,1)
 
+# Turn behind the return curls before rising alongside the skirt. Leave
+# the authored joint pivots at tail_root, bend and fork unchanged.
+saddle=(.734,.663,.516)
 stem=tube("Whale tail",[(*tail_root,.110,.104),(.002,.291,.623,.116,.115),
-    (.034,.397,.527,.140,.130),(.13,.482,.456,.135,.121),(*bend,.121,.113),
-    (.451,.586,.426,.105,.093),(.575,.581,.438,.088,.076),
-    (.651,.554,.467,.068,.067),(.690,.526,.527,.055,.055),
-    (*fork,.049,.049)],tail_paint,"tail.base")
+    (.034,.434,.471,.137,.129),(.125,.537,.366,.137,.128),
+    (.245,.620,.313,.127,.126),(.380,.672,.297,.115,.115),
+    (.514,.704,.319,.101,.100),(.628,.698,.378,.089,.089),
+    (.693,.685,.432,.072,.070),(.720,.672,.475,.066,.068),
+    (*saddle,.059,.062)],tail_paint,"tail.base")
 countershade(stem,12)
 distal=stem.vertex_groups.new(name="tail.flukes")
 for v in stem.data.vertices:
@@ -290,19 +299,25 @@ for v in stem.data.vertices:
 
 # One watertight fluke. Each transverse section spans the upper lip of
 # one lobe and its softly rounded underside; the middle dips to the fork.
-half=[(0,-.051,.076,.059),(.042,-.046,.177,.068),(.093,-.017,.230,.069),
-      (.164,.014,.249,.061),(.225,.061,.260,.048),(.269,.136,.282,.034),
-      (.292,.227,.318,.023),(.302,.328,.341,.007)]
-stations=[(-x,lo,hi,d) for x,lo,hi,d in reversed(half[1:])]+half
+# Inner blade tucks under the waterfall of hair. Raise the outer
+# blade to keep a deep, rounded notch visible at pet size.
+stations=[(-.236,.193,.208,.006),(-.232,.139,.209,.025),
+          (-.208,.071,.208,.047),(-.162,.016,.205,.063),
+          (-.097,-.023,.193,.075),(-.044,-.052,.154,.076),
+          (-.016,-.060,.087,.071),(0,-.060,.064,.069),
+          (.021,-.059,.106,.072),(.059,-.049,.206,.077),
+          (.125,-.021,.257,.082),(.199,.025,.283,.072),
+          (.263,.082,.317,.061),(.298,.168,.349,.042),
+          (.315,.274,.390,.028),(.319,.382,.401,.006)]
 verts,faces=[],[]
 for i,(x,lo,hi,depth) in enumerate(stations):
     for j in range(16):
         a=2*pi*j/16
         z=(lo+hi)/2+(hi-lo)*cos(a)/2
         # Cant the fork around the body so the lobes still spread in profile.
-        verts.append((fork[0]+.887*x-.462*depth*sin(a),
-                      fork[1]+.462*x+.887*depth*sin(a)+.22*x*x,
-                      fork[2]+z-.12*x))
+        verts.append((saddle[0]+.906*x-.423*depth*sin(a),
+                      saddle[1]+.423*x+.906*depth*sin(a)+.38*x*x,
+                      saddle[2]+z))
         if i:
             k=(i-1)*16+j
             n=(i-1)*16+(j+1)%16
@@ -313,7 +328,7 @@ countershade(flukes,16)
 # Keep the saddle welded to the stem while the blades flex about the fork.
 fan=flukes.vertex_groups.new(name="tail.fan")
 for v in flukes.data.vertices:
-    reach=(v.co-Vector(fork)).length
+    reach=(v.co-Vector(saddle)).length
     t=max(0,min(1,(reach-.063)/.196))
     weight=t*t*(3-2*t)
     flukes.vertex_groups["tail.flukes"].add([v.index],1-weight,"REPLACE")
@@ -321,31 +336,34 @@ for v in flukes.data.vertices:
 
 from fit import fit
 fit(rig, surface, tube, navy, white, blue, fabric, apron_rows, apron_cols)
-# Fin tips trail behind the temple. The pearl lining is gathered into
-# the lower edge, with alternating large and small scallops on both faces.
+# Sweep the fin away from the bow. The seam and the free edge share
+# scallop spacing, with deeper lobes on the underside of the white lining.
 for side,sign in (("L",1),("R",-1)):
     verts,faces=[],[]
-    samples=48
+    samples,sections=72,20
     for i in range(samples+1):
         t=i/samples
-        width=.003+.087*sin(pi*t**.72)**1.32
-        center=1.341-.145*sin(t*pi*.54)+.030*t**5
-        for j in range(16):
-            a=2*pi*j/16
-            scallop=.017*(.5+.5*cos(t*9*pi))*max(0,-cos(a))*sin(pi*t)**.45
-            verts.append((sign*(.263+.325*t),-.063+.273*t**1.25+(.005+.057*sin(pi*t))*sin(a),
+        swell=sin(pi*t**.69)**1.36
+        width=.004+.085*swell
+        center=1.337-.129*sin(t*pi*.55)+.019*t**5
+        petal=(.5+.5*cos(10*pi*t+.42*sin(2*pi*t)))**.40
+        for j in range(sections):
+            a=2*pi*j/sections
+            edge=max(0,-cos(a))
+            scallop=.026*petal*edge**.72*sin(pi*t)**.54
+            verts.append((sign*(.265+.356*t),-.063+.294*t**1.22+(.005+.059*swell)*sin(a),
                           center+width*cos(a)-scallop))
             if i:
-                k=(i-1)*16+j
-                n=(i-1)*16+(j+1)%16
-                faces.append((k,n,n+16,k+16))
-    faces.extend([tuple(reversed(range(16))),tuple(range(len(verts)-16,len(verts)))])
+                k=(i-1)*sections+j
+                n=(i-1)*sections+(j+1)%sections
+                faces.append((k,n,n+sections,k+sections))
+    faces.extend([tuple(reversed(range(sections))),tuple(range(len(verts)-sections,len(verts)))])
     if sign>0:
         faces=[tuple(reversed(face)) for face in faces]
-    fin=surface("Scalloped head fin."+side,verts,faces,navy,"head")
+    fin=surface("Scalloped head fin."+side,verts,faces,navy,"head",0)
     fin.data.materials.append(white)
-    for poly in list(fin.data.polygons)[:samples*16]:
-        if cos(2*pi*(poly.index%16+.5)/16)<-.39:
+    for poly in list(fin.data.polygons)[:samples*sections]:
+        if cos(2*pi*(poly.index%sections+.5)/sections)<-.30:
             poly.material_index=1
     from atelier import temple_piece
     for wing in (-1,1):

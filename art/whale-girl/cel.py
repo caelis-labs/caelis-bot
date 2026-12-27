@@ -13,7 +13,7 @@ def ramp(lo,hi,value):
 def finish_cels(scene, fabric, linear):
     colors={s:linear(s) for s in ("1e2a56","3c57a1","6bc2ff","9bdfff","647bbd",
                                   "394d94","4d69b3","9a91bd","728bc4","31395f")}
-    root,mid,sky,shade=[linear(code) for code in ("354e9a","597dd1","94ceff","223465")]
+    root,mid,sky,shade=[linear(code) for code in ("354e99","547bd2","89cfff","1f3476")]
     light=Vector((-.48,-.57,.67)).normalized()
     shaders={}
     def painted(mat):
@@ -40,14 +40,25 @@ def finish_cels(scene, fabric, linear):
             # shoulder of the lock keeps each tip blue all the way around.
             u=2*pi*(vert.index%14)/14
             fine=obj.name.startswith(("Hair / Under curl","Hair / Collar wave"))
-            t=1-ramp(.962 if fine else .462,1.292 if fine else 1.212,z)
-            edge=ramp(.54,1,abs(cos(u)))
-            tone=root.lerp(mid,ramp(0,.66,t)).lerp(sky,ramp(.39,1,t))
-            tone=tone.lerp(shade,.50*edge+.13*ramp(.05,.7,-vert.normal.z))
+            t=1-ramp(.949 if fine else .611,1.255 if fine else 1.194,z)
+            edge=ramp(.44,1,abs(cos(u)))
+            # The same waterline crosses every lock. Keep its hue even on
+            # thin tips, with a cool shadow down the turned side of each wave.
+            tone=root.lerp(mid,ramp(0,.65,t)).lerp(sky,ramp(.29,.96,t))
+            shadow=.62*edge+.26*ramp(.08,.74,-vert.normal.z)
+            tone=tone.lerp(shade,shadow*(1-.36*t))
+            ribbon=exp(-((cos(u)-.34)/.31)**2)
+            glow=ramp(.12,.76,t)*(.28+.72*ramp(-.5,.8,vert.normal.z))
+            tone=tone.lerp(colors["9bdfff"],.54*ribbon*glow)
+            # A narrow reflection follows the outside of the turn. Let it
+            # fade before the hook rather than painting a line to the tip.
+            crest=exp(-((cos(u)+.61)/.19)**2)*sin(pi*t)**2
+            tone=tone.lerp(colors["6bc2ff"],.27*crest)
             arc=exp(-((z-1.295+.47*x*x)/.128)**2)
-            tone=tone.lerp(mid,.55*arc*(1-edge))
+            tone=tone.lerp(mid,.44*arc*(1-edge))
             tone=tone.lerp(shade,.13*ramp(.20,.35,y)*ramp(1.12,1.48,z))
-            return tone.lerp(crown,.52*ramp(1.30,1.49,z))
+            # Fade the root into the scalp before the first bend.
+            return tone.lerp(crown,ramp(1.23,1.42,z))
         if obj.name=="Hair / continuous wrapped scalp":
             glint=.5+.5*cos(16*atan2(x,y)+.48*z)
             return crown.lerp(mid,.28*glint*(1-ramp(1.43,1.60,z)))
@@ -73,6 +84,10 @@ def finish_cels(scene, fabric, linear):
             c=c.lerp(colors["647bbd"],.43*sheen)
             gleam=exp(-((z-1.434+.65*x*x)/.066)**2)*sin(pi*u)**1.6
             c=c.lerp(mid,.57*gleam)
+            # Short, broken reflections follow the part over the forehead.
+            crest=z-1.456+.69*x*x+.009*cos(5*pi*u)+.017*sin(pi*u)
+            flash=exp(-(crest/.017)**2)*sin(pi*u)**1.4
+            c=c.lerp(colors["9bdfff"],.14*flash)
             c=c.lerp(shade,.24*(1-ramp(0,.12,edge)))
         return c
 
@@ -86,9 +101,10 @@ def finish_cels(scene, fabric, linear):
         original=list(mesh.materials)
         if not original:continue
         hair=obj.name.startswith(("Hair /","Hooked crown lock"))
+        fin=obj.name.startswith("Scalloped head fin")
         tail=obj.get("caelisLayer")=="whale_tail"
         counter=mesh.color_attributes.get("Countershade")
-        if not (hair or tail):
+        if not (hair or tail or fin):
             # The shared skirt drives base color from the Caelis sage paint.
             # Give this costume its own dyed cloth before joining the exports.
             for i,mat in enumerate(original):
@@ -115,6 +131,11 @@ def finish_cels(scene, fabric, linear):
                 band=.16+.45*ramp(.04,.35,diff)+.39*ramp(.48,.81,diff)
                 if hair:
                     tone=hair_color(vert,obj)
+                elif fin:
+                    if poly.material_index:
+                        tone=colors["9a91bd"].lerp(Vector((1,.98,1)),.63+.36*band)
+                    else:
+                        tone=colors["1e2a56"].lerp(colors["4d69b3"],.14+.76*band)
                 else:
                     tone=Vector(counter.data[vert.index].color[:3])*(.67+.33*band)
                 attr.data[index].color=(*tone,1)
@@ -155,7 +176,7 @@ def finish_cels(scene, fabric, linear):
             thickness,mat=.0023,marine
         elif name.startswith(("Whale tail","Paired whale flukes","Gathered sleeve","Scalloped head fin",
                               "Hooked crown lock","Hair / Collar wave","Hair / Lateral wave","Hair / Breaking wave","Hair / Sea spray",
-                              "Hair / Cascade","Hair / Nape","Hair / Upper flick","Hair / Outer flick")):
+                              "Hair / Cascade","Hair / Tide curl","Hair / Nape","Hair / Upper flick","Hair / Outer flick")):
             thickness,mat=.0034,marine
         else:
             continue

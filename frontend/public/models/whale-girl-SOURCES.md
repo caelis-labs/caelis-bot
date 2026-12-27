@@ -23,6 +23,11 @@ under the hem during a drag. Longer forearms, rounded sleeves and wider straps
 balance the closer stance and slimmer stockings and shoes. A gradient follows the blue curls
 down to sky-blue tips. Turned temple ribbons, a gathered headpiece and a
 pleated apron with a whale appliqué complete the dress.
+
+Version 1.38.0 reshapes the fins with scalloped white edges, layers the
+sky-blue curls and lifts the paired flukes clear of the skirt and hair.
+The 3D revision and new renders retain the original credits and license.
+
 The contributors license this adaptation, including
 their Caelis geometry contributions as used here, under the same CC BY-NC-SA 4.0 terms.
 Third-party rights remain with their respective holders.

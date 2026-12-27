@@ -289,7 +289,8 @@ def clear_curls(scene):
                 v.co.y+=.104*(1-smooth(.815,1.145,z))
             else:
                 blend=1-smooth(.96,1.20,z)
-                v.co.z+=.067*blend
+                # Curl outwards above the lace as the bowl rises.
+                v.co.z+=.106*blend
                 v.co.y-=.018*blend
-                v.co.x*=1-.142*blend
+                v.co.x*=1-.022*blend
         obj.data.update()

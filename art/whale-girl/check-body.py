@@ -57,6 +57,33 @@ def surface(obj):
 shoes = [o for o in scene.objects if o.name.startswith(('Mary Jane upper.', 'Mary Jane heel.'))]
 skirt = scene.objects['Caelis / sage flared skirt']
 assert len(shoes) == 4
+# The fluke used to pierce the long curls even at rest. Include the
+# turning stem and the raised cuff when she brings the bowl to her face.
+locks = [o for o in scene.objects if o.get('caelisLayer') == 'back_hair']
+assert locks
+stem = scene.objects['Whale tail']
+fan = scene.objects['Paired whale flukes']
+sleeves = [scene.objects['Gathered sleeve and lace.'+side] for side in ('L','R')]
+clearance = [(lock, other) for lock in locks for other in [stem,fan,skirt,*sleeves]]
+clearance.append((fan,skirt))
+for side in ('L','R'):
+    fin = scene.objects['Scalloped head fin.'+side]
+    for lock in ('Upper flick','Outer flick','Sea spray'):
+        clearance.append((fin,scene.objects['Hair / '+lock+'.'+side]))
+
+
+def check_clearance(name, frame):
+    trees = {}
+    for a,b in clearance:
+        for obj in (a,b):
+            if obj not in trees:
+                trees[obj] = BVHTree.FromObject(obj,depsgraph)
+        if trees[a].overlap(trees[b]):
+            failures.append((name,frame,a.name,b.name))
+    if not trees[stem].overlap(trees[fan]):
+        failures.append((name,frame,'detached flukes'))
+
+
 failures = []
 for name in ('idle','working','attention','nod','celebrate','peek','sway','ask','listen','dream','greet','lift','fluke','nap','rice'):
     anim = rig.animation_data
@@ -69,6 +96,7 @@ for name in ('idle','working','attention','nod','celebrate','peek','sway','ask',
     for sample in range(samples):
         frame = first+sample/steps
         scene.frame_set(int(frame),subframe=frame%1)
+        check_clearance(name,frame)
         count = intersections(body.evaluated_get(depsgraph).data)
         if count:
             failures.append((name,frame,count))
