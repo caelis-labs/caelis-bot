@@ -1,6 +1,6 @@
 import type { Group, OrthographicCamera, Scene } from 'three';
 import type { Activity, Feedback } from './animation';
-import { characterAssets } from './assets';
+import { characterAssets, characterSource } from './assets';
 import { exchangeCostume, fitSageSleeves } from './costume';
 import { Spring } from './behavior';
 import { interactionBusy, type DesktopContext } from './context';
@@ -59,6 +59,13 @@ export class CharacterMotion {
  get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run||this.character.presentation.lift);}
  private restore(){this.pointer?.restore();this.rig?.restore();}
  setActivity(activity:Activity,animate:boolean){
+  // A press can cancel the wave before lift has any weight. Keep its
+  // outgoing pose under the lift without playing an entry cue.
+  if(animate&&this.dragging&&this.whaleGirl&&!this.quiet&&!this.sleeping&&activity!=='dreaming'){
+   this.restore();
+   this.character.player.fadeToBase(activity,true);
+   return;
+  }
   this.sleeping=activity==='dreaming';
   const {player}=this.character;
   if(this.rig&&!this.quiet&&(this.sleeping||this.dragging)){
@@ -88,7 +95,11 @@ export class CharacterMotion {
   this.dragging=!!context?.interaction.dragging;
   if(this.character.player.oneShot&&(this.dragging||this.character.player.feedback==='greet'&&interactionBusy(context))){
    if(this.rig)this.rig.resample(()=>this.character.player.rest());
-   else {this.restore();this.character.player.rest();}
+   else {
+    this.restore();
+    if(this.whaleGirl)this.character.player.fadeToBase();
+    else this.character.player.rest();
+   }
   }
  }
  preview(kind:PreviewKind,name:string,activity:Activity){this.rig?.preview(kind,name,activity);}
@@ -121,9 +132,24 @@ export class CharacterMotion {
     root.rotation.y=yaw+(facing-yaw)*drag.amount;
    }
   }
+  const settling=this.sleeping&&player.enteringDream;
   player.update(dt,interactionBusy(context)||!!context?.pointer.hovering);
   this.rig?.update(dt,now,activity,context,player,this.quiet,this.drag,localSleep);
   if(awake)this.pointer?.update(dt,context,player.oneShot||player.idleAccent,this.drag);
+  else if(settling){
+   // Settle the head spring inside the 400 ms blend without following new input.
+   if(player.enteringDream)this.pointer?.update(dt*1.8,undefined,true,this.drag);
+   else this.pointer?.rest();
+  }
+ }
+ get whaleGirl(){return this.character.presentation===characterSource('builtin:whale-girl/maid','').presentation;}
+ settleToSleep(){
+  if(this.sleeping)return;
+  this.sleeping=true;
+  this.restore();
+  this.greeting.reset();this.drag.reset();
+  this.character.player.setDrag(0,0);
+  this.character.player.fadeToBase('dreaming');
  }
  private resetMotion(){
   this.greeting.reset();this.drag.reset();this.yaw.reset();this.pointer?.rest();

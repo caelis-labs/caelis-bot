@@ -185,7 +185,7 @@
             }
           },
           "avatar": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
-          "version": "1.38.0",
+          "version": "1.39.0",
           "notice": "frontend/public/models/whale-girl-SOURCES.md"
         }
       ]
@@ -396,17 +396,17 @@
     {
       "path": "frontend/public/models/whale-girl-maid-v1.glb",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "b433537b39c7947ddccba3ee83df906ea99e84b52f9ffc0463e7f38249eebc81"
+      "sha256": "07f6c632ae8b9ca37f281eb141c540d6e6d73350997cbcaee26c98903ba65429"
     },
     {
       "path": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "e05a4f2de46958a7146d5ab244357ebf6508b2a5fef5cb27875991acf6879766"
+      "sha256": "160d5420a11df874949446252210490a037ce9b0e03d8efca7e3a37f03f1957d"
     },
     {
       "path": "frontend/public/models/whale-girl-SOURCES.md",
       "license": "CC-BY-NC-SA-4.0",
-      "sha256": "c29bde3756795abd40e15267c8ee0683534e3815f1140d90f7c3f050e74d0277"
+      "sha256": "12b37305e9ffc2e66526b8a727f416bc58a43e670ed699bcd3ac75544eae00d7"
     },
     {
       "path": "frontend/public/models/caelis-sakura-tea-v1.glb",
@@ -459,5 +459,5 @@
       "sha256": "5c8b0b2d7f8e6317434ea408219418d68fd6ef2e6d5af5a9fc115daedef0e16c"
     }
   ],
-  "version": "0.7.4"
+  "version": "0.7.5"
 }

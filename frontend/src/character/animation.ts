@@ -22,6 +22,7 @@ export class CharacterAnimation {
  readonly liftDuration?:number;
  private amount=0;private phase=0;
  private actions = new Map<string,AnimationAction>();
+ private readonly replays=new Map<AnimationAction,AnimationAction>();
  private idle:AnimationAction[];
  private idleAction:AnimationAction;
  private current:AnimationAction;
@@ -122,13 +123,40 @@ export class CharacterAnimation {
   const action=this.actions.get(this.mapping.activities?.[this.activity]??'');
   return action&&!this.timers.get(action)?action:this.idleAction;
  }
+ // A fading clip still contributes to redraws, even when clamped at its end.
+ // Give a replay its own clock, sharing the authored tracks and mixer bindings.
+ private replay(action:AnimationAction,weights:Map<AnimationAction,number>){
+  if(!weights.get(action))return action.reset();
+  let other=this.replays.get(action);
+  if(!other){
+   const clip=action.getClip();
+   other=this.mixer.clipAction(new AnimationClip(clip.name,clip.duration,clip.tracks,clip.blendMode));
+   this.replays.set(action,other);
+   this.allActions.push(other);
+   weights.set(other,0);
+  }
+  if(!weights.get(other))return other.reset();
+  // Bound bursts to two actions per clip. Continue the more recent one.
+  if(action.isRunning()||other.isRunning())return action.time<other.time?action:other;
+  // Both are holding the same final frame. Keep it on one clock.
+  other.setEffectiveWeight(weights.get(other)!+weights.get(action)!);
+  weights.set(other,other.weight);
+  weights.set(action,0);
+  return action.reset();
+ }
  private play(next:AnimationAction,feedback?:Feedback,fade=true){
-  if(fade&&next===this.current&&feedback===this.feedback&&next.isRunning())return;
+  if(fade&&this.current.isRunning()){
+   if(next===this.current&&feedback===this.feedback)return;
+   if(feedback!==undefined&&this.oneShot&&this.clip===next.getClip().name){
+    // Aliases such as touch and nod share the in-flight gesture.
+    this.feedback=feedback;return;
+   }
+  }
   const weights=new Map(this.allActions.map(action=>[action,action.isScheduled()&&action.enabled?action.weight:0]));
   if(this.timers.has(next))this.timers.set(next,this.delay(next));
   const once=feedback!==undefined||this.timers.has(next);
-  // Re-entering work mid-fade must not rewind a still-visible pose.
-  if(feedback!==undefined||!next.isRunning()||this.feedback!==undefined&&next===this.current)next.reset();
+  if(feedback!==undefined)next=this.replay(next,weights);
+  else if(!next.isRunning()||this.oneShot&&next===this.current)next.reset();
   next.setEffectiveTimeScale(1).setLoop(once?LoopOnce:LoopRepeat,Infinity);
   next.clampWhenFinished=once;
   if(fade){this.blend=weights;this.fadeElapsed=0;next.setEffectiveWeight(weights.get(next)??0);}
@@ -161,6 +189,15 @@ export class CharacterAnimation {
  setReducedMotion(value:boolean){
   if(value===this.reduced)return;
   this.rest(value);
+ }
+ get enteringDream(){return this.activity==='dreaming'&&!!this.blend;}
+ fadeToBase(activity=this.activity,held=false){
+  this.activity=activity;
+  this.resetTimers();
+  // Cancel feedback immediately but keep its current pose in the crossfade.
+  // A held timed accent would be cancelled on the next tick, spending
+  // its cooldown unseen. Let the scheduler start it after release.
+  this.play(held?this.idle[0]:this.base());
  }
  setActivity(activity:Activity,animate=true){
   if(activity===this.activity)return;

@@ -99,7 +99,13 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
  const visibility=(e:Event)=>{visibilityEvents++;visible=(e as CustomEvent<boolean>).detail;lifecycleChanged();};
  const activityChanged=(e:Event)=>{
   const value=(e as CustomEvent<Activity>).detail;if(!activities.includes(value))return;
-  activityEvents++;wake();activity=value;current?.motion.setActivity(activity,acceptsFeedback());redraw();
+  activityEvents++;wake();activity=value;
+  // A live drag can blend an activity change even when gestures are blocked.
+  const live=canDraw()&&!reduced.matches;
+  if(activity==='dreaming'&&current?.motion.whaleGirl&&live&&!context?.interaction.dragging){
+   current.motion.settleToSleep();
+  }else current?.motion.setActivity(activity,live&&activity!=='dreaming');
+  redraw();
  };
  const contextChanged=(e:Event)=>{
   contextEvents++;context=(e as CustomEvent<DesktopContext>).detail;
@@ -188,7 +194,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    motion.attach(scene,camera);
    motion.rest(reduced.matches);
    motion.contextChanged(context);
-   motion.setActivity(activity,visible&&!contextLost&&!document.hidden&&!reduced.matches);
+   motion.setActivity(activity,visible&&!contextLost&&!document.hidden&&!reduced.matches&&!context?.interaction.dragging);
    profile=characterProfile(renderer,scene,character.root,character.referenceLighting);
    rest.wake();stopFrames();releaseCurrent();pendingMask=null;lastSent='';
    scene.add(character.root);

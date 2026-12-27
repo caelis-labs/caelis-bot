@@ -13,6 +13,7 @@ const edgeCounts=new Map();
 const neighbors=new Map();
 const coords=new Map();
 const joints=mesh.skeleton.bones;
+assert.equal(joints.length,64,'preserve the Whale Girl skeleton');
 const ids=[];
 const wrists={L:0,R:0};
 const shoulders={L:0,R:0}, hips={L:0,R:0};
@@ -68,11 +69,36 @@ for(const id of neighbors.keys()){
   }
 }
 assert.equal(components,1,'disconnected skin in exported figure');
+const point=name=>scene.getObjectByName(name).getWorldPosition(new Vector3());
+// Section the skinned surface at the wrist, perpendicular to the forearm.
+// Sum signed triangle areas from the plane origin to each oriented cut
+// segment. Ignore distant cuts through the torso or opposite arm.
+function wristArea(side) {
+  const center=point('hand'+side);
+  const axis=center.clone().sub(point('forearm'+side)).normalize();
+  const coords=Array.from({length:position.count},(_,i)=>
+    mesh.getVertexPosition(i,new Vector3()).applyMatrix4(mesh.matrixWorld).sub(center));
+  const distance=coords.map(p=>p.dot(axis));
+  let area=0;
+  for(let t=0;t<indices.length;t+=3){
+    let a,b;
+    for(let k=0;k<3;k++){
+      const i=indices[t+k],j=indices[t+(k+1)%3];
+      if((distance[i]<0)===(distance[j]<0))continue;
+      const p=coords[i].clone().lerp(coords[j],distance[i]/(distance[i]-distance[j]));
+      if(distance[i]<0)a=p;
+      else b=p;
+    }
+    if(a&&b&&a.length()<.06&&b.length()<.06)area+=axis.dot(a.cross(b))/2;
+  }
+  return Math.abs(area);
+}
+scene.updateMatrixWorld(true);
+const bindArea={L:wristArea('L'),R:wristArea('R')};
 const mixer=new AnimationMixer(scene);
 mixer.clipAction(animations.find(a=>a.name==='idle')).play();
 mixer.setTime(0);
 scene.updateMatrixWorld(true);
-const point=name=>scene.getObjectByName(name).getWorldPosition(new Vector3());
 // Use the actual skinned hem, sole and crown in the delivered standing pose.
 const bounds=name=>new Box3().setFromObject(scene.getObjectByName(name),true);
 const dress=bounds('maid_dress'),shoes=bounds('maid_footwear'),sole=shoes.min.y;
@@ -93,7 +119,7 @@ for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(shoulders[side]>8 && hips[side]>8,'missing shoulder or hip transition '+side);
   for(const digit of ['thumb','index','middle','ring','pinky'])
     assert.ok(weighted.has(digit+'02'+side),'unbound finger '+digit+side);
-  assert.ok(wrists[side]>8,'no blended wrist '+side);
+  assert.ok(wrists[side]>8&&weighted.has('forearm_twist'+side),'no blended wrist '+side);
   const elbow=point('forearm'+side),wrist=point('hand'+side),palm=point('middle01'+side);
   const shoulder=point('upper_arm'+side);
   assert.ok(shoulder.y-elbow.y>.10 && elbow.y-wrist.y>.052,
@@ -112,7 +138,7 @@ for(const [side,sign] of [['L',1],['R',-1]]){
   assert.ok(sign*normal.x<-.68 && normal.y<-.32 && normal.z<-.21,
     'relaxed hands must show the backs, palms facing down and inward');
   const bend=wrist.clone().sub(elbow).angleTo(palm.sub(wrist))*180/Math.PI;
-  assert.ok(bend<13,'excessive resting wrist bend '+side);
+  assert.ok(bend<9,'excessive resting wrist bend '+side);
 }
 // Check the release of the wave as well as its two endpoint poses. An
 // antipodal pair of quaternion keys can send the wrist around the long arc.
@@ -133,6 +159,15 @@ for(const clip of animations){
     scene.updateMatrixWorld(true);
     for(const side of ['L','R']){
       const wrist=point('hand'+side),shoulder=point('upper_arm'+side),elbow=point('forearm'+side);
+      const flex=wrist.clone().sub(elbow).angleTo(point('middle01'+side).sub(wrist));
+      if(['idle','nap','dream'].includes(clip.name))assert.ok(flex<.21,'resting wrist kink '+clip.name);
+      if(['greet','celebrate'].includes(clip.name))assert.ok(flex<.60,'folded waving hand');
+      if((clip.name==='ask'&&frame===36&&side==='R')||(clip.name==='rice'&&frame===158)){
+        const twist=scene.getObjectByName('forearm_twist'+side).quaternion.angleTo(new Quaternion());
+        assert.ok(twist>.52&&twist<1.05,'share palm rotation with lower arm '+side);
+        assert.ok(flex<.32,'kinked palm '+side);
+        assert.ok(wristArea(side)>.82*bindArea[side],'collapsed wrist '+clip.name+' '+side);
+      }
       if(clip.name==='ask'&&frame===36&&side==='R'){
         const across=point('pinky01R').sub(point('index01R'));
         const palm=across.cross(point('middle01R').sub(wrist)).normalize().negate();

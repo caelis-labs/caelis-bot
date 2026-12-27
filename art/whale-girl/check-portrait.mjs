@@ -49,7 +49,57 @@ async function standingPortrait(path) {
     const light=pieces('Submerged pupil light '+label);
     return measure(eye,iris,lash,outer,pupil,light);
   });
+  checkLids(scene,groups.get("Peach blush gradient"));
   return {eyes,groups,painted};
+}
+
+// Inspect the exported targets in the same standing frame. A lash can hide
+// protruding eye paint from the front while leaving a blue sliver in profile.
+function checkLids(scene,skin) {
+  const paint=[];
+  let lash;
+  scene.traverse(mesh=>{
+    if(mesh.material?.name==='Indigo lash line')lash=mesh;
+    if(mesh.morphTargetDictionary?.LookUp!==undefined||mesh.material?.name==='Warm ivory sclera')paint.push(mesh);
+  });
+  assert.ok(lash&&paint.length);
+  // Group triangles by X before checking the depth of each painted vertex.
+  const strips=new Map(),bin=x=>Math.floor(x*100);
+  for(const tri of skin){
+    const xs=tri.map(p=>p.x);
+    for(let i=bin(Math.min(...xs));i<=bin(Math.max(...xs));i++){
+      if(!strips.has(i))strips.set(i,[]);
+      strips.get(i).push(tri);
+    }
+  }
+  const heights={};
+  for(const pose of ['Blink','Sleep','Joy']){
+    for(const mesh of [lash,...paint]){
+      const weights=mesh.morphTargetInfluences,keys=mesh.morphTargetDictionary;
+      assert.ok(keys[pose]!==undefined);
+      weights.fill(0);
+      if(pose==='Sleep')weights[keys.Blink]=1;
+      weights[keys[pose]]=1;
+    }
+    let gap=Infinity;
+    for(const mesh of paint){
+      for(let i=0;i<mesh.geometry.attributes.position.count;i++){
+        const p=mesh.getVertexPosition(i,new Vector3()).applyMatrix4(mesh.matrixWorld);
+        gap=Math.min(gap,frontDepth(strips.get(bin(p.x)),p.x,p.y)-p.z);
+      }
+    }
+    assert.ok(gap>0,pose+' leaves exposed eye paint');
+    const middle=[[],[]];
+    for(let i=0;i<lash.geometry.attributes.position.count;i++){
+      const p=lash.getVertexPosition(i,new Vector3()).applyMatrix4(lash.matrixWorld);
+      if(Math.abs(Math.abs(p.x)-.108)<.01)middle[Number(p.x>0)].push(p.y);
+    }
+    heights[pose]=middle.map(row=>(Math.max(...row)+Math.min(...row))/2);
+  }
+  for(const i of [0,1]){
+    assert.ok(heights.Sleep[i]+.008<heights.Blink[i]&&heights.Blink[i]+.022<heights.Joy[i],
+      'sleep, neutral blink and smile must have distinct lid arcs');
+  }
 }
 
 // At each X, union vertical intervals. The upper lash covers some of the

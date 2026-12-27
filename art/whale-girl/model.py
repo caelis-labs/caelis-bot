@@ -386,24 +386,26 @@ figure=bind_clay(scene,rig,folder/"studies/body-clay-v1.blend")
 from textiles import finish_textiles
 finish_textiles(scene,fabric,linear)
 compact_arms(scene,rig)
-from proportions import fit_stature,tailor_sleeves,clear_curls
+from proportions import fit_stature,tailor_sleeves,clear_curls,seat_cuffs
 fit_stature(scene,rig)
 paint_exposed_skin(figure,rig)
 from standing_bind import open_greeting_thumb
 open_greeting_thumb(rig)
 
-from acting import perform,fit_elbows
+from acting import perform,fit_elbows,support_wrists
 fit_elbows(figure)
 perform(scene,rig)
 from motion import add_motion
 add_motion(scene,rig)
 # Preserve each gesture’s local joint rotations while extending the bind pose.
 tailor_sleeves(scene,rig)
+seat_cuffs(scene,rig)
 clear_curls(scene)
 from atelier import finish
 finish(scene,linear)
 from meal import meal
 meal(scene,rig,surface,fabric)
+support_wrists(scene,rig)
 scene["pairedFaceActions"]=True
 scene.render.filepath="//preview.png"
 # Open on the standing figure with an orbit pivot inside the torso.

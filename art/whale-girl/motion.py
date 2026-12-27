@@ -98,7 +98,11 @@ def expression(scene,name,length,keys):
         mesh=scene.objects[layer]
         def draw(frame):
             focus,joy,alert,blink,closed=keys[frame]
-            values=dict(Focus=focus,Joy=joy,Alert=alert,Blink=blink,MouthClose=closed)
+            # The first drowsy blink and the last wake-up blink stay
+            # neutral. Ease into the resting arc only on the long closure.
+            asleep=name=='dream' or (name=='nap' and 79<=frame<=349)
+            values=dict(Focus=focus,Joy=joy,Alert=alert,Blink=blink,
+                        Sleep=blink if asleep else 0,MouthClose=closed)
             for key in mesh.data.shape_keys.key_blocks:
                 if key.name in values:
                     key.value=values[key.name]
@@ -127,8 +131,9 @@ def gestures(scene,rig):
                 (53,-1,-3,4,.16,-1,-1),(72,1,1,-2,.04,.6,.5),(91,0,0,0,0,0,0)],
         'sway':[(1,0,0,0,0,0,0),(25,3,7,-3,.75,-5,-6),(44,-6,5,1,1,3,-3),
                 (67,-3,-8,8,.68,-3,7),(83,2,-4,2,.44,5,4),(106,0,0,0,0,0,0)],
-        'greet':[(1,0,0,0,0,0,0),(13,-4,5,3,.86,-5,6),(21,-6,8,5,1,3,-5),
-                 (29,-3,6,4,.92,-4,3),(38,-4,7,3,1,3,-6),(53,0,0,0,0,0,0)],
+        # One trailing sweep and a small rebound under the faster waves.
+        'greet':[(1,0,0,0,0,0,0),(13,-4,5,3,.86,-3,2),(21,-6,8,5,1,-1,5),
+                 (29,-3,6,4,.92,2,3),(38,-4,7,3,1,1,-2),(53,0,0,0,0,0,0)],
         'ask':[(1,0,0,0,0,0,0),(9,-8,4,1,.52,-4,-5),(19,4,-9,3,1,4,6),
                (30,1,-6,2,.59,-1,-2),(42,0,0,0,0,0,0)],
         'listen':[(1,1,-6,2,.59,-1,-2),(23,-2,-9,4,.69,2,6),

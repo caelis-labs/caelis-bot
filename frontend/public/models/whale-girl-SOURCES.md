@@ -26,6 +26,12 @@ pleated apron with a whale appliqué complete the dress.
 
 Version 1.38.0 reshapes the fins with scalloped white edges, layers the
 sky-blue curls and lifts the paired flukes clear of the skirt and hair.
+
+Version 1.39.0 gives the maid separate eyelid shapes for blinking, sleeping
+and smiling. The fitted wrists share rotation with the forearms. The raised
+lace and swept curls leave more space around the resting hands.
+The indigo cuff follows the forearm through a wave, the flukes settle after
+the greeting, and the second blink falls on the shallower breath.
 The 3D revision and new renders retain the original credits and license.
 
 The contributors license this adaptation, including

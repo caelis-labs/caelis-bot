@@ -305,6 +305,10 @@ def finish_textiles(scene, fabric, linear):
             i,j = divmod(v.index,44)
             gather = (.5-.5*cos(2*pi*7*j/44+.32*sin(2*pi*3*j/44)+.022*i))**2
             if slot:
+                # A narrow woven stripe on the existing band separates the
+                # ivory flounce from the hand, even in a raised palm pose.
+                if i in (16,17):
+                    return (.065,.102,.255,1)
                 return cotton_shadow(.14+.42*gather)
             depth = .05+.53*gather*(.16+.84*exp(-((i-9)/3.0)**2))
             return (1-depth,1-depth*.91,1-depth*.63,1)

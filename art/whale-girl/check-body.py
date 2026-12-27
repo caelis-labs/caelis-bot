@@ -40,9 +40,16 @@ for vertex in body.data.vertices:
     assert all(body.vertex_groups[g.group].name in rig.data.bones for g in vertex.groups)
 
 
-def intersections(mesh):
+def intersections(mesh, pose=None):
     coords = [v.co[:] for v in mesh.vertices]
     tree = BVHTree.FromPolygons(coords, triangles, all_triangles=True)
+    if pose:
+        # The shoulder cap is sewn into the bodice. Only the ivory cuff
+        # (slot 1) needs continuous clearance from the underlying skin.
+        for sleeve in sleeves:
+            cloth = sleeve.evaluated_get(depsgraph).data
+            if any(cloth.polygons[j].material_index == 1 for _,j in tree.overlap(BVHTree.FromObject(sleeve,depsgraph))):
+                failures.append((*pose,sleeve.name,'skin through cuff'))
     return sum(1 for a,b in tree.overlap(tree) if a<b and neighbors[a].isdisjoint(neighbors[b]))
 
 
@@ -97,7 +104,7 @@ for name in ('idle','working','attention','nod','celebrate','peek','sway','ask',
         frame = first+sample/steps
         scene.frame_set(int(frame),subframe=frame%1)
         check_clearance(name,frame)
-        count = intersections(body.evaluated_get(depsgraph).data)
+        count = intersections(body.evaluated_get(depsgraph).data, (name,frame))
         if count:
             failures.append((name,frame,count))
         # The stocking and shoe meshes share their foot's lateral motion.
@@ -133,7 +140,7 @@ for name, frame, held in transitions:
         for bone,start,end in zip(rig.pose.bones,first,second):
             bone.matrix_basis = start.lerp(end, weight)
         depsgraph.update()
-        count = intersections(body.evaluated_get(depsgraph).data)
+        count = intersections(body.evaluated_get(depsgraph).data, (name,frame,'lift',held,weight))
         if count:
             failures.append((name,frame,'lift',held,weight,count))
 print(len(transitions)*8,'suspension blends checked',flush=True)

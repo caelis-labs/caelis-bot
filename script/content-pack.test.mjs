@@ -343,6 +343,182 @@ test('lift holds without movement, survives reversal and eases down before sleep
  }finally{motion.dispose();m.dispose();}
 });
 
+test('Whale Girl eases out of a greeting and into sleep without a one-frame reset',async()=>{
+ const model=await fromShipped(characterSource('builtin:whale-girl/maid',''));
+ const motion=await CharacterMotion.load(model);
+ motion.attach(new Scene(),new OrthographicCamera());
+ const head=model.root.getObjectByName('head'),hand=model.root.getObjectByName('handR');
+ const iris=model.root.getObjectByName('acting_iris').children[0];
+ const weight=name=>iris.morphTargetInfluences[iris.morphTargetDictionary[name]];
+ const pose=()=>({
+  wrist:hand.getWorldPosition(new Vector3()),head:head.getWorldQuaternion(head.quaternion.clone()),
+  closed:weight('Joy')+weight('Blink'),
+ });
+ let time=0;
+ const tick=(activity,interaction={})=>{
+  const context={actor:{x:0,y:0,width:180,height:240},pointer:{x:152,y:214,hovering:false},interaction};
+  motion.contextChanged(context);
+  motion.update(1/60,time+=1000/60,activity,context);motion.view();
+  return pose();
+ };
+ try{
+  motion.rest(false);
+  assert.ok(motion.whaleGirl);
+  motion.react('greet');
+  for(let i=0;i<46;i++)tick('idle');
+  const wave=pose();
+  assert.ok(wave.closed>.99);
+  motion.contextChanged({interaction:{pressing:true}});motion.view();
+  assert.equal(model.player.oneShot,false);
+  assert.ok(pose().wrist.distanceTo(wave.wrist)<1e-5);
+  let last=wave;
+  for(let i=0;i<30;i++){
+   const next=tick('idle',{pressing:true});
+   assert.ok(last.wrist.distanceTo(next.wrist)<.07&&Math.abs(last.closed-next.closed)<.14);
+   last=next;
+  }
+  assert.ok(last.closed<.01&&last.wrist.y<wave.wrist.y-.25);
+  motion.setActivity('working',true);
+  for(let i=0;i<96;i++)tick('working');
+  last=pose();
+  assert.ok(last.closed<.01&&weight('LookRight')>.15);
+  motion.settleToSleep();motion.view();
+  assert.equal(motion.react('touch'),false);
+  assert.ok(pose().head.angleTo(last.head)<.002&&pose().closed<.01);
+  for(let i=0;i<36;i++){
+   const next=tick('dreaming');
+   assert.ok(next.head.angleTo(last.head)<.045&&Math.abs(next.closed-last.closed)<.09);
+   last=next;
+  }
+  assert.ok(last.closed>.999&&weight('LookRight')===0&&weight('LookUp')===0);
+  motion.setActivity('waiting',true);
+  for(let i=0;i<38;i++)last=tick('waiting');
+  assert.ok(last.closed<.01);
+  motion.rest(true);
+  const still=pose();
+  for(let i=0;i<60;i++)last=tick('waiting');
+  assert.ok(!motion.animates&&last.wrist.distanceTo(still.wrist)<1e-6&&last.closed===still.closed);
+ }finally{motion.dispose();model.dispose();}
+});
+
+for(const delay of [0,1,3])test(`Whale Girl keeps the wave and lift on activity changes ${delay} frames into pickup`,async()=>{
+ const model=await fromShipped(characterSource('builtin:whale-girl/maid',''));
+ const motion=await CharacterMotion.load(model);
+ motion.attach(new Scene(),new OrthographicCamera());
+ const head=model.root.getObjectByName('head'),hand=model.root.getObjectByName('handR');
+ const eye=model.root.getObjectByName('acting_iris').children[0];
+ const weight=name=>eye.morphTargetInfluences[eye.morphTargetDictionary[name]];
+ const pose=()=>({
+  wrist:hand.getWorldPosition(new Vector3()),head:head.getWorldQuaternion(head.quaternion.clone()).normalize(),
+  closed:weight('Joy')+weight('Blink'),
+ });
+ try{
+  motion.rest(false);
+  const context={actor:{x:430,y:332,width:180,height:240},pointer:{x:530,y:476,hovering:true},interaction:{}};
+  let activity='idle',time=0;
+  const tick=()=>{motion.update(1/30,time+=1000/30,activity,context);motion.view();};
+  const change=value=>{
+   const before=pose();
+   activity=value;motion.setActivity(activity,true);motion.view();
+   const after=pose();
+   assert.ok(before.wrist.distanceTo(after.wrist)<1e-5,'wrist jumped on '+value+' at +'+delay);
+   assert.ok(before.head.angleTo(after.head)<1e-5);
+   assert.ok(Math.abs(before.closed-after.closed)<1e-6);
+   assert.equal(model.player.oneShot,false,'no entry cue during drag');
+  };
+  motion.contextChanged(context);
+  for(let i=0;i<34;i++)tick();
+  assert.equal(model.player.feedback,'greet');
+  context.interaction={pressing:true};motion.contextChanged(context);tick();
+  context.pointer.hovering=false;context.interaction={pressing:true,dragging:true};motion.contextChanged(context);
+  for(let i=0;i<delay;i++)tick();
+  assert.ok(pose().closed>.25,'wave still visible');
+  change('working');
+  for(const value of ['waiting','idle','working']){tick();change(value);}
+  for(let i=0;i<14;i++)tick();
+  context.interaction={};motion.contextChanged(context);
+  for(let i=0;i<90;i++)tick();
+  assert.equal(model.player.clip,'working','work should start once the lift settles');
+  assert.equal(model.player.oneShot,false);
+ }finally{motion.dispose();model.dispose();}
+});
+
+test('Whale Girl preserves visible feedback on aliases, interruptions and repeated re-entry',async()=>{
+ const model=await fromShipped(characterSource('builtin:whale-girl/maid',''));
+ const motion=await CharacterMotion.load(model);
+ motion.attach(new Scene(),new OrthographicCamera());
+ const {root,player}=model;
+ const head=root.getObjectByName('head'),hand=root.getObjectByName('handR');
+ const eye=root.getObjectByName('acting_iris').children[0];
+ const pose=()=>({
+  head:head.getWorldQuaternion(head.quaternion.clone()),wrist:hand.getWorldPosition(new Vector3()),
+  closed:eye.morphTargetInfluences[eye.morphTargetDictionary.Blink]+eye.morphTargetInfluences[eye.morphTargetDictionary.Joy],
+ });
+ let time=0;
+ const tick=(frames,dragging=false)=>{
+  const context={actor:{x:0,y:0,width:180,height:240},pointer:{x:96,y:124,hovering:false},interaction:{dragging}};
+  motion.contextChanged(context);
+  for(let i=0;i<frames;i++){motion.update(1/30,time+=1000/30,'idle',context);motion.view();}
+ };
+ const trigger=cue=>{
+  const before=pose();
+  assert.equal(motion.react(cue),true);motion.view();
+  assert.equal(player.feedback,cue);
+  const after=pose();
+  assert.ok(before.head.angleTo(after.head)<1e-5,cue+' turned the head on redraw');
+  assert.ok(before.wrist.distanceTo(after.wrist)<1e-5,cue+' moved the wrist on redraw');
+  assert.ok(Math.abs(before.closed-after.closed)<1e-5,cue+' reset the lids on redraw');
+ };
+ try{
+  motion.rest(false);
+  trigger('nod');tick(14);
+  const progress=player.progress;
+  assert.ok(pose().closed>.99);
+  trigger('touch');assert.equal(player.progress,progress);
+  tick(1);assert.ok(pose().closed>.99);
+  tick(30);assert.equal(player.oneShot,false);
+  trigger('celebrate');tick(22);trigger('touch');tick(3);trigger('celebrate');
+  assert.equal(player.progress,0);
+  const wrist=pose().wrist;tick(1);
+  assert.ok(wrist.distanceTo(pose().wrist)<.04,'first replay frame should keep the raised hand');
+  tick(19);assert.ok(pose().closed>.95,'the second celebration must reach its smile');
+  tick(45);assert.equal(player.clip,'idle');
+  trigger('touch');tick(11);tick(2,true);tick(2);
+  assert.equal(player.oneShot,false);
+  trigger('nod');assert.equal(player.progress,0);
+  const released=pose().head;tick(1);
+  assert.ok(released.angleTo(pose().head)<.05,'first replay frame should preserve the release');
+  tick(13);assert.ok(pose().closed>.99);
+  for(let i=0;i<24;i++){trigger(i%2?'touch':'celebrate');tick(3);}
+  motion.setActivity('working',true);
+  step(player,3);assert.equal(player.clip,'working');assert.equal(player.oneShot,false);
+  motion.rest(true);const still=pose();
+  assert.equal(motion.react('nod'),false);step(player,2);
+  assert.ok(still.wrist.distanceTo(pose().wrist)<1e-5);
+ }finally{motion.dispose();model.dispose();}
+});
+
+test('short feedback can replay while both previous end poses are still fading',()=>{
+ const root=new Object3D();
+ const player=new CharacterAnimation(root,[track('rest',10),track('cue',.12)],{
+  idle:['rest'],feedback:{attention:'cue',waiting:'cue'},
+ });
+ try{
+  for(let i=0;i<12;i++){
+   const y=root.position.y;
+   if(i)assert.ok(y>.1);
+   assert.ok(player.react(i%2?'waiting':'attention'));
+   assert.equal(player.progress,0);
+   assert.ok(Math.abs(root.position.y-y)<1e-5);
+   step(player,.14);
+   assert.equal(player.oneShot,false);
+  }
+  step(player,.5);
+  assert.equal(player.clip,'rest');
+  assert.ok(Math.abs(root.position.y-player.progress)<1e-5);
+ }finally{player.dispose();}
+});
+
 test('hover greets once, respects interruptions and cooldown, and an unmapped figure stays quiet',async()=>{
  const source=characterSource('builtin:whale-girl/maid','');
  for(const mapped of [true,false]){
