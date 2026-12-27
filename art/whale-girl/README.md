@@ -13,6 +13,8 @@ asset and player (bottom). The desktop cells use the 180 × 240 pet fit at
 - [Sleeve and hand](review/details.png) shows the wrist in idle and greet.
   Fit each cuff ring around the forearm and weight it to the forearm
   bone. The dark binding separates the scalloped edge from the fingers.
+  [Meal frame 78](review/meal78.png) checks the clearance between both
+  cuffs and the cheek curls when the bowl is highest.
 - [Greeting](review/gesture.png) shows the delayed tail dip and recovery
   through a wave. Clip labels use one-based source frames at 30 fps.
 - [Interrupted greeting](review/inter.png) and [sleep entry](review/transition.png)

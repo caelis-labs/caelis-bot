@@ -293,6 +293,9 @@ def clear_curls(scene):
                 blend=1-smooth(.96,1.20,z)
                 # Curl outwards above the lace as the bowl rises.
                 v.co.z+=.106*blend
+                if 'Collar wave' in name:
+                    # Leave room for the flounce as the bowl reaches the mouth.
+                    v.co.z+=.005*(1-smooth(1.065,1.20,v.co.z))
                 v.co.y-=.018*blend
                 v.co.x*=1-.022*blend
         obj.data.update()
