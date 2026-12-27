@@ -2,6 +2,8 @@
 // Pass a proof root containing portraits, standard and transitions, then a destination.
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {build} from 'vite';
+import proof from './proof.mjs';
 
 const [input,output]=process.argv.slice(2);
 if(!output)throw Error('Pass the proof root and output folder');
@@ -59,4 +61,23 @@ try{
   },{suite,names,images,portrait});
   writeFileSync(join(output,(suite==='standard'?'motion':suite)+'.png'),Buffer.from(png.split(',')[1],'base64'));
  }
+ const shots=[];
+ for(const [suite,takes] of [
+  ['standard',[['wave',31,'L'],['ask',44,'L'],['celebrate',25,'L'],['plane_play',60,'R']]],
+  ['transitions',[['wake-work',136,'R'],['work-turn',86,'R']]],
+ ]){
+  const frames=JSON.parse(readFileSync(join(input,suite,'frames.json'),'utf8'));
+  for(const [name,frame,side] of takes){
+   const matrices=frames[name].find(([i])=>i===frame)?.[1];
+   if(!matrices)throw Error('Missing '+name+' '+frame+' in full motion run');
+   shots.push({name,frame,side,transition:suite==='transitions',matrices});
+  }
+ }
+ const bundle=await build({configFile:false,publicDir:false,logLevel:'error',build:{
+  write:false,lib:{entry:'art/caelis/berry-winter/hands.js',name:'Review',formats:['iife']},
+ }});
+ await page.addScriptTag({content:bundle[0].output.find(file=>file.isEntry).code});
+ const model=name=>readFileSync('frontend/public/models/'+name+'.glb').toString('base64');
+ const png=await page.evaluate(data=>Review.hands(data),{shots,model:model(proof.model),plane:model('xiaoai-paper-plane')});
+ writeFileSync(join(output,'hands.png'),Buffer.from(png.split(',')[1],'base64'));
 }finally{await browser.close();}

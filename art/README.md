@@ -24,9 +24,10 @@ their original terms; see [ASSET-LICENSE.md](../ASSET-LICENSE.md).
 Run from the repository root. The shared sculpt and the stock Sage scene
 also supply Whale Girl. Keep these inputs intact. For Caelis, apply the
 [hand fit](caelis/fit_hands.py) once to a fresh working copy of the stock
-scene or an unfitted Sage v3 outfit. The script reshapes the forearm, wrist,
-palm and finger pads, blends their weights and sets the hand poses. The
-61 joints, rest transforms, animation clips and face are unchanged. The
+scene before measuring a wrist or cutting a new sleeve. For an existing
+unfitted Sage v3 outfit, recut any wrist-dependent parts from the fitted
+master. The script reshapes the forearm, wrist, palm and finger pads,
+blends their weights and sets the hand poses. The 61 joints, rest transforms, animation clips and face are unchanged. The
 checked-in Star Witch and Berry Winter scenes already contain this fit.
 Running the Whale Girl generator replaces its editable scene.
 

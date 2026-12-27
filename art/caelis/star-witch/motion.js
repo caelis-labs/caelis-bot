@@ -120,7 +120,7 @@ function coverageTest(root,renderer,scene,camera,rings,sockHeight){
  };
 }
 
-function singleTake(name,motion){
+export function singleTake(name,motion){
  const activity=['working','waiting','dreaming'].includes(name)?name:'idle';
  motion.setActivity(activity,true);
  if(['nod','celebrate','attention'].includes(name))motion.react(name);

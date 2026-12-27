@@ -8,7 +8,7 @@ GLB for these views. Only the labeled construction view hides the lower locks.
 
 ![Front, back, left and right](review/turnaround.png)
 
-[Three-quarter views and back closure](review/quarters.png) · [Textiles and fastenings](review/details.png) · [Light and dark at 128, 160 and 240 px](review/desktop.png) · [Circular portraits](review/portraits.png) · [32 motions](review/motion.png) · [12 interruptions](review/transitions.png)
+[Three-quarter views and back closure](review/quarters.png) · [Textiles and fastenings](review/details.png) · [Light and dark at 128, 160 and 240 px](review/desktop.png) · [Circular portraits](review/portraits.png) · [Hand and cuff close-ups](review/hands.png) · [32 motions](review/motion.png) · [12 interruptions](review/transitions.png)
 
 ![Idle, drowsy, asleep, waking and working](review/night.png)
 
@@ -118,6 +118,9 @@ node script/asset-pack.mjs verify
   density of the palm silhouette at wave frame 31 and celebration frame 25.
   Look up into the raised cuff at 67° in `ask` frame 44 and `plane_play`
   frame 60. Check for an open rolled lip and a narrow recessed shadow.
+  The [close-up renderer](hands.js) replays the same inputs, verifies the
+  joint transforms against the two motion logs, then holds the pose while
+  moving a second camera. The small front views use the desktop camera.
 - In `wake-work` and `work-turn`, inspect the right fingertips and the
   top of the cuff under the moving jaw. The shared test samples skinned
   vertices with view morphs for each installed Caelis outfit. The relaxed
