@@ -352,6 +352,101 @@ test('a standing feedback crossfade keeps the drawn thinking pose until the next
  }
 });
 
+test('Caelis carries a greeting through work and a forced redraw into sleep',async t=>{
+ propFixture(t);
+ seedMotion(t);
+ for(const {id,key} of caelisOutfits())await t.test(id,async()=>{
+  const actor=await model(key),motion=await CharacterMotion.load(actor);
+  try{
+   const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);
+   camera.position.z=5;camera.updateMatrixWorld();
+   motion.attach(new Scene(),camera);motion.rest(false);
+   let frame=0,activity='idle',context;
+   const tick=()=>{motion.update(1/30,++frame*1000/30,activity,context);motion.view();};
+   const position=bone=>actor.root.getObjectByName(bone).getWorldPosition(new Vector3());
+   const rotation=bone=>actor.root.getObjectByName(bone).getWorldQuaternion(new Quaternion()).normalize();
+   const pose=()=>['head','handL','handR'].flatMap(bone=>[rotation(bone),position(bone)]);
+   const change=next=>{
+    const before=pose();
+    motion.setActivity(activity=next,next!=='dreaming'&&!context?.interaction.dragging);motion.view();
+    assert.deepEqual(pose(),before,'the host redraw must keep the last composed pose');
+   };
+   const settle=()=>{
+    for(let i=0;i<16;i++){
+     const head=rotation('head'),wrist=position('handR');
+     tick();
+     assert.ok(head.angleTo(rotation('head'))<.07,'head should follow the outgoing gesture');
+     assert.ok(wrist.distanceTo(position('handR'))*240/2.8<8,'no wrist snap');
+    }
+   };
+   // Exercise a greeting during a weight shift as well as a neutral dwell.
+   if(key===berry){
+    motion.preview('idle','weight_shift','idle');
+    for(let i=0;i<48;i++)tick();
+   }
+   context={activeWindow:{frame:null},actor:{x:0,y:0,width:180,height:240},pointer:{x:119,y:148,hovering:true},interaction:{}};
+   motion.contextChanged(context);
+   settle();
+   for(let i=0;i<22;i++)tick();
+   assert.ok(position('handL').y>1,'dwell raises the greeting hand');
+   change('working');settle();
+   context=undefined;motion.contextChanged();
+   for(let i=0;i<86;i++)tick();
+   assert.ok(position('handR').y>1,'reached the thinking pose');
+   change('dreaming');
+   assert.equal(actor.player.clip,'idle','the mixer has already left work');
+   assert.equal(motion.react('nod'),false);
+   settle();
+   assert.ok(position('handR').y<.8,'hand descends into sleep');
+   change('waiting');
+   for(let i=0;i<85;i++)tick();
+   assert.ok(position('handL').x>.36,'offering the palm after attention');
+   change('working');settle();
+   // Two host events before a tick must not consume the newer feedback.
+   change('dreaming');change('idle');
+   assert.ok(motion.react('celebrate'));tick();
+   assert.equal(actor.player.feedback,'celebrate');
+  }finally{motion.dispose();actor.dispose();}
+ });
+});
+
+test('Caelis eases a running reversal and a drop even when activity changes on pickup',async t=>{
+ propFixture(t);
+ seedMotion(t);
+ const actor=await model(berry),motion=await CharacterMotion.load(actor);
+ try{
+  motion.attach(new Scene(),new OrthographicCamera());motion.rest(false);
+  assert.ok(motion.react('celebrate'));
+  for(let i=0;i<23;i++)motion.update(1/30,i*1000/30,'idle');
+  const hand=()=>actor.root.getObjectByName('handR').getWorldQuaternion(new Quaternion()).normalize();
+  const raised=hand();
+  let previous=actor.root.quaternion.clone(),sample=-1,context;
+  for(let i=0;i<90;i++){
+   const next=Math.floor(i*8/30);
+   if(next!==sample){
+    sample=next;
+    context={sampledAtUptime:1+sample/8,actor:{x:0,y:0,width:180,height:240},
+     pointer:{x:60*Math.min(sample,16-sample),y:112},interaction:{dragging:sample<16}};
+    motion.contextChanged(context);
+   }
+   if(i===0){
+    motion.setActivity('working',false);motion.view();
+    assert.equal(actor.player.oneShot,false,'the celebration stops immediately');
+    assert.equal(actor.player.clip,'working');
+    assert.ok(raised.angleTo(hand())<.001,'the activity redraw during pickup retains the hand');
+   }
+   motion.update(1/30,1000+i*1000/30,'working',context);motion.view();
+   const turn=actor.root.quaternion;
+   assert.ok(turn.angleTo(previous)<(i<60 ? .32 : .22),'ease through reversal and release');
+   previous=turn.clone();
+   if(i===26)assert.ok(turn.y>.45,'follow the drag to the right');
+   if(i===57)assert.ok(turn.y<-.45,'follow the drag back to the left');
+  }
+  assert.ok(previous.angleTo(new Quaternion())<.005,'return to the standing pose');
+  assert.equal(actor.player.clip,'working');
+ }finally{motion.dispose();actor.dispose();}
+});
+
 function caelisOutfits(){
  const pack=JSON.parse(readFileSync('resources/character-pack.json','utf8'));
  return pack.characters.find(c=>c.id===pack.defaultCharacter).variants.map(({id})=>({
