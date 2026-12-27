@@ -27,8 +27,18 @@ also supply Whale Girl. Keep these inputs intact. For Caelis, apply the
 scene before measuring a wrist or cutting a new sleeve. For an existing
 unfitted Sage v3 outfit, recut any wrist-dependent parts from the fitted
 master. The script reshapes the forearm, wrist, palm and finger pads,
-blends their weights and sets the hand poses. The 61 joints, rest transforms, animation clips and face are unchanged. The
-checked-in Star Witch and Berry Winter scenes already contain this fit.
+blends their weights and sets the hand poses. The 61 joints, rest transforms,
+animation clips and face are unchanged. The checked-in Star Witch and Berry
+Winter scenes already contain this fit.
+
+Ship the fitted GLBs together with the [pose solver](../frontend/src/character/near-gesture.ts).
+The fitted `desktopPetHandGestures.space` is `forearm`. Targets are rotations
+relative to the local hand bind. The solver distributes the turn after the
+standing and running poses are composed, before reading the plane anchor.
+Existing assets without that marker keep their original gesture space.
+When changing hand poses, rebuild each fitted outfit from its unfitted
+source and check the resulting GLB with [check-hands.py](caelis/check-hands.py).
+
 Running the Whale Girl generator replaces its editable scene.
 
 ```sh

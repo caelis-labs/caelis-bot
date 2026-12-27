@@ -2,7 +2,7 @@ import {after,test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {readFileSync} from 'node:fs';
-import {OrthographicCamera,Scene,Vector3} from 'three';
+import {OrthographicCamera,Quaternion,Scene,Vector3} from 'three';
 import {parseGLB} from './parse-glb.mjs';
 
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
@@ -224,10 +224,16 @@ function propFixture(t){
  return {calls,launch};
 }
 
+function seedMotion(t){
+ // Constant random numbers also give different bones the same Three UUID.
+ let seed=42;
+ t.mock.method(Math,'random',()=>((seed=(Math.imul(seed,1664525)+1013904223)>>>0)/0x100000000));
+}
+
 test('outfits continue the live clip, face, gesture, gaze and stride at the same phase',async t=>{
  const {calls}=propFixture(t);
  // Keep the spontaneous blink outside the explicit wake observation.
- t.mock.method(Math,'random',()=>.75);
+ seedMotion(t);
  for(const state of ['idle','working','waiting','wave','drag','sleep','feedback','quiet','drowsy','dreaming']){
   const a=await model(sage),b=await model(witch),motion=await CharacterMotion.load(a);
   try{
@@ -304,7 +310,7 @@ test('switching outfits preserves an in-flight prop request and its original rec
 
 test('a standing feedback crossfade keeps the drawn thinking pose until the next tick',async t=>{
  propFixture(t);
- t.mock.method(Math,'random',()=>.75);
+ seedMotion(t);
  for(const key of [sage,witch,berry]){
   const actor=await model(key),motion=await CharacterMotion.load(actor);
   try{
@@ -348,9 +354,20 @@ function caelisOutfits(){
  }));
 }
 
+const digits=['index','middle','ring','pinky'];
+function handPose(root,side){
+ const at=name=>root.getObjectByName(name+side).getWorldPosition(new Vector3());
+ const wrist=at('hand'),axis=at('middle01').sub(wrist).normalize();
+ const normal=axis.clone().cross(at('index01').sub(at('pinky01'))).normalize().multiplyScalar(side==='L'?1:-1);
+ const bend=axis.angleTo(wrist.sub(at('forearm')));
+ const fingers=digits.map(name=>at(name+'03').sub(at(name+'01')).normalize());
+ const thumb=at('thumb02').sub(at('middle01')).normalize();
+ return {normal,bend,fingers,thumb};
+}
+
 test('the greeting, invitation and celebration turn the palms without flattening the wrist',async t=>{
  propFixture(t);
- t.mock.method(Math,'random',()=>.75);
+ seedMotion(t);
  for(const {id,key} of caelisOutfits())await t.test(id,async()=>{
   const actor=await model(key);
   const motion=await CharacterMotion.load(actor);
@@ -361,24 +378,84 @@ test('the greeting, invitation and celebration turn the palms without flattening
    function play(name,frames){
     motion.rest(false);motion.setActivity('idle',true);
     if(name==='celebrate')assert.equal(motion.react(name),true);
-    else motion.preview('near',name,'idle');
-    for(let i=1;i<=frames;i++){motion.update(1/30,i*1000/30,'idle');motion.view();}
+    else if(name!=='idle')motion.preview('near',name,'idle');
+    for(let i=1;i<=frames;i++){
+     motion.update(1/30,i*1000/30,'idle');motion.view();
+     if(name==='ask')assert.ok(hand('L').normal.z>0,'the offered palm turns through the front');
+    }
    }
-   // Measure the palm plane after IK, wrist limits and smoothing.
-   function palm(side){
-    const at=name=>actor.root.getObjectByName(name+side).getWorldPosition(new Vector3());
-    const wrist=at('hand'),axis=at('middle01').sub(wrist);
-    assert.ok(axis.angleTo(wrist.sub(at('forearm')))<Math.PI/6,'the wrist follows the forearm');
-    return axis.cross(at('pinky01').sub(at('index01'))).normalize().multiplyScalar(side==='L'?1:-1);
+   const hand=side=>handPose(actor.root,side);
+   // Independently check the sign against the actual finger curl on each hand.
+   const {HandPoseLayer}=await load('hand-pose');
+   const fingers=new HandPoseLayer(actor.root);
+   fingers.capture();
+   for(const side of ['L','R']){
+    fingers.preview('open');
+    const open=hand(side);
+    fingers.preview('softGrip');
+    const grip=hand(side);
+    for(const [i,finger] of grip.fingers.entries()){
+     const curl=finger.sub(open.fingers[i]);
+     const minimum=digits[i]==='middle' ? .35 : .2;
+     assert.ok(curl.dot(open.normal)>minimum,side+' '+digits[i]+' closes towards the palm');
+    }
+   }
+   fingers.restore();
+   play('idle',33);
+   for(const side of ['L','R']){
+    const {thumb,bend}=hand(side);
+    assert.ok(thumb.y>0&&bend<Math.PI/15,'the resting hand continues the forearm');
    }
    play('wave',31);
-   assert.ok(palm('L').z<-.75,'the palm faces the viewer through the wave');
+   const wave=hand('L');
+   assert.ok(wave.normal.z>.75,'the palm faces the viewer through the wave');
    play('ask',44);
-   const ask=palm('L');
-   assert.ok(ask.y>.7&&ask.z<-.2,'the offered hand turns out and up');
+   const ask=hand('L');
+   assert.ok(ask.normal.y>.8,'the offered hand faces up');
+   for(const {bend,fingers,normal} of [wave,ask]){
+    assert.ok(bend<Math.PI/10,'the wrist follows the forearm');
+    assert.ok(fingers.every(finger=>Math.abs(finger.dot(normal))<.23),'the open fingers follow the palm');
+   }
    play('celebrate',25);
-   for(const side of ['L','R'])assert.ok(palm(side).z>.75,'the open arms show both hand silhouettes');
+   for(const side of ['L','R']){
+    const {normal,thumb,bend}=hand(side);
+    assert.ok(normal.z>.7&&thumb.y>0,'both thumbs turn up with the open palms');
+    assert.ok(bend<Math.PI/12);
+   }
   }finally{motion.dispose();actor.dispose();}
+ });
+});
+
+test('interrupting the paper plane or wave keeps the hand continuous into a drag',async t=>{
+ propFixture(t);seedMotion(t);
+ const {transitionEpisodes,transitionTake}=await import('../art/caelis/star-witch/transitions.js');
+ for(const {id,key} of caelisOutfits())await t.test(id,async()=>{
+  for(const [take,side] of [['toss-drag','R'],['wave-drop','L']]){
+   const actor=await model(key),motion=await CharacterMotion.load(actor);
+   try{
+    const scene=new Scene(),camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);
+    camera.position.z=5;camera.updateMatrixWorld();
+    motion.attach(scene,camera);motion.rest(false);
+    const plane=scene.children[0],advance=transitionTake(take,motion);
+    const wrist=actor.root.getObjectByName('hand'+side);
+    let previous,previousLocal;
+    const [,duration]=transitionEpisodes.find(([name])=>name===take);
+    for(let i=1;i<=duration*30;i++){
+     advance(i);motion.view();
+     if(take==='toss-drag'&&i===60){
+      assert.ok(plane.visible);
+      assert.ok(handPose(actor.root,side).normal.y>.75,'the plane hovers over the upturned palm');
+     }
+     if(take==='toss-drag'&&i===63)assert.equal(plane.visible,false);
+     const q=actor.root.getWorldQuaternion(new Quaternion()).invert().multiply(wrist.getWorldQuaternion(new Quaternion()));
+     if(previous){
+      assert.ok(previous.angleTo(q)<Math.PI/6,`${take} palm flipped on frame ${i}`);
+      assert.ok(previousLocal.angleTo(wrist.quaternion)<Math.PI/9,`${take} wrist snapped on frame ${i}`);
+     }
+     previous=q;previousLocal=wrist.quaternion.clone();
+    }
+   }finally{motion.dispose();actor.dispose();}
+  }
  });
 });
 

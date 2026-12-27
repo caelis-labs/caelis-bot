@@ -3,7 +3,7 @@
 Blender 5.2.1. Run this on the stock scene before cutting a new garment,
 or on an existing v3 garment before export. Never apply a second time.
 """
-from math import cos, exp, sin
+from math import cos, exp, radians, sin, tan
 from pathlib import Path
 import sys
 
@@ -134,30 +134,63 @@ def blend_pads(body, pads):
                 body.vertex_groups[k].add([i], weight, "REPLACE")
 
 
-def pose(scene):
-    # Model-space rotations (xyzw) relative to the original hand bind.
-    # The actor adds the wave's side-to-side motion after this turn.
-    gestures = scene["desktopPetHandGestures"]
-    gestures["wave"]["L"] = [-.747280, -.644509, -.045567, .155253]
-    gestures["ask"] = {"L": [-.872260, -.163968, -.173688, .426742]}
-    gestures["celebrate"] = {"L": [-.224, -.040, -.061, .97185],
-                              "R": [-.224, .040, .061, .97185]}
-    poses = scene["desktopPetFingerRig"]["poses"]
+def hand_target(bones, side, roll, flex, deviation):
+    """Return an xyzw delta from the local bind, with the forearm as the reference."""
+    sign = 1 if side == "L" else -1
+    hand = bones["hand."+side]
+    wrist = hand.head_local
+    shaft = (wrist-bones["forearm."+side].head_local).normalized()
+    reach = (bones["middle.01."+side].head_local-wrist).normalized()
+    radial = bones["index.01."+side].head_local-bones["pinky.01."+side].head_local
+    # Positive flexion follows the closing fingers on both sides.
+    palm = reach.cross(radial).normalized()*sign
+    turn = Quaternion(shaft, radians(sign*roll)) @ reach.rotation_difference(shaft)
+    normal = turn @ palm
+    axis = shaft + normal*tan(radians(flex)) + shaft.cross(normal)*tan(radians(sign*deviation))
+    bind = hand.matrix_local.to_quaternion()
+    q = bind.inverted() @ shaft.rotation_difference(axis.normalized()) @ turn @ bind
+    return [round(v, 6) for v in (q.x, q.y, q.z, q.w)]
+
+
+def pose(scene, bones):
+    # Keep the tested cheek endpoint, independent of the new idle wrist.
+    local = scene["desktopPetHandLocal"]
+    # Supersede the stock constant offset with the distributed turn.
+    del scene["desktopPetForearmTwist"]
+    scene["desktopPetHandGestures"] = {
+        "space": "forearm",
+        "think": {"R": [round(v, 6) for v in local["R"]]},
+        "wave": {"L": hand_target(bones, "L", -98, -10, 5)},
+        "ask": {"L": hand_target(bones, "L", -231, -7, -4)},
+        "celebrate": {s: hand_target(bones, s, -167, -8, -5) for s in ("L", "R")},
+    }
+    rig = scene["desktopPetFingerRig"]
+    # The paper hovers in character space. Aim the palm just forward of
+    # vertical so it can follow both the cradle and the release.
+    rig["gripBones"]["R"]["presentation"]["handRotation"] = [.125222, .023722, .734075, .667001]
+    poses = rig["poses"]
     for side, sign in (("L", 1), ("R", -1)):
-        scene["desktopPetForearmTwist"][side] = -1.02*sign
-        # Local bends in radians, from the first joint toward the tip.
-        # Relax the little finger and leave room for the thumb in a soft grip.
-        for finger, reach, grip in (("pinky", .145, .98), ("ring", .107, 1.),
-                                    ("middle", .074, 1.035), ("index", .08, .97)):
-            bends = {"open": (reach, reach*.92, .048),
+        local[side] = hand_target(bones, side, -118, 4, 3)
+        # The sculpt is extended at the knuckles in bind. Opening the palm
+        # takes a different amount of local X flexion on each finger (radians).
+        for finger, reach, curl, relax, grip in (("index", .745, .22, .085, .97),
+                                                 ("middle", .65, .10, .095, 1.035),
+                                                 ("ring", .71, .11, .12, 1.),
+                                                 ("pinky", .87, .20, .135, .98)):
+            bends = {"open": (reach, curl, .05),
+                     "relaxed": (reach+relax, curl+.19, .14),
+                     "hold": (reach+.047, curl+.07, .084),
                      "softGrip": (grip, .59 if finger == "pinky" else .86, .54)}
             for key, angles in bends.items():
                 for joint, angle in enumerate(angles, start=1):
                     poses[key][f"{finger}.0{joint}.{side}"] = [sin(angle/2), 0., 0., cos(angle/2)]
+        # Leave space between ring and little finger throughout the close.
+        for key, angle in (("relaxed", .022), ("hold", .026)):
+            poses[key]["pinky.00."+side] = [0., 0., -sign*sin(angle/2), cos(angle/2)]
         for joint, angle in enumerate((.185, .094, .34)):
             flex = .124 if joint == 2 else .022
             poses["softGrip"][f"thumb.0{joint}.{side}"] = [flex, 0., sign*sin(angle/2), cos(angle/2)]
-        for key, angle in (("open", -.20), ("relaxed", .012), ("hold", -.145)):
+        for key, angle in (("open", -.24), ("relaxed", -.14), ("hold", -.155)):
             poses[key]["thumb.00."+side] = [.01, 0., sign*sin(angle/2), cos(angle/2)]
 
     # Store unit rotations without sub-microradian noise in the shared GLB metadata.
@@ -179,7 +212,7 @@ def fit(scene):
         blend_wrist(body, side)
     blend_pads(body, pads)
     body.data.update()
-    pose(scene)
+    pose(scene, body.find_armature().data.bones)
     body["caelisHandFit"] = 1
 
 
