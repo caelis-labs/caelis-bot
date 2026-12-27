@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.40.0](https://github.com/caelis-labs/caelis-bot/compare/v0.39.3...v0.40.0) (2026-12-27)
+
+
+### Features
+
+* **appearance:** add Berry Winter (莓果冬日) and refine hands and motion ([#675](https://github.com/caelis-labs/caelis-bot/issues/675)) ([ead78bd](https://github.com/caelis-labs/caelis-bot/commit/ead78bd4ed6035d8baf12994602a03fd6f861c9c))
+* **appearance:** add Sakura Tea (樱粉茶会) and reposition sleep indicator ([#676](https://github.com/caelis-labs/caelis-bot/issues/676)) ([c388a31](https://github.com/caelis-labs/caelis-bot/commit/c388a31e7ba8259bfa74f3c88a62aa6e2adb3e95))
+
+
+### Bug Fixes
+
+* **character:** smooth Whale Girl wrist motion, blinking and sleep transitions ([#677](https://github.com/caelis-labs/caelis-bot/issues/677)) ([deefc45](https://github.com/caelis-labs/caelis-bot/commit/deefc450e4d183a0356d694f4a86bfb8472c5008))
+* **web:** keep settings responsive and bound appearance previews ([#672](https://github.com/caelis-labs/caelis-bot/issues/672)) ([14d3e7a](https://github.com/caelis-labs/caelis-bot/commit/14d3e7af573174757b511f00388a55d1d58f8c6d))
+
 ## [0.39.3](https://github.com/caelis-labs/caelis-bot/compare/v0.39.2...v0.39.3) (2026-12-26)
 
 
