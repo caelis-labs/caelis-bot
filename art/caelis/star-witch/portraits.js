@@ -7,7 +7,6 @@ import {ease, envelope, facialTargets, neutralFace} from '../../../frontend/src/
 
 const size=128, frames=120, columns=12;
 const clips=['companion','think','scan','focus','waiting','listen','delight','dreaming'];
-const centerX=.062,centerY=1.585,radius=.75;
 
 function expression(name,p){
  const fade=envelope(p,0,1,.19),beat=Math.sin(2*Math.PI*p),look=Math.sin(4*Math.PI*p);
@@ -37,7 +36,8 @@ function expression(name,p){
  return {weights,turn};
 }
 
-export async function render(buffer,preview=false){
+export async function render(buffer,preview=false,{outfit}={}){
+ const {centerX,centerY,radius}=outfit?.portrait??{centerX:.062,centerY:1.585,radius:.75};
  const {scene:root}=await new GLTFLoader().parseAsync(buffer,'');
  pruneEmptyViewTargets(root);
  const views=new ViewCorrectives(root),scene=new Scene();

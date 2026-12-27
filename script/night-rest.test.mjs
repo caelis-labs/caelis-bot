@@ -8,7 +8,7 @@ import {parseGLB} from './parse-glb.mjs';
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
 after(()=>server.close());
 const load=name=>server.ssrLoadModule('/src/character/'+name+'.ts');
-const {characterSource,defaultCharacterKey:sage,starWitchKey:witch}=await load('assets');
+const {characterSource,defaultCharacterKey:sage,starWitchKey:witch,berryWinterKey:berry,isCostume}=await load('assets');
 const {lateNight}=await load('local-time');
 const {exchangeCostume,fitSageSleeves}=await load('costume');
 const {NightRest}=await load('night-rest');
@@ -53,7 +53,7 @@ test('visible quiet time gates drowsiness, waking resets it, reduced motion goes
 });
 
 test('the raised-arm fit affects only the original cotton underarms and never accumulates',async()=>{
- for(const key of [sage,witch]){
+ for(const key of [sage,witch,berry]){
   const actor=await model(key);
   try{
    const surfaces=[];
@@ -86,8 +86,14 @@ test('the raised-arm fit affects only the original cotton underarms and never ac
  }
 });
 
-test('the finished GLB keeps the face, hair, body, joints, morphs and original clips',async()=>{
- const a=await model(sage),b=await model(witch);
+test('only registered Caelis rig variants can exchange layers in place',()=>{
+ for(const key of [sage,witch,berry])assert.ok(isCostume(key),key);
+ for(const key of ['builtin:caelis/local-time','builtin:caelis/unknown','builtin:whale-girl/maid','other/caelis/berry-winter'])
+  assert.equal(isCostume(key),false,key);
+});
+
+for(const outfit of [witch,berry])test(`${outfit} keeps the face, hair, body, joints, morphs and original clips`,async()=>{
+ const a=await model(sage),b=await model(outfit);
  try{
   const meshes=(root,part)=>{
    const result=[];
@@ -116,7 +122,7 @@ test('the finished GLB keeps the face, hair, body, joints, morphs and original c
    return Buffer.from(a.buffer,a.byteOffset,a.byteLength).equals(Buffer.from(b.buffer,b.byteOffset,b.byteLength));
   }
   const original=await parseGLB('frontend/public'+characterSource(sage,'').url);
-  const dressed=await parseGLB('frontend/public'+characterSource(witch,'').url);
+  const dressed=await parseGLB('frontend/public'+characterSource(outfit,'').url);
   try{
    assert.equal(dressed.animations.length,5);
    for(const clip of original.animations){
@@ -129,9 +135,14 @@ test('the finished GLB keeps the face, hair, body, joints, morphs and original c
      assert.ok(equalBuffer(track.values,copy.tracks[i].values));
     }
    }
-   const fabric=Array.from(dressed.parser.associations.keys()).find(m=>m.map);
-   fabric.map=null;
-   assert.throws(()=>prepareCharacter(dressed,characterSource(witch,'')),/Missing character fabric/);
+   const fabrics=Array.from(dressed.parser.associations.keys()).filter(m=>m.map);
+   assert.equal(new Set(fabrics.map(m=>m.map)).size,outfit===berry?3:2);
+   for(const fabric of fabrics){
+    const originalMap=fabric.map;
+    fabric.map=null;
+    assert.throws(()=>prepareCharacter(dressed,characterSource(outfit,'')),/Missing character fabric/);
+    fabric.map=originalMap;
+   }
   }finally{releaseModel(original.scene);releaseModel(dressed.scene);}
  }finally{a.dispose();b.dispose();}
 });
@@ -254,6 +265,8 @@ test('outfits continue the live clip, face, gesture, gaze and stride at the same
    };
    assertLayers(a,b);
    if(depth===1)assert.ok(face(a.root,'blinkLeft')>.99,state);
+   const winter=await model(berry);
+   try{assertLayers(a,winter);}finally{winter.dispose();}
    const day=await model(sage);
    try{assertLayers(a,day);}finally{day.dispose();}
    if(state==='quiet')motion.rest(true);
@@ -277,6 +290,8 @@ test('switching outfits preserves an in-flight prop request and its original rec
   assert.equal(calls.length,1);
   const [request]=calls;assert.equal(request[0],'LaunchPlane');
   motion.changeOutfit(b);
+  const winter=await model(berry);
+  try{motion.changeOutfit(winter);}finally{winter.dispose();}
   assert.equal(scene.children.length,1);assert.equal(scene.children[0],plane);
   launch.resolve(true);
   await new Promise(resolve=>setImmediate(resolve));
@@ -290,7 +305,7 @@ test('switching outfits preserves an in-flight prop request and its original rec
 test('a standing feedback crossfade keeps the drawn thinking pose until the next tick',async t=>{
  propFixture(t);
  t.mock.method(Math,'random',()=>.75);
- for(const key of [sage,witch]){
+ for(const key of [sage,witch,berry]){
   const actor=await model(key),motion=await CharacterMotion.load(actor);
   try{
    const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);

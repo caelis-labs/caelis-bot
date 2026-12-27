@@ -38,7 +38,7 @@ function caption(ctx,x,y,str){
  ctx.textAlign='center';ctx.fillText(str,x,y);
 }
 
-export async function render(bytes){
+export async function render(bytes,preview,{outfit}={}){
  const {scene:root}=await new GLTFLoader().parseAsync(bytes,'');
  pruneEmptyViewTargets(root);
  const views=new ViewCorrectives(root),hideHair=rearHairSwitch(root);
@@ -61,11 +61,11 @@ export async function render(bytes){
  const desktopSide=await createImageBitmap(shot(514,680,90));
  const scale=board(1280,744);
  scale.fillStyle='#242134';scale.fillRect(0,412,1280,332);
- scale.fillStyle='#403557';scale.font='600 27px Georgia';scale.fillText('Caelis    /    Star Witch',55,51);
+ scale.fillStyle='#403557';scale.font='600 27px Georgia';scale.fillText('Caelis    /    '+(outfit?.title??'Star Witch'),55,51);
  scale.fillStyle='#766992';scale.font='500 15px -apple-system';scale.textAlign='right';
  scale.fillText('GLB     /     DESKTOP SCALE',1220,51);
  for(const [i,height] of [128,160,240].entries()){
-  const x=236+i*404,zoom=height/2.175;
+  const x=236+i*404,zoom=height/(outfit?.stature??2.175);
   for(const [row,y] of [338,670].entries()){
    for(const [index,view] of [desktopFront,desktopSide].entries()){
     const w=2.29*514/680*zoom,h=2.29*zoom;
@@ -93,7 +93,7 @@ export async function render(bytes){
  }
  hideHair(false);
  const w=576,h=390,ctx=board(w*2+72,(h+74)*3+18);
- const crops=[
+ const crops=outfit?.details??[
   [12,.285,1.971,.495,'折尖帽  ·  月牙结与悬星'],
   [0,0,.9,.286,'金星领结  ·  领缘与门襟'],
   [15,.336,.815,.352,'星纹灯笼袖  ·  折边袖口'],

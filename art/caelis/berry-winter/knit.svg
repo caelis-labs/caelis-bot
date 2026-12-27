@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="512" viewBox="0 0 128 256">
+  <title>Berry Winter · braided oatmeal wool</title>
+  <defs>
+    <pattern id="rib" width="16" height="16" patternUnits="userSpaceOnUse">
+      <rect width="16" height="16" fill="#f5debd"/>
+      <path d="M1 0V16" stroke="#d2ab86" opacity=".63" stroke-width="2"/>
+      <path d="M5 -1Q4 7 8 12Q13 6 12-1" fill="none" stroke="#fff8e0" stroke-width="4"/>
+      <path d="M4 10L8 15L13 10" fill="none" stroke="#cfac83" stroke-width="1.6"/>
+    </pattern>
+    <g id="twist" fill="none" stroke-linecap="butt">
+      <path id="loop" d="M44 -32C44 -7 84 7 84 32"/>
+      <use xlink:href="#loop" stroke="#d2aa85" stroke-width="32"/>
+      <use xlink:href="#loop" stroke="#eaceac" stroke-width="28"/>
+      <use xlink:href="#loop" stroke="#f8e7c9" stroke-width="23"/>
+      <use xlink:href="#loop" stroke="#fff9eb" stroke-width="10"/>
+      <use xlink:href="#loop" stroke="#d0ab82" stroke-width="2" stroke-dasharray="1 7"/>
+    </g>
+    <pattern id="cable" width="128" height="128" patternUnits="userSpaceOnUse">
+      <rect width="128" height="128" fill="url(#rib)"/>
+      <path d="M35 0V128M93 0V128" stroke="#c59e76" stroke-width="9" opacity=".37"/>
+      <use xlink:href="#twist" transform="translate(128 0) scale(-1 1)"/>
+      <use xlink:href="#twist" transform="translate(128 64) scale(-1 1)"/>
+      <use xlink:href="#twist" transform="translate(128 128) scale(-1 1)"/>
+      <use xlink:href="#twist"/>
+      <use xlink:href="#twist" y="64"/>
+      <use xlink:href="#twist" y="128"/>
+    </pattern>
+  </defs>
+  <rect width="128" height="256" fill="url(#cable)"/>
+</svg>

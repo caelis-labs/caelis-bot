@@ -21,7 +21,7 @@ const zone=delta===0?'UTC':delta<=12?'Etc/GMT-'+delta:'Etc/GMT+'+(24-delta);
 const page=await browser.newPage({viewport:mode==='settings'?{width:660,height:808}:{width:180,height:240},deviceScaleFactor:2,timezoneId:travel?undefined:measured?zone:'Asia/Shanghai',reducedMotion:mode.endsWith('quiet')?'reduce':'no-preference'});
 const csp='default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' http: https: data: blob:; font-src \'self\'; connect-src \'self\'; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'';
 const errors=[],events=[],requests=[];
-const day='builtin:caelis',night=day+'/star-witch';
+const day='builtin:caelis',night=day+'/star-witch',berry=day+'/berry-winter';
 const choose=(key,revision)=>page.evaluate(([key,r])=>window.choose(key,r),[key,revision]);
 const forward=(ms,count=1)=>page.evaluate(([ms,count])=>window.step(ms,count),[ms,count]);
 const wall=(hour,minute=0,event='focus')=>page.evaluate(args=>window.wall(...args),[hour,minute,event]);
@@ -58,6 +58,9 @@ await page.route('**/*',async route=>{
  requests.push(path);
  if(path==='/')return route.fulfill({headers:{'Content-Security-Policy':csp},contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"></head><body style="background:transparent;margin:0"><div id="settings" class="settings-window" style="display:'+(mode==='settings'?'block':'none')+';width:660px;height:808px;background:var(--caelis-content);padding:24px 32px"><\/div><canvas width="180" height="240" style="width:180px;height:240px;display:'+(mode==='settings'?'none':'block')+'" id="pet"></canvas><script src="/script.js"></script></body></html>'});
  if(path==='/script.js')return route.fulfill({body:script,contentType:'application/javascript; charset=utf-8'});
+ if(path==='/wails/runtime.js'&&mode==='settings')return route.fulfill({
+  contentType:'application/javascript',body:"export const Call={ByName:(name,...args)=>window.fixtureCall('desktop',name.split('.').at(-1),args)}"
+ });
  if(path==='/styles.css')return route.fulfill({body:css,contentType:'text/css'});
  if(!/^\/(?:models|portraits|icons)\/[a-z0-9._/-]+$/.test(path)||path.includes('..'))return route.abort();
  const body=readFileSync('frontend/public'+path);
@@ -125,10 +128,15 @@ try{
    await page.locator('.character-preview figcaption').waitFor({state:'hidden'});
   };
   await label.waitFor();
+  await page.waitForFunction(()=>!!window.showCatalog);
+  assert.ok(await label.isDisabled());
+  assert.equal((await selected.textContent()).trim(),'正在读取…');
+  await page.evaluate(()=>window.showCatalog());
+  await page.locator('#appearance-character:enabled').waitFor();
   assert.equal((await selected.textContent()).trim(),'鼠尾草裙');
   await label.click();
   const options=await page.getByRole('menuitemradio').allTextContents();
-  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','鲸鱼娘']);
+  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','莓果冬日','鲸鱼娘']);
   await page.keyboard.press('Escape');
   const canvas=page.locator('.character-preview canvas');
   await canvas.waitFor();
@@ -144,6 +152,12 @@ try{
   assert.equal((await selected.textContent()).trim(),'星空小魔女');
   await page.locator('.portrait-avatar img[src*="witch"]').waitFor();
   await shot('settings-night');
+  await select(/^莓果冬日$/);
+  assert.equal((await selected.textContent()).trim(),'莓果冬日');
+  await page.locator('.portrait-avatar img[src*="berry-winter"]').waitFor();
+  assert.equal(await canvas.count(),1);
+  assert.equal(await page.locator('.size-control output').textContent(),'100%');
+  await shot('settings-berry');
   await page.evaluate(()=>{window.loseReply=true;});
   await select(/^鼠尾草裙$/);
   await selected.filter({hasText:/^鼠尾草裙$/}).waitFor({timeout:4000});
@@ -152,7 +166,7 @@ try{
   await label.click();await shot('settings-menu');
   await page.keyboard.press('Escape');
   await page.locator('.portrait-avatar img[src*="sage"]').waitFor();
-  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,2);
+  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,3);
   const sage=await canvas.elementHandle(),baseline=latest();
   fail=true;await label.click();await page.getByRole('menuitemradio',{name:/^星空小魔女$/}).click();
   await page.getByText(/仍显示上一次的预览/).waitFor({timeout:12000});
@@ -164,7 +178,7 @@ try{
   await select(/^鼠尾草裙$/);await select(/^星空小魔女$/);
   assert.equal(await sage.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
-  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,5);
+  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,6);
  }else{
   const expected=['quiet','rest','masks','masks-quiet'].includes(mode)?night:day;
   await see(expected);const initial=await stats('initial');
@@ -204,13 +218,19 @@ try{
    assert.equal((await stats('noon stays night')).active,night);
    await choose(day,1);await forward(1000,2);
    assert.equal((await stats('manual and stale revision')).active,night);
+   await emit('pet-activity','working');await forward(34,24);
+   await choose(berry);await see(berry);await forward(34,2);await shot('berry-working');
+   assert.equal((await stats('mid-work swap')).activity,'working');
+   await wall(23,59,'pageshow');await forward(1000,60);
+   assert.equal((await stats('midnight stays berry')).active,berry);
+   await emit('pet-activity','idle');await forward(34,45);await shot('berry');
    await choose(day);await see(day);
    assert.equal((await stats('manual day')).active,day);
    assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
   }else if(mode==='cycles'){
    const counts={};
    for(let i=0;i<12;i++){
-    for(const key of [night,day]){
+    for(const key of [night,berry,day]){
      await choose(key);await see(key);await forward(34,3);
      const {Texture,Buffer}=await stats('cycle '+i);
      assert.ok(Texture>0&&Buffer>0);
@@ -259,7 +279,7 @@ try{
    const prior=await stats('before sleep');assert.ok(prior.depth<1);
    await forward(50);
    assert.equal((await stats('asleep')).depth,1);
-   for(const key of [night,day]){
+   for(const key of [night,berry,day]){
     await choose(key);await see(key);
     const {samples,misses,covered,back,frames}=await page.evaluate(()=>{
      // Compare actual visible pixels from the Retina canvas against the

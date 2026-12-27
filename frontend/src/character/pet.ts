@@ -1,5 +1,5 @@
 import { observeCharacterCanvas, petWidth as width, petHeight as height } from './canvas-resolution';
-import { characterSource, defaultCharacterKey, fallbackCharacter, starWitchKey } from './assets';
+import { characterSource, defaultCharacterKey, fallbackCharacter, isCostume } from './assets';
 import { observeAppearance, builtinAppearance, type Appearance } from '../appearance';
 import { MeshBasicMaterial, OrthographicCamera, Scene, WebGLRenderer, WebGLRenderTarget } from 'three';
 import { loadCharacter, type LoadedCharacter } from './load';
@@ -133,7 +133,6 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
   motion.dispose();profile.dispose();scene.remove(character.root);character.dispose();
  }
  let generation=0,requested='',retry=0,latestAppearance=builtinAppearance;
- const isCostume=(key:string)=>key===defaultCharacterKey||key===starWitchKey;
  const selected=(value:Appearance)=>{
   if(disposed||value.revision<latestAppearance.revision)return;
   const newer=value.revision>latestAppearance.revision;
@@ -158,9 +157,9 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    catch(error){
     if(stale())return;
     if(!isCostume(key)||current)throw error;
-    // A cold launch has no old model to keep. Show the bundled day
+    // A cold launch has no old model to keep. Show the default
     // outfit (or recovery model) temporarily without changing selection.
-    if(key===starWitchKey){
+    if(key!==defaultCharacterKey){
      key=defaultCharacterKey;
      try{character=await loadCharacter(characterSource(key,''));}catch{/* Fall through to the recovery model. */}
     }
