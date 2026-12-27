@@ -4,20 +4,26 @@ from math import atan2, cos, exp, pi, sin, tau
 from mathutils import Vector as V
 from mathutils.bvhtree import BVHTree
 
-from atelier import bead, brass, cord, cream, grid, knit, plaid, purl, recut, unwrap, velvet, wine, wool
+from atelier import bead, brass, cord, cream, grid, knit, plaid, purl, recut, rig, sole, suede, unwrap, velvet, wine, wool
 from ribbon import bow
 
 
-def cuff(side, sign, lift):
+def taper(vertices, wrist, axis, setback, radius, ribs=0.):
+    center = sum((v.co for v in vertices), V())/len(vertices)
+    for i, v in enumerate(vertices):
+        radial = v.co - center
+        radial -= axis*radial.dot(axis)
+        v.co = wrist - axis*setback + radial.normalized()*(radius + ribs*cos(i*pi))
+
+
+def cuff(side, sign, wrist, axis):
     obj = recut("wrist binding "+side, "Knitwear", "Turned cuff "+side, cream)
     bone = "forearm."+side
     obj.data.materials.append(wool)
-    for i in range(6):
+    profile = ((.055, .053), (.050, .058), (.044, .057), (.027, .054), (.018, .051), (.014, .047))
+    for i, (back, radius) in enumerate(profile):
         vertices = obj.data.vertices[i*32:i*32+32]
-        center = sum((v.co for v in vertices), V())/32
-        for j, v in enumerate(vertices):
-            rib = .032*cos(j*pi) if i in (2, 3, 4) else 0.
-            v.co += lift + V((.003*sign, -.001, -.003))*i/5 + (v.co-center)*(.273+rib)
+        taper(vertices, wrist, axis, back, radius, .0013 if 2 <= i <= 4 else 0.)
     for face in obj.data.polygons:
         if min(face.vertices) >= 64 and min(face.vertices) % 2:
             face.material_index = 1
@@ -25,15 +31,18 @@ def cuff(side, sign, lift):
     def ring(index):
         return [v.co.copy() for v in obj.data.vertices[index*32:index*32+32]]
 
-    # Ribbed tube with a red welt where the sleeve gathers. Close the facing
-    # around the base of the palm through the full pronation of the plane pose.
+    # Return the edge into the sleeve so the wrist has visible clearance
+    # and the opening retains depth from the plane and greeting angles.
     edge = ring(5)
     center = sum(edge, V())/len(edge)
     rows = [edge]
-    for r, d in ((.86, .004), (.68, .003), (.51, .001), (.23, -.004), (.014, -.006)):
-        offset = V((sign*d, -.23*d+(1-r)*.018, -.73*d))
-        rows.append([center+offset+(p-center)*r for p in edge])
-    grid("Knitwear", "Cuff facing "+side, purl, rows, bone, flip=sign > 0)
+    for back, r in ((.012, .045), (.014, .040), (.020, .038), (.025, .033), (.030, .010)):
+        rows.append([wrist - axis*back + (p-center).normalized()*r for p in edge])
+    facing = grid("Knitwear", "Cuff facing "+side, suede, rows, bone, flip=sign > 0)
+    facing.data.materials.append(sole)
+    for face in facing.data.polygons:
+        if min(face.vertices) >= 64:
+            face.material_index = 1
     cord("Knitwear", "Berry welt", wine, ring(1), .0062, bone, closed=True)
     cord("Knitwear", "Cuff binding", cream, ring(5), .0026, bone, closed=True)
 
@@ -69,7 +78,12 @@ def sleeve(data, side, sign, start):
             center = sum((v.co for v in vertices), V())/40
             for v in vertices:
                 v.co += (lift+(v.co-center)*.285)*((i-11)/5)**1.5
-    cuff(side, sign, lift)
+    forearm = rig.data.bones["forearm."+side]
+    wrist, axis = forearm.tail_local, (forearm.tail_local-forearm.head_local).normalized()
+    # Gather the last sleeve pleats behind the welt.
+    for i, (back, radius) in enumerate(((.064, .068), (.051, .054), (.043, .048)), start=14):
+        taper(data.vertices[start+40*i:start+40*i+40], wrist, axis, back, radius)
+    cuff(side, sign, wrist, axis)
 
 
 def collar(data):

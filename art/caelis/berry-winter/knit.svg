@@ -3,9 +3,9 @@
   <defs>
     <pattern id="rib" width="16" height="16" patternUnits="userSpaceOnUse">
       <rect width="16" height="16" fill="#f5debd"/>
-      <path d="M1 0V16" stroke="#d2ab86" opacity=".63" stroke-width="2"/>
-      <path d="M5 -1Q4 7 8 12Q13 6 12-1" fill="none" stroke="#fff8e0" stroke-width="4"/>
-      <path d="M4 10L8 15L13 10" fill="none" stroke="#cfac83" stroke-width="1.6"/>
+      <path d="M1 0V16" stroke="#d2ab86" opacity=".40" stroke-width="2"/>
+      <path d="M5 -1Q4 7 8 12Q13 6 12-1" fill="none" stroke="#fff8e0" opacity=".65" stroke-width="4"/>
+      <path d="M4 10L8 15L13 10" fill="none" stroke="#cfac83" opacity=".61" stroke-width="1.6"/>
     </pattern>
     <g id="twist" fill="none" stroke-linecap="butt">
       <path id="loop" d="M44 -32C44 -7 84 7 84 32"/>
@@ -13,7 +13,7 @@
       <use xlink:href="#loop" stroke="#eaceac" stroke-width="28"/>
       <use xlink:href="#loop" stroke="#f8e7c9" stroke-width="23"/>
       <use xlink:href="#loop" stroke="#fff9eb" stroke-width="10"/>
-      <use xlink:href="#loop" stroke="#d0ab82" stroke-width="2" stroke-dasharray="1 7"/>
+      <use xlink:href="#loop" stroke="#d0ab82" opacity=".64" stroke-width="2" stroke-dasharray="1 7"/>
     </g>
     <pattern id="cable" width="128" height="128" patternUnits="userSpaceOnUse">
       <rect width="128" height="128" fill="url(#rib)"/>

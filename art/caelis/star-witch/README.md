@@ -144,8 +144,9 @@ Atlas encoding and type on review sheets can vary by browser and platform.
   skinning probe applies these matrices to Blender vertices and checks
   mesh pairs, including the lower hair, cuffs and sock frills. Both outfits
   need clearance in the downturned glance, the relaxed hand and the trailing
-  leg. These corrections live in the shared pose code. The sage GLB and
-  still previews are unchanged. For animation only, the original blouse
+  leg. These corrections live in the shared pose code. The Sage and
+  Star Witch GLBs share the [hand fit](../fit_hands.py). During animation,
+  the original blouse
   receives up to 0.012 units of normal offset at the underarm seams. The
   motion run records the actual adjusted vertices for the fit check.
 - A bent elbow can touch the inside of the sleeve. The separate visibility

@@ -24,7 +24,11 @@ when fitting the asymmetric bow. The hidden clip pad anchors it against the hair
   Rows follow the average length of the flared panels. Each embroidered berry
   takes positions, normals and weights from the same four neighboring skirt
   vertices, including over the folds.
-- The knit gathers into ribbed cuffs. The rolled shearling and sock blend
+- The knit gathers behind a burgundy welt. Each ribbed cuff follows the
+  forearm axis, rolls back over the lip and narrows into a recessed lining.
+  The shadow inside the sleeve leaves the wrist readable as the palm turns.
+  Fine stitches stay quieter than the broad cable pattern at desktop size.
+- The rolled shearling and sock blend
   between foot and lower leg near the ankle. The returning edge of each sock
   keeps the open ribbing from exposing the calf during a forward swing.
 - The satin bow, holly, collar, belt, back closure, laces and soles are separate
