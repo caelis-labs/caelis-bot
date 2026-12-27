@@ -401,6 +401,48 @@ test('Whale Girl eases out of a greeting and into sleep without a one-frame rese
  }finally{motion.dispose();model.dispose();}
 });
 
+for(const delay of [0,1,3])test(`Whale Girl keeps the wave and lift on activity changes ${delay} frames into pickup`,async()=>{
+ const model=await fromShipped(characterSource('builtin:whale-girl/maid',''));
+ const motion=await CharacterMotion.load(model);
+ motion.attach(new Scene(),new OrthographicCamera());
+ const head=model.root.getObjectByName('head'),hand=model.root.getObjectByName('handR');
+ const eye=model.root.getObjectByName('acting_iris').children[0];
+ const weight=name=>eye.morphTargetInfluences[eye.morphTargetDictionary[name]];
+ const pose=()=>({
+  wrist:hand.getWorldPosition(new Vector3()),head:head.getWorldQuaternion(head.quaternion.clone()).normalize(),
+  closed:weight('Joy')+weight('Blink'),
+ });
+ try{
+  motion.rest(false);
+  const context={actor:{x:430,y:332,width:180,height:240},pointer:{x:530,y:476,hovering:true},interaction:{}};
+  let activity='idle',time=0;
+  const tick=()=>{motion.update(1/30,time+=1000/30,activity,context);motion.view();};
+  const change=value=>{
+   const before=pose();
+   activity=value;motion.setActivity(activity,true);motion.view();
+   const after=pose();
+   assert.ok(before.wrist.distanceTo(after.wrist)<1e-5,'wrist jumped on '+value+' at +'+delay);
+   assert.ok(before.head.angleTo(after.head)<1e-5);
+   assert.ok(Math.abs(before.closed-after.closed)<1e-6);
+   assert.equal(model.player.oneShot,false,'no entry cue during drag');
+  };
+  motion.contextChanged(context);
+  for(let i=0;i<34;i++)tick();
+  assert.equal(model.player.feedback,'greet');
+  context.interaction={pressing:true};motion.contextChanged(context);tick();
+  context.pointer.hovering=false;context.interaction={pressing:true,dragging:true};motion.contextChanged(context);
+  for(let i=0;i<delay;i++)tick();
+  assert.ok(pose().closed>.25,'wave still visible');
+  change('working');
+  for(const value of ['waiting','idle','working']){tick();change(value);}
+  for(let i=0;i<14;i++)tick();
+  context.interaction={};motion.contextChanged(context);
+  for(let i=0;i<90;i++)tick();
+  assert.equal(model.player.clip,'working','work should start once the lift settles');
+  assert.equal(model.player.oneShot,false);
+ }finally{motion.dispose();model.dispose();}
+});
+
 test('Whale Girl preserves visible feedback on aliases, interruptions and repeated re-entry',async()=>{
  const model=await fromShipped(characterSource('builtin:whale-girl/maid',''));
  const motion=await CharacterMotion.load(model);

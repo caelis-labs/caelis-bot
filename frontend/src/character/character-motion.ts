@@ -59,6 +59,13 @@ export class CharacterMotion {
  get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run||this.character.presentation.lift);}
  private restore(){this.pointer?.restore();return this.rig?.restore();}
  setActivity(activity:Activity,animate:boolean){
+  // A press can cancel the wave before lift has any weight. Keep its
+  // outgoing pose under the lift without playing an entry cue.
+  if(animate&&this.dragging&&this.whaleGirl&&!this.quiet&&!this.sleeping&&activity!=='dreaming'){
+   this.restore();
+   this.character.player.fadeToBase(activity,true);
+   return;
+  }
   this.sleeping=activity==='dreaming';
   const running=this.restore();
   if(this.sleeping)this.resetMotion();

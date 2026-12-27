@@ -187,11 +187,13 @@ export class CharacterAnimation {
   this.rest(value);
  }
  get enteringDream(){return this.activity==='dreaming'&&!!this.blend;}
- fadeToBase(activity=this.activity){
+ fadeToBase(activity=this.activity,held=false){
   this.activity=activity;
   this.resetTimers();
   // Cancel feedback immediately but keep its current pose in the crossfade.
-  this.play(this.base());
+  // A held timed accent would be cancelled on the next tick, spending
+  // its cooldown unseen. Let the scheduler start it after release.
+  this.play(held?this.idle[0]:this.base());
  }
  setActivity(activity:Activity,animate=true){
   if(activity===this.activity)return;
