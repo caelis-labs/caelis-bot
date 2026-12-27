@@ -6,6 +6,7 @@ export type Gesture = 'attention' | 'nod' | 'celebrate';
 export const gestures:readonly Gesture[] = ['attention','nod','celebrate'];
 export type Feedback = Gesture | 'touch' | 'waiting' | 'greet';
 export type ClipMapping = {
+ rig?:'desktop-pet-v1';
  idle:readonly string[];
  intervals?:Record<string,[number,number]>;
  lift?:string;
@@ -160,7 +161,10 @@ export class CharacterAnimation {
   next.clampWhenFinished=once;
   if(fade){this.blend=weights;this.fadeElapsed=0;next.setEffectiveWeight(weights.get(next)??0);}
   else {this.mixer.stopAllAction();this.blend=undefined;next.reset().setEffectiveWeight(1);}
-  this.current=next;this.feedback=feedback;next.play();this.sample(0);
+  this.current=next;this.feedback=feedback;next.play();
+  // Start a rigged crossfade alongside the procedural layers on the next
+  // tick. Sampling just the mixer here would discard the current gesture.
+  if(!fade||!this.mapping.rig)this.sample(0);
  }
  // Scale the whole activity crossfade as a single layer. Preserve the
  // unscaled weights for synchronous feedback, reversal and the next tick.

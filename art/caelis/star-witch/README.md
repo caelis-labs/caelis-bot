@@ -33,7 +33,7 @@ and a simulated clock. It skips the three-minute idle wait, plays the
 
 ## Construction
 
-The [sage dress scene](../shipped-sage-dress.blend) supplies the fitted body,
+The [sage dress scene](../shipped-sage-dress.blend) with the [hand fit](../fit_hands.py) supplies the fitted body,
 face, expression targets, hair and rig. The two costumes share the same 61
 joint bind pose and all five baked clips. The deflected hat, rolled brim,
 crescent bow, hanging star, asymmetrical pins, blouse, gathered sleeves,
@@ -52,7 +52,10 @@ d=art/caelis/star-witch
 for print in night-sky sleeve; do
   rsvg-convert "$d/$print.svg" -o "$d/$print.png"
 done
+master="$(mktemp -d)/shipped-sage-dress.blend"
 blender -b --factory-startup --disable-autoexec art/caelis/shipped-sage-dress.blend \
+  --python-exit-code 1 --python art/caelis/fit_hands.py -- "$master"
+blender -b --factory-startup --disable-autoexec "$master" \
   --python-exit-code 1 --python "$d/make-outfit.py"
 ```
 
@@ -88,19 +91,26 @@ and `witch-transitions/motion.png`.
 ```sh
 node "$d/render.mjs" plates "$out/plates"
 node "$d/render.mjs" portraits "$out/portraits"
+master="$(mktemp -d)/shipped-sage-dress.blend"
+blender -b --factory-startup --disable-autoexec art/caelis/shipped-sage-dress.blend \
+  --python-exit-code 1 --python art/caelis/fit_hands.py -- "$master"
 for suite in standard transitions; do
   for variant in witch sage; do
     file="$scene"
+    model=frontend/public/models/caelis-star-witch-v1.glb
     flags=()
     run="$out/$variant-$suite"
     if [ "$suite" = transitions ]; then flags+=(--transitions); fi
     if [ "$variant" = sage ]; then
-      file=art/caelis/shipped-sage-dress.blend
+      file="$master"
+      model=frontend/public/models/caelis-garden-outfit-v3.glb
       flags+=(--sage)
     fi
     node "$d/render.mjs" motion "$run" "${flags[@]}"
     blender -b --factory-startup --disable-autoexec "$file" --python-exit-code 1 \
       --python "$d/measure-fit.py" -- "$run/frames.json" "$run/contact.json"
+    blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
+      --python art/caelis/check-hands.py -- "$model" "$run/frames.json"
     if [ "$variant" = sage ]; then flags+=(--cuff-control); fi
     node "$d/render.mjs" sleeves "$run" "${flags[@]}"
   done
@@ -134,10 +144,21 @@ Atlas encoding and type on review sheets can vary by browser and platform.
   skinning probe applies these matrices to Blender vertices and checks
   mesh pairs, including the lower hair, cuffs and sock frills. Both outfits
   need clearance in the downturned glance, the relaxed hand and the trailing
-  leg. These corrections live in the shared pose code. The sage GLB and
-  still previews are unchanged. For animation only, the original blouse
+  leg. These corrections live in the shared pose code. The Sage and
+  Star Witch GLBs share the [hand fit](../fit_hands.py). During animation,
+  the original blouse
   receives up to 0.012 units of normal offset at the underarm seams. The
   motion run records the actual adjusted vertices for the fit check.
+  Keep `wrists.json` alongside each take's `frames.json`. This sidecar
+  contains sparse bind offsets and two weights per frame. The Blender
+  checks apply the offsets before skinning, matching the visible arm.
+- Move the pointer just outside the face and then onto it. At 180 × 240
+  points, the amber iris and star should shift together by at most about
+  1.6 points horizontally and 1 point vertically before the head follows.
+  Check the upper edge during focus, the return to centre, both profiles
+  and a slow blink. Looking away, closing the eyes and reducing motion
+  should leave no residual gaze. The tests in `script/night-rest.test.mjs`
+  use the real meshes and the existing desktop context stream.
 - A bent elbow can touch the inside of the sleeve. The separate visibility
   check marks arm skin in bind coordinates, verifies a positive control
   with clothing hidden, then checks six views at 315 × 420 every sixth frame

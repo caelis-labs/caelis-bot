@@ -1,4 +1,5 @@
 import { Mesh, type Object3D } from 'three';
+import { irisGaze } from './skin-correctives';
 import { Spring } from './behavior';
 import { expressionProfiles, facialTargets, neutralFace, envelope, ease, type ExpressionName, type FacialTarget } from './expression-profile';
 import type { PerformanceFrame, PerformanceState } from './performance';
@@ -11,12 +12,15 @@ export class FacialAnimation {
  private meshes:Mesh[]=[];private restClosed=.88;private refined=false;
  private springs=Object.fromEntries(facialTargets.map(k=>[k,new Spring()])) as Record<FacialTarget,Spring>;
  private sleep=new Spring();
+ private gaze:ReturnType<typeof irisGaze>;
+ private lookX=0;private lookY=0;
  private blink=-1;private nextBlink:number;private hover=false;private warmth=0;
  private previewing:{kind:FacePreview;elapsed:number}|undefined;
  constructor(root:Object3D,private random=Math.random){
   this.restClosed=root.userData.desktopPetMouthRest==='closed'?1:.88;this.weights.mouthClosed=this.restClosed;
   this.nextBlink=2+random()*3;this.springs.mouthClosed.value=this.restClosed;
   root.traverse(o=>{if(o instanceof Mesh&&facialTargets.some(k=>o.morphTargetDictionary?.[k]!==undefined))this.meshes.push(o);});
+  this.gaze=irisGaze(root);
   this.refined=this.meshes.some(m=>m.morphTargetDictionary?.eyeSmile!==undefined);
   this.write();
  }
@@ -29,7 +33,7 @@ export class FacialAnimation {
    for(const name of facialTargets){const index=mesh.morphTargetDictionary![name];if(index!==undefined)mesh.morphTargetInfluences![index]=name==='happy'&&!refined?this.weights.eyeSmile:this.weights[name];}
   }
  }
- update(dt:number,state:PerformanceState,performance?:PerformanceFrame,localSleep=0){
+ update(dt:number,state:PerformanceState,performance?:PerformanceFrame,localSleep=0,look?:{x:number;y:number}){
   if(!this.available)return;
   const {activity,feedback,progress,context}=state;
   const hover=!!context?.pointer.hovering,hardQuiet=!!context&&(context.interaction.dragging||context.interaction.menu||context.interaction.pressing);
@@ -61,11 +65,22 @@ export class FacialAnimation {
   const left=Math.max(closure(this.blink),previewBlink,sleeping),right=Math.max(closure(this.blink-.012),previewBlink,sleeping);
   this.weights.blinkLeft=left*(1-this.weights.eyeSmile);this.weights.blinkRight=right*(1-this.weights.eyeSmile);
   this.weights.eyeFocused*=1-Math.max(left,right,this.weights.eyeSmile);
+  // The authored lids retract the glints into the cheek. Stop sliding
+  // them before the sclera recedes, including during a slow, sleepy blink.
+  const closureAmount=Math.max(this.weights.blinkLeft,this.weights.blinkRight)+this.weights.eyeSmile;
+  const gain=(1-ease(closureAmount/.09))*(1-this.weights.eyeFocused);
+  this.lookX=(look?.x??0)*gain;this.lookY=(look?.y??0)*gain;
   // Mouth and lid targets are alternative endpoints, not cumulative deformations.
   const mouthKeys=['mouthClosed','mouthRound','mouthSmile','mouthFlat'] as const;
   const mouthSum=mouthKeys.reduce((n,k)=>n+this.weights[k],0);
   if(mouthSum>1)for(const k of mouthKeys)this.weights[k]/=mouthSum;
   this.write();
+ }
+ // At grazing angles the far eye is almost edge-on. Compose with the
+ // same head-relative yaw as the authored three-quarter and profile shapes.
+ view(yaw:number){
+  const amount=1-ease((Math.abs(yaw)-Math.PI/6)/(Math.PI/9));
+  this.gaze?.(this.lookX*amount,this.lookY*amount);
  }
  stillSleep(){
   this.rest();
@@ -73,6 +88,7 @@ export class FacialAnimation {
   this.write();
  }
  rest(){
+  this.lookX=this.lookY=0;this.gaze?.(0,0);
   this.sleep.reset();this.blink=-1;this.nextBlink=2+this.random()*3;this.hover=false;this.warmth=0;this.previewing=undefined;
   for(const spring of Object.values(this.springs))spring.reset();this.springs.mouthClosed.value=this.restClosed;
   Object.assign(this.weights,neutralFace(),{mouthClosed:this.restClosed});this.write();

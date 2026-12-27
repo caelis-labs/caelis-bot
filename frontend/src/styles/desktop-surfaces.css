@@ -25,7 +25,7 @@
 .pet-dream {
   position: absolute;
   top: 10.4167%;
-  right: 9.4444%;
+  left: 9.4444%;
   color: #59677f;
   font-size: calc(100vw * 19 / 180);
   font-weight: 600;

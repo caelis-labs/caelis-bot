@@ -62,8 +62,8 @@ type Bone={node:Object3D;bind:Quaternion;position:Vector3;before:Quaternion;befo
 export class DragRunPose {
  readonly supported:boolean;
  private bones=new Map<string,Bone>();private nearRun:NearGesturePose;
+ private heading=new Spring();private up=new Vector3(0,1,0);
  private rootPosition=new Vector3();private rootRotation=new Quaternion();private applied=false;
- private position=new Vector3();
  private q=new Quaternion();private euler=new Euler();private xAxis=new Vector3(1,0,0);
  constructor(private root:Object3D){
   this.nearRun=new NearGesturePose(root);
@@ -73,34 +73,32 @@ export class DragRunPose {
   }
   this.supported=root.userData.desktopPetLocomotion==='drag-run-v1'&&['leg.L','leg.R','knee.L','knee.R','foot.L','foot.R'].every(n=>this.bones.has(n));
  }
- // When an activity change draws between ticks, swap the sampled pose
- // back without advancing wrist springs or touching the native snapshot.
- private swap(node:Object3D,rotation:Quaternion,position:Vector3){
-  this.q.copy(node.quaternion);this.position.copy(node.position);
-  node.quaternion.copy(rotation);node.position.copy(position);
-  rotation.copy(this.q);position.copy(this.position);
- }
- private exchange(){
-  for(const b of this.bones.values())this.swap(b.node,b.before,b.beforePosition);
-  this.swap(this.root,this.rootRotation,this.rootPosition);
-  this.applied=!this.applied;
- }
  restore(){
-  if(!this.applied)return false;
-  this.exchange();return true;
+  if(!this.applied)return;
+  for(const b of this.bones.values()){
+   b.node.quaternion.copy(b.before);b.node.position.copy(b.beforePosition);
+  }
+  this.root.quaternion.copy(this.rootRotation);this.root.position.copy(this.rootPosition);
+  this.applied=false;
  }
- resume(){if(!this.applied)this.exchange();}
  private angle(name:string,angle:number,weight:number){
   const b=this.bones.get(name);if(!b)return;
   b.node.quaternion.slerp(this.q.copy(b.bind).multiply(new Quaternion().setFromAxisAngle(this.xAxis,angle)),weight);
  }
  apply(dt:number,{amount,phase,pace,yaw}:DragMotion){
-  if(!this.supported||amount<.00001)return;
+  if(!this.supported||amount<.00001){this.heading.reset();return;}
   for(const b of this.bones.values()){b.before.copy(b.node.quaternion);b.beforePosition.copy(b.node.position);}
   this.rootPosition.copy(this.root.position);this.rootRotation.copy(this.root.quaternion);this.applied=true;
   const airplane=this.root.userData.desktopPetArmMotion?.version===1;
   const flight=airplaneRun(phase,pace);
-  this.root.quaternion.slerp(this.q.setFromEuler(this.euler.set(airplane?flight.lean:.12+pace*.065,yaw,airplane?flight.bank:0,'YXZ')),amount);
+  const lean=airplane?flight.lean:.12+pace*.065;
+  this.root.quaternion.slerp(this.q.setFromEuler(this.euler.set(lean,airplane?0:yaw,airplane?flight.bank:0,'YXZ')),amount);
+  if(airplane){
+   // Ease the final heading, including the fade to standing. Otherwise the
+   // direction and stride weights both brake the turn on the same frame.
+   const turn=this.heading.step(yaw*amount,dt,.24);
+   this.root.quaternion.premultiply(this.q.setFromAxisAngle(this.up,turn));
+  }
   this.root.position.y+=amount*(.012+.020*(1-Math.cos(phase*2)));
   for(const [label,offset] of [['L',0],['R',Math.PI]] as const){
    const t=phase+offset,swing=Math.sin(t);
@@ -129,5 +127,5 @@ export class DragRunPose {
   this.angle('hair.L',airplane?flight.sideHairTrail:.09,amount);this.angle('hair.R',airplane?flight.sideHairTrail:.09,amount);
   this.nearRun.apply(dt,undefined,true,{amount,phase,pace,airplane});
  }
- rest(){this.restore();this.nearRun.reset();}
+ rest(){this.restore();this.heading.reset();this.nearRun.reset();}
 }

@@ -2,11 +2,13 @@ import pack from '../../../resources/character-pack.json';
 import type { ClipMapping } from './animation';
 
 export type PointerBinding={head:string;chest:string;eyes?:string;tail?:[string,string,string];hair?:string[];origin?:[number,number];inertia?:number};
-export type Presentation = ClipMapping & {rig?:'desktop-pet-v1';turn?:number;pointer?:PointerBinding};
+export type Presentation = ClipMapping & {turn?:number;pointer?:PointerBinding};
 export type CharacterSource = {url:string;presentation:Presentation;bundled:boolean;poster?:string};
 const publicURL = (path:string) => '/' + path.replace(/^frontend\/public\//, '');
 export const defaultCharacterKey = `builtin:${pack.defaultCharacter}`;
 export const starWitchKey = 'builtin:caelis/star-witch';
+export const berryWinterKey = 'builtin:caelis/berry-winter';
+export const sakuraTeaKey = 'builtin:caelis/sakura-tea';
 export const fallbackCharacter:CharacterSource = {
  url:publicURL(pack.fallbackModel),presentation:{idle:[]},bundled:true,
 };
@@ -26,6 +28,8 @@ const bundled = new Map<string,CharacterSource>(pack.characters.flatMap(characte
   presentation:shippedPresentation(variant),bundled:true,
  }];
 })));
+export const isCostume=(key:string)=>
+ (key===defaultCharacterKey||key.startsWith(defaultCharacterKey+'/'))&&bundled.get(key)?.presentation.rig==='desktop-pet-v1';
 export const characterAssets = {
  paperPlane:publicURL(pack.props.paperPlane), avatar:publicURL(pack.branding.avatar),
 };

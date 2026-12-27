@@ -27,8 +27,11 @@ export class DesktopPerformance {
  private anchor:HeldPlaneAnchor|undefined;
  private flight:ActiveFlight|undefined;
  private release=new Vector3();
+ private joints:Object3D[]=[];
+ private sampledBase:(()=>void)|undefined;
 
  constructor(root:Object3D,private scene:Scene,private camera:OrthographicCamera,private plane?:Group){
+  root.traverse(node=>{if(node===root||node.type==='Bone')this.joints.push(node);});
   this.pose=new PoseLayer(root);this.face=new FacialAnimation(root);
   this.views=new ViewCorrectives(root);this.running=new DragRunPose(root);
   if(plane){
@@ -67,16 +70,33 @@ export class DesktopPerformance {
    if(flight.interrupted)this.finish(flight.id);
   }).catch(clear);
  }
- restore(){
-  const running=this.running.restore();
-  this.pose.restore();
-  return running;
+ private poseSnapshot(){
+  const pose=this.joints.map(node=>({
+   node,position:node.position.clone(),rotation:node.quaternion.clone(),scale:node.scale.clone(),
+  }));
+  return ()=>{
+   for(const {node,position,rotation,scale} of pose){
+    node.position.copy(position);node.quaternion.copy(rotation);node.scale.copy(scale);
+   }
+  };
  }
- resumeStride(){this.running.resume();}
- capture(){this.pose.capture();}
- resetPose(){this.running.rest();this.pose.rest();}
+ restore(){
+  if(this.sampledBase){this.sampledBase();this.sampledBase=undefined;}
+  this.running.restore();this.pose.restore();
+ }
+ // A forced mixer restart must cancel feedback immediately. Until the
+ // next tick can compose the whole rig, event redraws still need the
+ // last complete frame, including the fingers and any partial stride.
+ resample(change:()=>void){
+  const redraw=this.poseSnapshot();
+  this.restore();change();this.pose.capture();
+  this.sampledBase=this.poseSnapshot();
+  redraw();
+ }
+ capture(restArms=false){this.pose.capture();if(restArms)this.pose.settle();}
+ resetPose(){this.restore();this.running.rest();this.pose.rest();}
  settle(){
-  this.interrupt();this.pose.capture();this.pose.settle();
+  this.interrupt();this.capture(true);
   this.face.rest();this.performance.reset();this.director.reset();
  }
  greet(){this.performance.greet();}
@@ -97,9 +117,10 @@ export class DesktopPerformance {
   const flight=this.flight?.follow,point=flight&&flightPoint(flight,Math.min(1,(now-flight.started)/7500));
   const follow=point&&flight?{x:point.x+flight.originX,y:point.y+flight.originY}:undefined;
   const expression=this.performance.update(dt,state);
-  this.pose.apply(dt,this.director,context,player.oneShot,follow,expression,localSleep);
+  const gaze=this.pose.apply(dt,this.director,context,player.oneShot,follow,expression,localSleep);
   this.running.apply(dt,drag);
-  this.face.update(dt,state,expression,localSleep);
+  this.pose.distributeRoll(dt);
+  this.face.update(dt,state,expression,localSleep,gaze);
   if(this.plane&&this.anchor){
    this.plane.visible=activity==='idle'&&!player.oneShot&&!(expression.gesture&&expression.amount>.001)
     &&!interactionBusy(context)&&!context?.pointer.hovering&&!this.flight&&this.director.holdsPlane;
@@ -107,7 +128,7 @@ export class DesktopPerformance {
    if(launch)this.launch();
   }
  }
- view(){this.views.apply(this.camera);}
+ view(){this.views.apply(this.camera);this.face.view(this.views.yaw);}
  dispose(){
   this.interrupt();
   if(!this.plane)return;

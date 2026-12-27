@@ -12,13 +12,14 @@ export function fitSageSleeves(root:Object3D){
   const {geometry}=mesh;
   if(fitted.has(geometry))return;
   const p=geometry.getAttribute('position'),normal=geometry.getAttribute('normal');
-  // Bell-shaped falloff around the two underarm seams in bind space.
+  // Keep the full allowance across the fold as either arm swings past
+  // the torso. A quartic falloff tapers it inside the same seam boundary.
   // Maximum displacement is about one point on the 180 × 240 canvas.
   for(let i=0;i<p.count;i++){
    const x=p.getX(i),y=p.getY(i),z=p.getZ(i);
    const r2=((Math.abs(x)-.162)/.049)**2+((y-.905)/.052)**2+((z+.016)/.07)**2;
    if(r2>4.6)continue;
-   const d=.012*Math.exp(-r2);
+   const d=.012*Math.exp(-r2*r2);
    p.setXYZ(i,x+normal.getX(i)*d,y+normal.getY(i)*d,z+normal.getZ(i)*d);
   }
   p.needsUpdate=true;
@@ -26,7 +27,7 @@ export function fitSageSleeves(root:Object3D){
  });
 }
 
-// Both bundled Caelis GLBs share one verified body. A costume owns only
+// Bundled Caelis GLBs share one verified body. A costume owns only
 // these two top-level layers, with no expression or camera morphs.
 function wardrobe(root:Object3D){
  const hair=root.getObjectByName('Caelis_hair');
