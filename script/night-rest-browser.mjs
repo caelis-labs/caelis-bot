@@ -49,6 +49,43 @@ const see=key=>until(key=>window.info?.active===key&&window.info.masks>0,key);
 async function shot(name){
  await page.screenshot({path:dest+'/'+name+'.png',omitBackground:true,timeout:14000});
 }
+async function checkDreamMarker(){
+ // The fixture mounts just the actor. Use Pet's label during explicit dreaming.
+ // Its line box can extend into the hair, so compare the painted glyphs.
+ await emit('pet-activity','dreaming');await forward(50,20);
+ assert.equal((await stats('dreaming')).activity,'dreaming');
+ const marker=await page.evaluate(()=>{
+  const label=document.createElement('span');
+  label.className='pet-dream';label.textContent='zzz';
+  label.style.cssText='animation-play-state:paused;text-shadow:none';
+  document.body.append(label);
+  document.querySelector('#pet').style.visibility='hidden';
+  const r=label.getBoundingClientRect();
+  return {pointer:getComputedStyle(label).pointerEvents,inside:r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight};
+ });
+ const glyphs=await page.screenshot({omitBackground:true});
+ const {ink,covered,overlap}=await page.evaluate(async png=>{
+  document.querySelector('.pet-dream').remove();
+  const pet=document.querySelector('#pet');pet.style.visibility='';
+  const image=new Image();image.src='data:image/png;base64,'+png;await image.decode();
+  const canvas=document.createElement('canvas'),w=canvas.width=pet.width,h=canvas.height=pet.height;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  const pixels=source=>{
+   ctx.clearRect(0,0,w,h);ctx.drawImage(source,0,0,w,h);
+   return ctx.getImageData(0,0,w,h).data;
+  };
+  const text=pixels(image),model=pixels(pet);
+  let ink=0,covered=0,overlap=0;
+  for(let i=3;i<text.length;i+=4){
+   if(model[i]>=64)covered++;
+   if(text[i]>=64){ink++;if(model[i]>=64)overlap++;}
+  }
+  return {ink,covered,overlap};
+ },glyphs.toString('base64'));
+ assert.deepEqual(marker,{pointer:'none',inside:true});
+ assert.ok(ink>0&&covered>0,'both the marker and actor must be painted');
+ assert.equal(overlap,0,'zzz must stay clear of the hat and hair');
+}
 const hold=Promise.withResolvers();
 let delay=false,fail=false,corrupt=false;
 const latest=()=>requests.filter(r=>r.endsWith(modelFile)).length;
@@ -374,6 +411,7 @@ try{
    assert.equal((await stats('6am')).depth,0);
    assert.equal((await stats('6am')).active,night);
    await shot('day');
+   await checkDreamMarker();
   }
   const result=await stats('final');
   assert.ok(!result.calls.includes('FallbackAppearance')&&!result.calls.includes('SelectAppearance')&&!result.calls.includes('Dream'));
