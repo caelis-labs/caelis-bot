@@ -21,7 +21,7 @@ def hand_mesh(path, bones):
         a = doc["accessors"][index]
         view = doc["bufferViews"][a["bufferView"]]
         assert "byteStride" not in view and "sparse" not in a
-        width = {"SCALAR": 1, "VEC3": 3, "VEC4": 4}[a["type"]]
+        width = {"SCALAR": 1, "VEC3": 3, "VEC4": 4, "MAT4": 16}[a["type"]]
         dtype = {5126: "<f4", 5121: "u1", 5123: "<u2", 5125: "<u4"}[a["componentType"]]
         start = end + 8 + view.get("byteOffset", 0) + a.get("byteOffset", 0)
         return np.frombuffer(raw, dtype, a["count"]*width, start).reshape(-1, width)
@@ -33,7 +33,66 @@ def hand_mesh(path, bones):
     weights = np.zeros((len(points), len(bones)))
     np.add.at(weights, (np.arange(len(points))[:, None], read(a["JOINTS_0"])), read(a["WEIGHTS_0"]))
     assert np.allclose(weights.sum(axis=1), 1., atol=1e-4)
-    return points, weights, read(part["indices"]).reshape(-1, 3)
+    inverse = read(doc["skins"][0]["inverseBindMatrices"]).reshape(-1, 4, 4)
+    rest = np.linalg.inv(inverse.astype(float))[:, 3, :3]
+    return (points.astype(float), weights, read(part["indices"]).reshape(-1, 3)), rest
+
+
+def section_areas(mesh, origin, axis, poses):
+    # Follow a closed material loop through the actual triangle splits. Cutting
+    # a fresh plane through a bent arm would mix in skin from adjacent rings.
+    points, weights, faces = mesh
+    distance = (points-origin) @ axis
+    negative = distance[faces] < 0
+    cut = faces[negative.any(axis=1) & ~negative.all(axis=1)]
+    cut = cut[np.linalg.norm(points[cut].mean(axis=1)-origin, axis=1) < .09]
+    below = distance[cut] < 0
+    prev = np.roll(cut, 1, axis=1)
+    start = below & (distance[prev] >= 0)
+    end = ~below & (distance[prev] < 0)
+    # Orient both cut edges from negative to positive for identical
+    # interpolation at shared edges, including split UV seams.
+    i = np.r_[cut[start], prev[end]]
+    j = np.r_[prev[start], cut[end]]
+    t = distance[i]/(distance[i]-distance[j])
+    assert len(cut) > 8 and len(t) == 2*len(cut)
+    joints = np.flatnonzero(weights[cut].sum(axis=(0, 1)))
+
+    def weighted(indices):
+        v = np.column_stack((points[indices], np.ones(len(indices))))
+        return (weights[indices][:, joints, None]*v[:, None, :]).reshape(len(v), -1)
+
+    # Skin the two edge endpoints before interpolating. The cross product
+    # sum gives twice the projected area regardless of the arm's rotation.
+    q = weighted(i)*(1-t[:, None]) + weighted(j)*t[:, None]
+    u, v = np.split(q, 2)
+    assert np.allclose((u-v).sum(axis=0), 0, atol=1e-6), "open forearm section"
+    m = poses[:, joints].reshape(len(poses), -1, 4)[:, :, :3]
+    # Factor out the constant shape of the loop across all animation frames.
+    product = u.T @ v
+    area = m.transpose(0, 2, 1) @ (product-product.T) @ m
+    return np.linalg.norm(area[:, [1, 2, 0], [2, 0, 1]], axis=1)
+
+
+def check_sections(mesh, rest, bones, recordings):
+    samples = [(name, tick, values) for name, rows in recordings.items() for tick, values, *_ in rows]
+    poses = np.empty((len(samples)+1, len(bones), 4, 4))
+    poses[0] = np.eye(4)
+    poses[1:] = np.asarray([values for _, _, values in samples]).reshape(poses[1:].shape)
+    for side in ("L", "R"):
+        wrist = rest[bones.index("hand"+side)]
+        axis = wrist-rest[bones.index("forearm"+side)]
+        axis /= np.linalg.norm(axis)
+        minimum = (float("inf"),)
+        for mm in range(0, 181, 5):
+            areas = section_areas(mesh, wrist-axis*mm/1000, axis, poses)
+            assert np.isfinite(areas).all() and areas[0] > 0
+            ratios = areas[1:]/areas[0]
+            frame = np.argmin(ratios)
+            minimum = min(minimum, (float(ratios[frame]), mm, *samples[frame][:2]))
+        ratio, mm, name, tick = minimum
+        print(f"{side} smallest forearm section {ratio:.1%} at {mm} mm behind wrist, {name} {tick}", flush=True)
+        assert ratio > .70, (side, "forearm collapsed", minimum)
 
 
 class Hand:
@@ -62,9 +121,10 @@ def check(glb, frames):
     bones = recordings.pop("bones")
     recordings.pop("views", None)
     recordings.pop("seams", None)
-    mesh = hand_mesh(glb, bones)
+    mesh, rest = hand_mesh(glb, bones)
     hands = {"L": Hand(1, *mesh), "R": Hand(-1, *mesh)}
     assert recordings and all(recordings.values())
+    check_sections(mesh, rest, bones, recordings)
     for name, rows in recordings.items():
         for frame, values, *_ in rows:
             pose = np.asarray(values).reshape(len(bones), 16)

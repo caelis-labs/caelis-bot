@@ -99,6 +99,7 @@ export class DesktopPerformance {
   const expression=this.performance.update(dt,state);
   this.pose.apply(dt,this.director,context,player.oneShot,follow,expression,localSleep);
   this.running.apply(dt,drag);
+  this.pose.distributeRoll(dt);
   this.face.update(dt,state,expression,localSleep);
   if(this.plane&&this.anchor){
    this.plane.visible=activity==='idle'&&!player.oneShot&&!(expression.gesture&&expression.amount>.001)

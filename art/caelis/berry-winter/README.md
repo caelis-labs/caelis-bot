@@ -102,7 +102,7 @@ for suite in standard transitions; do
   node "$probe/render.mjs" boots "$run" "${flags[@]}"
 done
 node "$d/review.mjs" "$out" "$out/boards"
-node --test --test-name-pattern='working near a moving pointer|standing feedback|greeting, invitation' script/night-rest.test.mjs
+node --test --test-name-pattern='working near a moving pointer|standing feedback|greeting, invitation|interrupting the paper' script/night-rest.test.mjs
 node script/asset-pack.mjs verify
 ```
 
@@ -114,8 +114,17 @@ node script/asset-pack.mjs verify
 - [Check both hands](../check-hands.py) with the finished GLB and the
   recorded matrices. On each frame, the test skins the actual indexed
   triangles from the covered wrist to the fingertips and checks for
-  intersections between triangles that share no vertex. Inspect the
-  density of the palm silhouette at wave frame 31 and celebration frame 25.
+  intersections between triangles that share no vertex. It also follows
+  37 closed cross sections per arm in 5 mm steps from the wrist to 180 mm
+  towards the elbow. Each loop must retain over 70% of its bind area
+  after skinning. This tests the two sides of the twist joint and the
+  wrist transition separately.
+- Read the palm direction from wrist to middle knuckle crossed with
+  little to index knuckle, reversing the sign on the right. Verify that
+  the four fingers curl towards that normal in `softGrip`. The open palm
+  faces the viewer at wave frame 31 and turns up at ask frame 44.
+  Check that both thumbs rise at celebration frame 25 and that the palm
+  turns continuously when a drag interrupts the plane or the wave.
   Look up into the raised cuff at 67° in `ask` frame 44 and `plane_play`
   frame 60. Check for an open rolled lip and a narrow recessed shadow.
   The [close-up renderer](hands.js) replays the same inputs, verifies the

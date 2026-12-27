@@ -178,6 +178,7 @@ export class PoseLayer {
   this.rotate('chest',depth*(.018+.008*breath));
  }
  stillSleep(){this.sleepPose(1,0);}
- settle(){this.near.reset();this.near.apply(0,undefined,true);this.hands.apply(0);}
+ distributeRoll(dt:number){this.near.distributeRoll(dt);}
+ settle(){this.near.reset();this.near.apply(0,undefined,true);this.hands.apply(0);this.distributeRoll(0);}
  rest(){this.near.reset();this.restore();this.hands.reset();this.yaw.reset();this.pitch.reset();this.body.reset();this.care.reset();this.toss.reset();this.stretch.reset();this.lean.reset();this.sleep.reset();this.gestureBlend.reset();this.lastPerformance=undefined;}
 }
