@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="2048" height="320" viewBox="0 0 2048 320">
+  <title>Sakura Tea · two matching panels, joined at the back</title>
+  <defs>
+    <linearGradient id="lawn" x2="0" y2="1">
+      <stop stop-color="#dd7981"/>
+      <stop offset=".12" stop-color="#ffb9b7"/>
+      <stop offset=".55" stop-color="#ffd5cc"/>
+      <stop offset=".83" stop-color="#ffcec6"/>
+      <stop offset="1" stop-color="#ffb1ad"/>
+    </linearGradient>
+    <radialGradient id="berry" cx=".34" cy=".29" r=".75">
+      <stop stop-color="#ff9075"/><stop offset=".47" stop-color="#fb5456"/><stop offset="1" stop-color="#c32e4c"/>
+    </radialGradient>
+    <radialGradient id="cherry" cx=".32" cy=".32" r=".70">
+      <stop stop-color="#ff7d74"/><stop offset=".6" stop-color="#ec3759"/><stop offset="1" stop-color="#a51b41"/>
+    </radialGradient>
+    <linearGradient id="petal" x2="0" y2="1">
+      <stop stop-color="#fff7df"/><stop offset=".58" stop-color="#ffafb0"/><stop offset="1" stop-color="#e64067"/>
+    </linearGradient>
+    <g id="leaf">
+      <path fill="#90a45a" stroke="#5d7738" stroke-width="2.7" d="M0 0Q3-28 37-25Q30 5 0 0Z"/>
+      <path stroke="#dfda89" stroke-width="2.2" d="M0 0L25-17"/>
+    </g>
+    <ellipse id="seed" fill="#fff3b8" stroke="#dc5e47" stroke-width="1" rx="2.4" ry="3.7"/>
+    <g id="strawberry">
+      <path fill="url(#berry)" stroke="#b02e47" stroke-width="3.3" d="M0-21C21-37 39-21 36 2C33 21 13 46 1 47C-14 48-35 19-37 1C-39-20-26-34 0-21Z"/>
+      <path fill="none" stroke="#ffdcc1" stroke-width="5" stroke-linecap="round" d="M-26 0Q-26-7-21-12"/>
+      <use xlink:href="#seed" x="-13" y="-4"/><use xlink:href="#seed" x="1" y="-8"/><use xlink:href="#seed" x="17" y="-5"/>
+      <use xlink:href="#seed" x="-22" y="9"/><use xlink:href="#seed" x="-5" y="7"/><use xlink:href="#seed" x="9" y="10"/>
+      <use xlink:href="#seed" x="24" y="7"/><use xlink:href="#seed" x="-11" y="23"/><use xlink:href="#seed" x="6" y="26"/>
+      <path stroke="#5d7738" stroke-width="5" fill="none" stroke-linecap="round" d="M-2-24Q1-38 16-46"/>
+      <path stroke="#5d7738" stroke-width="3" fill="#97a956" stroke-linejoin="round" d="M-3-28Q-9-46-22-47L-18-34Q-38-35-39-25L-21-24L-30-14Q-14-13-6-21Q0-7 5-14L8-23Q17-13 28-15L19-28L33-34Q16-43-3-28Z"/>
+    </g>
+    <g id="single">
+      <path d="M0-19C26-29 32 18 4 22C-27 28-32-31 0-19Z" fill="url(#cherry)" stroke="#a72544" stroke-width="3"/>
+      <ellipse cx="-10" cy="-8" rx="6" ry="4.5" fill="#ffe9ca" transform="rotate(-20 -10 -8)"/>
+    </g>
+    <g id="pair">
+      <path stroke="#667637" stroke-width="4.7" fill="none" d="M-25 18Q-2-11 3-37Q12-30 28 21"/>
+      <use xlink:href="#leaf" transform="translate(4 -34) scale(.97 .72) rotate(20)"/>
+      <use xlink:href="#leaf" transform="translate(5 -32) rotate(201) scale(.78 1)"/>
+      <use xlink:href="#single" transform="translate(-24 13) rotate(24)"/>
+      <use xlink:href="#single" transform="translate(25 23) rotate(-15)"/>
+    </g>
+    <path id="p" d="M0 2C-11-4-32-25-12-44L0-38L11-45C29-33 19-10 0 2Z"/>
+    <g id="bloom" fill="url(#petal)" stroke="#d74463" stroke-width="3.6" stroke-linejoin="round">
+      <use xlink:href="#p"/><use xlink:href="#p" transform="rotate(72)"/><use xlink:href="#p" transform="rotate(144)"/>
+      <use xlink:href="#p" transform="rotate(216)"/><use xlink:href="#p" transform="rotate(288)"/>
+      <circle fill="#ffbe4c" stroke="#ffefac" stroke-width="4" r="9"/>
+    </g>
+    <g id="sprig">
+      <use xlink:href="#leaf" transform="translate(50 12) rotate(-12) scale(.82 .8)"/>
+      <use xlink:href="#leaf" transform="translate(49 14) rotate(61) scale(.82 .8)"/>
+    </g>
+    <g id="flower">
+      <use xlink:href="#sprig"/>
+      <use xlink:href="#sprig" transform="scale(-1 1)"/>
+      <use xlink:href="#bloom"/>
+    </g>
+    <g id="mini" fill="#fffeed" stroke="#fbad96" stroke-width="3">
+      <use xlink:href="#p"/><use xlink:href="#p" transform="rotate(72)"/><use xlink:href="#p" transform="rotate(144)"/>
+      <use xlink:href="#p" transform="rotate(216)"/><use xlink:href="#p" transform="rotate(288)"/>
+      <circle fill="#fcb341" r="11"/>
+    </g>
+    <g id="panel">
+      <use xlink:href="#flower" transform="translate(0 242)"/>
+      <use xlink:href="#strawberry" transform="translate(118 228) rotate(22)"/>
+      <use xlink:href="#mini" transform="translate(184 255) rotate(8) scale(.43)"/>
+      <use xlink:href="#pair" transform="translate(251 214) rotate(6)"/>
+      <use xlink:href="#mini" transform="translate(323 230) scale(.36)"/>
+      <use xlink:href="#strawberry" transform="translate(385 231) rotate(-21)"/>
+      <use xlink:href="#flower" transform="translate(512 238) rotate(-6)"/>
+      <use xlink:href="#strawberry" transform="translate(639 224) rotate(14)"/>
+      <use xlink:href="#mini" transform="translate(698 252) rotate(29) scale(.42)"/>
+      <use xlink:href="#pair" transform="translate(765 218) rotate(-12)"/>
+      <use xlink:href="#mini" transform="translate(838 214) rotate(-11) scale(.34)"/>
+      <use xlink:href="#strawberry" transform="translate(907 228) rotate(-19)"/>
+    </g>
+  </defs>
+  <path fill="url(#lawn)" d="M0 0H2048V320H0Z"/>
+  <use xlink:href="#panel"/><use xlink:href="#panel" x="1024"/><use xlink:href="#flower" x="2048" y="242"/>
+  <path fill="none" stroke="#dd6a70" stroke-width="4" d="M0 296H2048M0 316H2048"/>
+  <path fill="none" stroke="#fff4df" stroke-width="12" d="M0 306H2048"/>
+</svg>

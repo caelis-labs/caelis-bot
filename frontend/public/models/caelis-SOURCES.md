@@ -46,3 +46,11 @@ were made for this variant. See `art/caelis/berry-winter` for the editable
 scene, vector artwork, authoring scripts and separate concept studies.
 The `caelis-berry-winter-v1` poster and eight portrait atlases come from the
 finished GLB. The Caelis lineage and license limitations above apply.
+
+Sakura Tea v1 follows the second outfit in the same user-provided sheet.
+The left-side barrette and sash, lace, fruit print, shoes and back fastenings
+were built on the shipped Caelis body. The Blender source, original vector
+prints, scripts and generated design studies are in `art/caelis/sakura-tea`.
+The studies serve as references only. The `caelis-sakura-tea-v1` portrait
+atlases and poster are rendered from its GLB. The same lineage and license
+limitations apply.

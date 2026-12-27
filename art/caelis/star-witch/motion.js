@@ -206,7 +206,12 @@ export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
   const test=coverage?coverageTest(root,renderer,scene,camera,rings,mode==='boots'?outfit.sockHeight:0):undefined;
   const frames=Math.round(duration*30),peakFrame=Math.round(peak*30);
   const box=new Box3(),episode=new Box3(),series=samples[name]=[];
-  let skin;root.traverse(o=>{if(o.isSkinnedMesh)skin=o.skeleton;});
+  let skin,cheek;
+  root.traverse(o=>{
+   if(o.isSkinnedMesh)skin=o.skeleton;
+   if(o.material?.name==='Peach blush gradient')cheek=o;
+  });
+  if(outfit?.recordFaceViews)samples.views??=['view3QLeft','view3QRight','viewSideLeft','viewSideRight'];
   samples.bones??=skin.bones.map(b=>b.name);
   if(skin.bones.length!==61)throw Error('Unexpected skeleton');
   for(let i=1;i<=frames;i++){
@@ -220,7 +225,10 @@ export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
     sampleWrist(i);
     root.updateMatrixWorld(true);skin.update();box.setFromObject(root,true);
     episode.union(box);
-    series.push([i,Array.from(skin.boneMatrices.subarray(0,skin.bones.length*16),x=>Math.round(x*1e7)/1e7)]);
+    const sample=[i,Array.from(skin.boneMatrices.subarray(0,skin.bones.length*16),x=>Math.round(x*1e7)/1e7)];
+    // The tea cuff comes closest to the jaw during a head turn.
+    if(outfit?.recordFaceViews)sample.push(samples.views.map(key=>cheek.morphTargetInfluences[cheek.morphTargetDictionary[key]]));
+    series.push(sample);
    }
    if(i===peakFrame){
     renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);

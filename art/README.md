@@ -15,6 +15,7 @@ their original terms; see [ASSET-LICENSE.md](../ASSET-LICENSE.md).
 | Caelis, sage dress | [Stock scene](caelis/shipped-sage-dress.blend), [shared hand fit](caelis/fit_hands.py), [interaction poses](caelis/interaction-poses.json), [source notice](../frontend/public/models/caelis-SOURCES.md). The [shared sculpt](caelis/sage-dress.blend) also supplies the Whale Girl generator. |
 | Caelis, Star Witch | [Editable scene](caelis/star-witch/star-witch.blend), [design and finished renders](caelis/star-witch/README.md), [generator](caelis/star-witch/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
 | Caelis, Berry Winter | [Editable scene](caelis/berry-winter/berry-winter.blend), [design and finished renders](caelis/berry-winter/README.md), [generator](caelis/berry-winter/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
+| Caelis, Sakura Tea | [Editable scene](caelis/sakura-tea/sakura-tea.blend), [design and finished renders](caelis/sakura-tea/README.md), [generator](caelis/sakura-tea/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
 | Whale Girl, maid outfit (1.38.0) | [Shipped model](whale-girl/whale-girl.blend), [generator](whale-girl/model.py), [body clay](whale-girl/studies/body-clay-v1.blend), [reusable 1.18 face](whale-girl/reference/face-baseline-1.18.blend), [preview](whale-girl/preview.png), [attribution and license](whale-girl/LICENSE.md). |
 | Reusable skeletons | [Caelis 61-bone FK](rigs/caelis-humanoid-fk.blend), [22-bone rest](rigs/humanoid-rest.blend), [25- and 198-bone rest hierarchies](rigs/q-rest.blend). These libraries contain armatures only. The Q hierarchies reflect Blender Rigify Basic Human proportions. An earlier study used Julien Kaspar’s CC0 Body Female – Stylized mesh from Blender Human Base Meshes 1.4.1. |
 | Paper plane and branding | [Paper plane source](props/paper-plane.blend), [transparent avatar](brand/avatar-transparent.png) and [icon master](brand/app-icon-1024.png). Run `bash art/tools/prepare-brand-icons.sh` on macOS for the icon set. |
@@ -28,8 +29,9 @@ scene before measuring a wrist or cutting a new sleeve. For an existing
 unfitted Sage v3 outfit, recut any wrist-dependent parts from the fitted
 master. The script reshapes the forearm, wrist, palm and finger pads,
 blends their weights and sets the hand poses. The 61 joints, rest transforms,
-animation clips and face are unchanged. The checked-in Star Witch and Berry
-Winter scenes already contain this fit.
+animation clips and face are unchanged. The checked-in Star Witch, Berry Winter and
+Sakura Tea scenes already contain this fit. Sakura Tea’s `export.sh --cut` runs
+the fit on a temporary copy automatically.
 
 Ship the fitted GLBs together with the [pose solver](../frontend/src/character/near-gesture.ts).
 The fitted `desktopPetHandGestures.space` is `forearm`. Targets are rotations

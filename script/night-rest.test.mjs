@@ -8,7 +8,7 @@ import {parseGLB} from './parse-glb.mjs';
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
 after(()=>server.close());
 const load=name=>server.ssrLoadModule('/src/character/'+name+'.ts');
-const {characterSource,defaultCharacterKey:sage,starWitchKey:witch,berryWinterKey:berry,isCostume}=await load('assets');
+const {characterSource,defaultCharacterKey:sage,starWitchKey:witch,berryWinterKey:berry,sakuraTeaKey:tea,isCostume}=await load('assets');
 const {lateNight}=await load('local-time');
 const {exchangeCostume,fitSageSleeves}=await load('costume');
 const {NightRest}=await load('night-rest');
@@ -53,7 +53,7 @@ test('visible quiet time gates drowsiness, waking resets it, reduced motion goes
 });
 
 test('the raised-arm fit affects only the original cotton underarms and never accumulates',async()=>{
- for(const key of [sage,witch,berry]){
+ for(const key of [sage,witch,berry,tea]){
   const actor=await model(key);
   try{
    const surfaces=[];
@@ -87,12 +87,12 @@ test('the raised-arm fit affects only the original cotton underarms and never ac
 });
 
 test('only registered Caelis rig variants can exchange layers in place',()=>{
- for(const key of [sage,witch,berry])assert.ok(isCostume(key),key);
+ for(const key of [sage,witch,berry,tea])assert.ok(isCostume(key),key);
  for(const key of ['builtin:caelis/local-time','builtin:caelis/unknown','builtin:whale-girl/maid','other/caelis/berry-winter'])
   assert.equal(isCostume(key),false,key);
 });
 
-for(const outfit of [witch,berry])test(`${outfit} keeps the face, hair, body, joints, morphs and original clips`,async()=>{
+for(const outfit of [witch,berry,tea])test(`${outfit} keeps the face, hair, body, joints, morphs and original clips`,async()=>{
  const a=await model(sage),b=await model(outfit);
  try{
   const meshes=(root,part)=>{
@@ -109,7 +109,8 @@ for(const outfit of [witch,berry])test(`${outfit} keeps the face, hair, body, jo
     assert.equal(one.skeleton.bones.length,61);
     assert.deepEqual(one.skeleton.bones.map(b=>b.name),two.skeleton.bones.map(b=>b.name));
     assert.deepEqual(one.skeleton.boneInverses,two.skeleton.boneInverses);
-    for(const key of ['position','normal','skinIndex','skinWeight']){
+    assert.ok(equalBuffer(one.geometry.index.array,two.geometry.index.array));
+    for(const key of Object.keys(one.geometry.attributes)){
      assert.ok(equalBuffer(one.geometry.attributes[key].array,two.geometry.attributes[key].array),part+' '+key);
     }
     assert.deepEqual(one.morphTargetDictionary,two.morphTargetDictionary);
@@ -272,11 +273,11 @@ test('outfits continue the live clip, face, gesture, gaze and stride at the same
     assert.deepEqual(pose(),before,state);
    };
    assertLayers(a,b);
-   if(depth===1)assert.ok(face(a.root,'blinkLeft')>.99,state);
-   const winter=await model(berry);
-   try{assertLayers(a,winter);}finally{winter.dispose();}
-   const day=await model(sage);
-   try{assertLayers(a,day);}finally{day.dispose();}
+   for(const key of [berry,tea,sage]){
+    const next=await model(key);
+    try{assertLayers(a,next);}finally{next.dispose();}
+    if(depth===1)assert.ok(face(a.root,'blinkLeft')>.99,state);
+   }
    if(state==='quiet')motion.rest(true);
    for(let i=0;i<30;i++)motion.update(1/30,4000+i*1000/30,activity,context,0);
    if(depth)assert.ok(face(a.root,'blinkLeft')<.1,`natural wake from ${state}`);
@@ -298,8 +299,10 @@ test('switching outfits preserves an in-flight prop request and its original rec
   assert.equal(calls.length,1);
   const [request]=calls;assert.equal(request[0],'LaunchPlane');
   motion.changeOutfit(b);
-  const winter=await model(berry);
-  try{motion.changeOutfit(winter);}finally{winter.dispose();}
+  for(const key of [berry,tea]){
+   const next=await model(key);
+   try{motion.changeOutfit(next);}finally{next.dispose();}
+  }
   assert.equal(scene.children.length,1);assert.equal(scene.children[0],plane);
   launch.resolve(true);
   await new Promise(resolve=>setImmediate(resolve));
@@ -313,7 +316,7 @@ test('switching outfits preserves an in-flight prop request and its original rec
 test('a standing feedback crossfade keeps the drawn thinking pose until the next tick',async t=>{
  propFixture(t);
  seedMotion(t);
- for(const key of [sage,witch,berry]){
+ for(const key of [sage,witch,berry,tea]){
   const actor=await model(key),motion=await CharacterMotion.load(actor);
   try{
    const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);

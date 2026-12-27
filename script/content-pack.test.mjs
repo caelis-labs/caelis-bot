@@ -531,6 +531,7 @@ test('Web preview posters follow each shipped variant and never replace imported
   [defaultCharacterKey,'caelis-sage-v3'],
   ['builtin:caelis/star-witch','caelis-star-witch-v1'],
   ['builtin:caelis/berry-winter','caelis-berry-winter-v1'],
+  ['builtin:caelis/sakura-tea','caelis-sakura-tea-v1'],
   ['builtin:whale-girl/maid','whale-girl-maid-v1'],
  ]){
   const {poster}=characterSource(key,'');

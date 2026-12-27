@@ -3,7 +3,10 @@ import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import assert from 'node:assert/strict';
 // Isolated browser checks with actual GLBs, the web CSP and an in-memory bridge.
 const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-const [mode,dest,engine='chrome']=process.argv.slice(2);
+const [mode,dest,engine='chrome',variant='star-witch']=process.argv.slice(2);
+const titles={'star-witch':'星空小魔女','berry-winter':'莓果冬日','sakura-tea':'樱粉茶会'};
+assert.ok(Object.hasOwn(titles,variant));
+const modelFile='caelis-'+variant+'-v1.glb',title=titles[variant];
 const measured=mode==='realtime'||mode==='realtime-quiet';
 const deterministic=['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles','masks','masks-quiet'];
 const travel=mode==='travel'&&engine==='chrome';
@@ -21,7 +24,8 @@ const zone=delta===0?'UTC':delta<=12?'Etc/GMT-'+delta:'Etc/GMT+'+(24-delta);
 const page=await browser.newPage({viewport:mode==='settings'?{width:660,height:808}:{width:180,height:240},deviceScaleFactor:2,timezoneId:travel?undefined:measured?zone:'Asia/Shanghai',reducedMotion:mode.endsWith('quiet')?'reduce':'no-preference'});
 const csp='default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' http: https: data: blob:; font-src \'self\'; connect-src \'self\'; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'';
 const errors=[],events=[],requests=[];
-const day='builtin:caelis',night=day+'/star-witch',berry=day+'/berry-winter';
+const day='builtin:caelis',night=day+'/'+variant;
+const witch=day+'/star-witch',berry=day+'/berry-winter',tea=day+'/sakura-tea';
 const choose=(key,revision)=>page.evaluate(([key,r])=>window.choose(key,r),[key,revision]);
 const forward=(ms,count=1)=>page.evaluate(([ms,count])=>window.step(ms,count),[ms,count]);
 const wall=(hour,minute=0,event='focus')=>page.evaluate(args=>window.wall(...args),[hour,minute,event]);
@@ -45,9 +49,46 @@ const see=key=>until(key=>window.info?.active===key&&window.info.masks>0,key);
 async function shot(name){
  await page.screenshot({path:dest+'/'+name+'.png',omitBackground:true,timeout:14000});
 }
+async function checkDreamMarker(){
+ // The fixture mounts just the actor. Use Pet's label during explicit dreaming.
+ // Its line box can extend into the hair, so compare the painted glyphs.
+ await emit('pet-activity','dreaming');await forward(50,20);
+ assert.equal((await stats('dreaming')).activity,'dreaming');
+ const marker=await page.evaluate(()=>{
+  const label=document.createElement('span');
+  label.className='pet-dream';label.textContent='zzz';
+  label.style.cssText='animation-play-state:paused;text-shadow:none';
+  document.body.append(label);
+  document.querySelector('#pet').style.visibility='hidden';
+  const r=label.getBoundingClientRect();
+  return {pointer:getComputedStyle(label).pointerEvents,inside:r.left>=0&&r.top>=0&&r.right<=innerWidth&&r.bottom<=innerHeight};
+ });
+ const glyphs=await page.screenshot({omitBackground:true});
+ const {ink,covered,overlap}=await page.evaluate(async png=>{
+  document.querySelector('.pet-dream').remove();
+  const pet=document.querySelector('#pet');pet.style.visibility='';
+  const image=new Image();image.src='data:image/png;base64,'+png;await image.decode();
+  const canvas=document.createElement('canvas'),w=canvas.width=pet.width,h=canvas.height=pet.height;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  const pixels=source=>{
+   ctx.clearRect(0,0,w,h);ctx.drawImage(source,0,0,w,h);
+   return ctx.getImageData(0,0,w,h).data;
+  };
+  const text=pixels(image),model=pixels(pet);
+  let ink=0,covered=0,overlap=0;
+  for(let i=3;i<text.length;i+=4){
+   if(model[i]>=64)covered++;
+   if(text[i]>=64){ink++;if(model[i]>=64)overlap++;}
+  }
+  return {ink,covered,overlap};
+ },glyphs.toString('base64'));
+ assert.deepEqual(marker,{pointer:'none',inside:true});
+ assert.ok(ink>0&&covered>0,'both the marker and actor must be painted');
+ assert.equal(overlap,0,'zzz must stay clear of the hat and hair');
+}
 const hold=Promise.withResolvers();
 let delay=false,fail=false,corrupt=false;
-const latest=()=>requests.filter(r=>r.endsWith('star-witch-v1.glb')).length;
+const latest=()=>requests.filter(r=>r.endsWith(modelFile)).length;
 const eventLog=[];
 page.on('console',m=>{if(['error','warning'].includes(m.type())&&!m.text().includes('ReadPixels')){console.log(m.type(),m.text().slice(0,160));eventLog.push(m.text().slice(0,160));}});
 page.on('pageerror',err=>{errors.push(err.message);console.log('error',err.message.slice(0,150));});
@@ -57,14 +98,12 @@ await page.route('**/*',async route=>{
  if(url.protocol==='blob:')return route.continue();
  requests.push(path);
  if(path==='/')return route.fulfill({headers:{'Content-Security-Policy':csp},contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"></head><body style="background:transparent;margin:0"><div id="settings" class="settings-window" style="display:'+(mode==='settings'?'block':'none')+';width:660px;height:808px;background:var(--caelis-content);padding:24px 32px"><\/div><canvas width="180" height="240" style="width:180px;height:240px;display:'+(mode==='settings'?'none':'block')+'" id="pet"></canvas><script src="/script.js"></script></body></html>'});
+ if(path==='/wails/runtime.js'&&mode==='settings')return route.fulfill({body:'export const Call={ByName:window.fixtureCall};',contentType:'application/javascript'});
  if(path==='/script.js')return route.fulfill({body:script,contentType:'application/javascript; charset=utf-8'});
- if(path==='/wails/runtime.js'&&mode==='settings')return route.fulfill({
-  contentType:'application/javascript',body:"export const Call={ByName:(name,...args)=>window.fixtureCall('desktop',name.split('.').at(-1),args)}"
- });
  if(path==='/styles.css')return route.fulfill({body:css,contentType:'text/css'});
  if(!/^\/(?:models|portraits|icons)\/[a-z0-9._/-]+$/.test(path)||path.includes('..'))return route.abort();
  const body=readFileSync('frontend/public'+path);
- if(path.endsWith('star-witch-v1.glb')){
+ if(path.endsWith(modelFile)){
   if(delay)await hold.promise;
   if(fail)return route.fulfill({status:503,body:'fixture'});
   if(corrupt){
@@ -75,7 +114,7 @@ await page.route('**/*',async route=>{
  return route.fulfill({body,contentType:path.endsWith('glb')?'model/gltf-binary':path.endsWith('png')?'image/png':'image/webp'});
 });
 try{
- const starting=['quiet','rest','masks','masks-quiet','cold'].includes(mode)?night:day;
+ const starting=measured||['quiet','rest','masks','masks-quiet','cold'].includes(mode)?night:day;
  const session=travel?await page.context().newCDPSession(page):null;
  if(session)await session.send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Shanghai'});
  if(mode==='cold')fail=true;
@@ -122,63 +161,65 @@ try{
  }else if(mode==='settings'){
   const label=page.locator('#appearance-character');
   const selected=label.locator('.settings-select-value > .settings-select-option-copy');
-  const select=async pattern=>{
+  const select=async name=>{
    await label.click();
-   await page.getByRole('menuitemradio',{name:pattern}).click({timeout:4000});
+   await page.getByRole('menuitemradio',{name,exact:true}).click({timeout:4000});
    await page.locator('.character-preview figcaption').waitFor({state:'hidden'});
   };
   await label.waitFor();
-  await page.waitForFunction(()=>!!window.showCatalog);
   assert.ok(await label.isDisabled());
-  assert.equal((await selected.textContent()).trim(),'正在读取…');
-  await page.evaluate(()=>window.showCatalog());
+  assert.equal((await selected.textContent()).trim(),'鼠尾草裙','Use a short name while loading the wardrobe');
+  await page.evaluate(()=>window.releaseOptions());
   await page.locator('#appearance-character:enabled').waitFor();
   assert.equal((await selected.textContent()).trim(),'鼠尾草裙');
   await label.click();
   const options=await page.getByRole('menuitemradio').allTextContents();
-  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','莓果冬日','鲸鱼娘']);
+  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','莓果冬日','樱粉茶会','鲸鱼娘']);
   await page.keyboard.press('Escape');
   const canvas=page.locator('.character-preview canvas');
   await canvas.waitFor();
   const original=await canvas.elementHandle();
-  const loading=page.waitForRequest('**/caelis-star-witch-v1.glb');
+  const loading=page.waitForRequest('**/'+modelFile);
   delay=true;
-  const switched=select(/^星空小魔女$/);
+  const switched=select(title);
   await loading;
   assert.ok(await original.evaluate(el=>el.isConnected),'Retain the last complete preview');
   delay=false;hold.resolve();await switched;
   assert.equal(await original.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
-  assert.equal((await selected.textContent()).trim(),'星空小魔女');
-  await page.locator('.portrait-avatar img[src*="witch"]').waitFor();
+  assert.equal((await selected.textContent()).trim(),title);
+  await page.locator('.portrait-avatar img[src*="'+variant+'"]').waitFor();
   await shot('settings-night');
-  await select(/^莓果冬日$/);
-  assert.equal((await selected.textContent()).trim(),'莓果冬日');
-  await page.locator('.portrait-avatar img[src*="berry-winter"]').waitFor();
-  assert.equal(await canvas.count(),1);
+  for(const [id,name] of Object.entries(titles)){
+   if(id===variant)continue;
+   await select(name);
+   assert.equal((await selected.textContent()).trim(),name);
+   await page.locator('.portrait-avatar img[src*="'+id+'"]').waitFor();
+   assert.equal(await canvas.count(),1);
+   await shot('settings-'+id);
+  }
   assert.equal(await page.locator('.size-control output').textContent(),'100%');
-  await shot('settings-berry');
   await page.evaluate(()=>{window.loseReply=true;});
-  await select(/^鼠尾草裙$/);
+  await select('鼠尾草裙');
   await selected.filter({hasText:/^鼠尾草裙$/}).waitFor({timeout:4000});
   assert.equal(await page.locator('.operation-error').count(),0);
   assert.equal(await page.getByText(/日夜自动换装|晚上 8 点|Caelis ·/).count(),0);
   await label.click();await shot('settings-menu');
   await page.keyboard.press('Escape');
   await page.locator('.portrait-avatar img[src*="sage"]').waitFor();
-  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,3);
+  assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,4);
   const sage=await canvas.elementHandle(),baseline=latest();
-  fail=true;await label.click();await page.getByRole('menuitemradio',{name:/^星空小魔女$/}).click();
+  fail=true;await label.click();await page.getByRole('menuitemradio',{name:title,exact:true}).click();
   await page.getByText(/仍显示上一次的预览/).waitFor({timeout:12000});
   assert.equal(latest()-baseline,3);
   assert.ok(await sage.evaluate(el=>el.isConnected&&el.clientHeight>0));
   assert.equal(await canvas.count(),1);
   await shot('settings-unavailable');
   fail=false;
-  await select(/^鼠尾草裙$/);await select(/^星空小魔女$/);
+  await select('鼠尾草裙');await select(title);
   assert.equal(await sage.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
-  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,6);
+  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,7);
  }else{
   const expected=['quiet','rest','masks','masks-quiet'].includes(mode)?night:day;
   await see(expected);const initial=await stats('initial');
@@ -218,8 +259,20 @@ try{
    assert.equal((await stats('noon stays night')).active,night);
    await choose(day,1);await forward(1000,2);
    assert.equal((await stats('manual and stale revision')).active,night);
-   await emit('pet-activity','working');await forward(34,24);
-   await choose(berry);await see(berry);await forward(34,2);await shot('berry-working');
+   // Freeze the working pose across all four draws. A full actor reload
+   // or an extra animation tick would invalidate the comparison.
+   await emit('pet-activity','working');await forward(1000/30,136);
+   const working=await stats('before work swaps');
+   for(const [key,name] of [[day,'sage'],[witch,'witch'],[tea,'tea'],[berry,'berry']]){
+    await choose(key);await see(key);
+    const live=await stats(name+' working');
+    assert.equal(live.activity,'working');
+    assert.equal(live.presentation,key);
+    assert.equal(live.attachments,1);
+    assert.equal(live.frames,working.frames);
+    await shot(name+'-working');
+   }
+   await forward(34,2);
    assert.equal((await stats('mid-work swap')).activity,'working');
    await wall(23,59,'pageshow');await forward(1000,60);
    assert.equal((await stats('midnight stays berry')).active,berry);
@@ -230,7 +283,7 @@ try{
   }else if(mode==='cycles'){
    const counts={};
    for(let i=0;i<12;i++){
-    for(const key of [night,berry,day]){
+    for(const key of [witch,berry,tea,day]){
      await choose(key);await see(key);await forward(34,3);
      const {Texture,Buffer}=await stats('cycle '+i);
      assert.ok(Texture>0&&Buffer>0);
@@ -241,11 +294,11 @@ try{
    assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
   }else if(mode==='stale'){
    delay=true;
-   const load=page.waitForRequest('**/caelis-star-witch-v1.glb');
+   const load=page.waitForRequest('**/'+modelFile);
    await choose(night);await load;await forward(40,3);await shot('delayed');
    assert.equal((await stats('held')).active,day);
    await choose(day);delay=false;
-   const done=page.waitForEvent('requestfinished',r=>r.url().endsWith('witch-v1.glb'));
+   const done=page.waitForEvent('requestfinished',r=>r.url().endsWith(modelFile));
    hold.resolve();await done;
    await until(()=>window.info.settled===1);
    await forward(40,7);
@@ -279,7 +332,7 @@ try{
    const prior=await stats('before sleep');assert.ok(prior.depth<1);
    await forward(50);
    assert.equal((await stats('asleep')).depth,1);
-   for(const key of [night,berry,day]){
+   for(const key of [witch,berry,tea,day]){
     await choose(key);await see(key);
     const {samples,misses,covered,back,frames}=await page.evaluate(()=>{
      // Compare actual visible pixels from the Retina canvas against the
@@ -358,6 +411,7 @@ try{
    assert.equal((await stats('6am')).depth,0);
    assert.equal((await stats('6am')).active,night);
    await shot('day');
+   await checkDreamMarker();
   }
   const result=await stats('final');
   assert.ok(!result.calls.includes('FallbackAppearance')&&!result.calls.includes('SelectAppearance')&&!result.calls.includes('Dream'));
@@ -369,6 +423,6 @@ try{
  console.log('PASS',mode,engine);
 }finally{
  hold.resolve();const final=await stats().catch(()=>null);
- writeFileSync(dest+'/check.json',JSON.stringify({mode,engine,events,requests,errors,eventLog,final},null,2));
+ writeFileSync(dest+'/check.json',JSON.stringify({mode,engine,variant,events,requests,errors,eventLog,final},null,2));
  await browser.close();
 }

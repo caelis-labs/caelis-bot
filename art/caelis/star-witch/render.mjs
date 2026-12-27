@@ -6,14 +6,17 @@ import {build} from 'vite';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const [mode,output,...options]=process.argv.slice(2);
 if(!['plates','portraits','motion','sleeves','boots'].includes(mode)||!output)
- throw Error('Usage: render.mjs <plates|portraits|motion|sleeves|boots> <out> [--preview] [--sage|--berry] [--transitions] [--cuff-control]');
+ throw Error('Usage: render.mjs <plates|portraits|motion|sleeves|boots> <out> [--preview] [--sage|--berry|--sakura-tea] [--transitions] [--cuff-control]');
 const file=mode==='sleeves'||mode==='boots'?'motion':mode;
+const sage=options.includes('--sage'),berry=options.includes('--berry'),tea=options.includes('--sakura-tea');
+if([sage,berry,tea].filter(Boolean).length>1)throw Error('Choose one outfit');
+const folder=tea&&file==='plates'?'sakura-tea':'star-witch';
 const bundle=await build({configFile:false,publicDir:false,logLevel:'error',build:{
- write:false,lib:{entry:'art/caelis/star-witch/'+file+'.js',name:'Proof',formats:['iife']},
+ write:false,lib:{entry:'art/caelis/'+folder+'/'+file+'.js',name:'Proof',formats:['iife']},
 }});
-const sage=options.includes('--sage'),preview=options.includes('--preview');
-const outfit=options.includes('--berry')?(await import('../berry-winter/proof.mjs')).default:undefined;
-if(sage&&outfit)throw Error('Choose one outfit');
+const preview=options.includes('--preview');
+const outfit=berry?(await import('../berry-winter/proof.mjs')).default:
+ tea?(await import('../sakura-tea/proof.mjs')).default:undefined;
 if(mode==='boots'&&!outfit?.sockHeight)throw Error('Boot audit requires --berry');
 if(sage&&mode!=='motion'&&mode!=='sleeves')throw Error('Sage is the motion reference');
 const transitions=options.includes('--transitions');
