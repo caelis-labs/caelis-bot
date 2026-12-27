@@ -1,6 +1,7 @@
 import { MathUtils, Quaternion, Vector3, type Object3D } from 'three';
 import type { PerformanceFrame } from './performance';
 import { gestureScore } from './gesture-score';
+import { wristVolume } from './skin-correctives';
 import { airplaneRun } from './airplane-run';
 // Model-space wrist targets derived from the unchanged Xiaoai v0.4.1 rig.
 // Finger articulation is an optional separate layer; this solver owns the wrists.
@@ -11,7 +12,7 @@ export const wristPoses={
  ask:{left:[.36,.86,.21],right:[-.36,.86,.21]},
 } satisfies Record<string,{left:number[];right:number[]}>;
 const forearmAxis=new Vector3(0,1,0);
-type Wrist={bind:Quaternion;straight:Quaternion;roll?:number;swing?:Quaternion};
+type Wrist={bind:Quaternion;straight:Quaternion;volume?:ReturnType<typeof wristVolume>;roll?:number;swing?:Quaternion};
 type Arm={
  upper:Object3D;lower:Object3D;hand:Object3D;side:1|-1;
  twistBone?:Object3D;twistBind?:Quaternion;articulation?:Wrist;
@@ -72,7 +73,7 @@ export class NearGesturePose {
      const bind=hand.quaternion.clone();
      const reach=hand.worldToLocal(knuckle.getWorldPosition(new Vector3())).normalize().applyQuaternion(bind);
      const straight=new Quaternion().setFromUnitVectors(reach,forearmAxis).multiply(bind);
-     articulation={bind,straight};
+     articulation={bind,straight,volume:wristVolume(root,suffix)};
     }
     this.arms.push({articulation,upper,lower,hand,side,anchor,anchorWrist,anchorPole,twistBone,twistBind:twistBone?.quaternion.clone(),restWrist,restHand,localHand,wrist:restWrist.clone(),velocity:new Vector3(),restPole,pole:restPole.clone(),poleVelocity:new Vector3(),palm:restHand.clone(),neutralHand});
    }
@@ -230,11 +231,13 @@ export class NearGesturePose {
    const shoulderTurn=turn(upperShare*share),forearmRoll=.53*share;
    upper.quaternion.multiply(shoulderTurn);
    lower.quaternion.premultiply(shoulderTurn.invert()).multiply(turn(forearmRoll));
-   twistBone.quaternion.copy(twistBind).multiply(turn(.52*(roll-forearmRoll)));
+   const twist=.52*(roll-forearmRoll);
+   twistBone.quaternion.copy(twistBind).multiply(turn(twist));
+   articulation.volume?.(Math.min(.54,1-Math.cos(twist)));
    hand.quaternion.copy(turn(-forearmRoll)).multiply(articulation.swing).multiply(turn(roll)).multiply(straight);
   }
  }
- private solve({upper,lower,hand}:Arm,target:Vector3,pole:Vector3,weight:number){
+ private solve({upper,lower,hand,articulation}:Arm,target:Vector3,pole:Vector3,weight:number){
   const uq=upper.quaternion.clone(),lq=lower.quaternion.clone();
   const shoulder=upper.getWorldPosition(new Vector3()),elbow=lower.getWorldPosition(new Vector3()),wrist=hand.getWorldPosition(new Vector3());
   const a=shoulder.distanceTo(elbow),b=elbow.distanceTo(wrist);
@@ -242,7 +245,10 @@ export class NearGesturePose {
   const axis=target.clone().sub(shoulder),profile=this.root.userData.desktopPetArmMotion;
   const bounded=profile?.version===1;
   const minDistance=bounded?Math.sqrt(a*a+b*b+2*a*b*Math.cos(profile.maxFlexion)):Math.abs(a-b)+.001;
-  const maxDistance=bounded?Math.sqrt(a*a+b*b+2*a*b*Math.cos(profile.minFlexion)):a+b-.002;
+  // Leave a small bend at full reach. About 2 mm of slack in the fitted
+  // chain keeps the resting elbow soft without changing either bone.
+  const minimum=bounded&&articulation?Math.max(.19,profile.minFlexion):profile?.minFlexion;
+  const maxDistance=bounded?Math.sqrt(a*a+b*b+2*a*b*Math.cos(minimum)):a+b-.002;
   const distance=Math.max(minDistance,Math.min(maxDistance,axis.length()));axis.normalize();
   const along=(a*a-b*b+distance*distance)/(2*distance),height=Math.sqrt(Math.max(0,a*a-along*along));
   const outward=pole.clone().sub(shoulder);outward.addScaledVector(axis,-outward.dot(axis));

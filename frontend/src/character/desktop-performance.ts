@@ -73,10 +73,10 @@ export class DesktopPerformance {
   return running;
  }
  resumeStride(){this.running.resume();}
- capture(){this.pose.capture();}
+ capture(restArms=false){this.pose.capture();if(restArms)this.pose.settle();}
  resetPose(){this.running.rest();this.pose.rest();}
  settle(){
-  this.interrupt();this.pose.capture();this.pose.settle();
+  this.interrupt();this.capture(true);
   this.face.rest();this.performance.reset();this.director.reset();
  }
  greet(){this.performance.greet();}
@@ -97,10 +97,10 @@ export class DesktopPerformance {
   const flight=this.flight?.follow,point=flight&&flightPoint(flight,Math.min(1,(now-flight.started)/7500));
   const follow=point&&flight?{x:point.x+flight.originX,y:point.y+flight.originY}:undefined;
   const expression=this.performance.update(dt,state);
-  this.pose.apply(dt,this.director,context,player.oneShot,follow,expression,localSleep);
+  const gaze=this.pose.apply(dt,this.director,context,player.oneShot,follow,expression,localSleep);
   this.running.apply(dt,drag);
   this.pose.distributeRoll(dt);
-  this.face.update(dt,state,expression,localSleep);
+  this.face.update(dt,state,expression,localSleep,gaze);
   if(this.plane&&this.anchor){
    this.plane.visible=activity==='idle'&&!player.oneShot&&!(expression.gesture&&expression.amount>.001)
     &&!interactionBusy(context)&&!context?.pointer.hovering&&!this.flight&&this.director.holdsPlane;
@@ -108,7 +108,7 @@ export class DesktopPerformance {
    if(launch)this.launch();
   }
  }
- view(){this.views.apply(this.camera);}
+ view(){this.views.apply(this.camera);this.face.view(this.views.yaw);}
  dispose(){
   this.interrupt();
   if(!this.plane)return;

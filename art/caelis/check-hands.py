@@ -38,7 +38,7 @@ def hand_mesh(path, bones):
     return (points.astype(float), weights, read(part["indices"]).reshape(-1, 3)), rest
 
 
-def section_areas(mesh, origin, axis, poses):
+def section_areas(mesh, origin, axis, poses, delta, amounts):
     # Follow a closed material loop through the actual triangle splits. Cutting
     # a fresh plane through a bent arm would mix in skin from adjacent rings.
     points, weights, faces = mesh
@@ -60,7 +60,11 @@ def section_areas(mesh, origin, axis, poses):
 
     def weighted(indices):
         v = np.column_stack((points[indices], np.ones(len(indices))))
-        return (weights[indices][:, joints, None]*v[:, None, :]).reshape(len(v), -1)
+        # A runtime shape deforms the bind points before skinning. The
+        # delta is a vector, with homogeneous coordinate zero.
+        dv = np.column_stack((delta[indices], np.zeros(len(indices))))
+        w = weights[indices][:, joints, None]
+        return np.hstack([(w*p[:, None, :]).reshape(len(v), -1) for p in (v, dv)])
 
     # Skin the two edge endpoints before interpolating. The cross product
     # sum gives twice the projected area regardless of the arm's rotation.
@@ -68,48 +72,53 @@ def section_areas(mesh, origin, axis, poses):
     u, v = np.split(q, 2)
     assert np.allclose((u-v).sum(axis=0), 0, atol=1e-6), "open forearm section"
     m = poses[:, joints].reshape(len(poses), -1, 4)[:, :, :3]
+    m = np.concatenate((m, m*amounts[:, None, None]), axis=1)
     # Factor out the constant shape of the loop across all animation frames.
     product = u.T @ v
     area = m.transpose(0, 2, 1) @ (product-product.T) @ m
     return np.linalg.norm(area[:, [1, 2, 0], [2, 0, 1]], axis=1)
 
 
-def check_sections(mesh, rest, bones, recordings):
+def check_sections(mesh, rest, bones, recordings, deltas, gains):
     samples = [(name, tick, values) for name, rows in recordings.items() for tick, values, *_ in rows]
     poses = np.empty((len(samples)+1, len(bones), 4, 4))
     poses[0] = np.eye(4)
     poses[1:] = np.asarray([values for _, _, values in samples]).reshape(poses[1:].shape)
-    for side in ("L", "R"):
+    for index, side in enumerate(("L", "R")):
+        amounts = np.array([0.] + [gains[name][str(tick)][index] for name, tick, _ in samples])
         wrist = rest[bones.index("hand"+side)]
         axis = wrist-rest[bones.index("forearm"+side)]
         axis /= np.linalg.norm(axis)
         minimum = (float("inf"),)
         for mm in range(0, 181, 5):
-            areas = section_areas(mesh, wrist-axis*mm/1000, axis, poses)
+            areas = section_areas(mesh, wrist-axis*mm/1000, axis, poses, deltas[index], amounts)
             assert np.isfinite(areas).all() and areas[0] > 0
             ratios = areas[1:]/areas[0]
             frame = np.argmin(ratios)
             minimum = min(minimum, (float(ratios[frame]), mm, *samples[frame][:2]))
         ratio, mm, name, tick = minimum
         print(f"{side} smallest forearm section {ratio:.1%} at {mm} mm behind wrist, {name} {tick}", flush=True)
-        assert ratio > .70, (side, "forearm collapsed", minimum)
+        assert ratio > .87, (side, "forearm collapsed", minimum)
 
 
 class Hand:
-    def __init__(self, side, points, weights, faces):
+    def __init__(self, side, delta, points, weights, faces):
         # Include the covered wrist, beginning on the lower forearm.
         selected = faces[(side*points[faces, 0] > .347).all(axis=1)]
         vertices, indices = np.unique(selected.ravel(), return_inverse=True)
         self.triangles = indices.reshape(-1, 3).tolist()
         self.connected = list(map(set, self.triangles))
         self.bind = np.column_stack((points[vertices], np.ones(len(vertices))))
+        self.delta = delta[vertices]
         self.joints = np.flatnonzero(weights[vertices].sum(axis=0))
         self.weights = weights[vertices][:, self.joints]
         assert self.triangles
 
-    def check(self, pose, label):
+    def check(self, pose, amount, label):
         matrices = (self.weights @ pose[self.joints]).reshape(-1, 4, 4)
-        xyz = np.einsum("ni,nij->nj", self.bind, matrices)[:, :3]
+        bind = self.bind.copy()
+        bind[:, :3] += amount*self.delta
+        xyz = np.einsum("ni,nij->nj", bind, matrices)[:, :3]
         tree = BVHTree.FromPolygons(xyz.tolist(), self.triangles, all_triangles=True)
         for i, j in tree.overlap(tree):
             if i < j and self.connected[i].isdisjoint(self.connected[j]):
@@ -122,14 +131,22 @@ def check(glb, frames):
     recordings.pop("views", None)
     recordings.pop("seams", None)
     mesh, rest = hand_mesh(glb, bones)
-    hands = {"L": Hand(1, *mesh), "R": Hand(-1, *mesh)}
+    wrists = json.loads(frames.with_name("wrists.json").read_bytes())
+    gains = wrists["weights"]
+    deltas = np.zeros((2, *mesh[0].shape))
+    for delta, rows in zip(deltas, wrists["targets"], strict=True):
+        data = np.asarray(rows)
+        indices = data[:, 0].astype(int)
+        assert np.array_equal(mesh[0][indices], data[:, 1:4]), "wrist recording is from a different GLB"
+        delta[indices] = data[:, 4:]
+    hands = [Hand(1, deltas[0], *mesh), Hand(-1, deltas[1], *mesh)]
     assert recordings and all(recordings.values())
-    check_sections(mesh, rest, bones, recordings)
+    check_sections(mesh, rest, bones, recordings, deltas, gains)
     for name, rows in recordings.items():
         for frame, values, *_ in rows:
             pose = np.asarray(values).reshape(len(bones), 16)
-            for side, hand in hands.items():
-                hand.check(pose, (name, frame, side))
+            for side, hand, amount in zip("LR", hands, gains[name][str(frame)], strict=True):
+                hand.check(pose, amount, (name, frame, side))
         print(name, len(rows), "frames, both hands clear", flush=True)
 
 

@@ -75,6 +75,7 @@ export class Spring {
 /** Restore pre-layer transforms even for constant tracks that PropertyMixer skips. */
 export class PoseLayer {
  private bones=new Map<string,{node:Object3D; base:Quaternion; position:Vector3}>();
+ private irisX=new Spring();private irisY=new Spring();
  private yaw=new Spring(); private pitch=new Spring(); private body=new Spring();
  private toss=new Spring(); private care=new Spring(); private stretch=new Spring(); private lean=new Spring();
  private sleep=new Spring();
@@ -115,6 +116,19 @@ export class PoseLayer {
   // Let the body complete wide turns instead of twisting through the cuff.
   const headYaw=bell?Math.max(-.28,Math.min(.28,targetYaw)):targetYaw;
   const yaw=this.yaw.step(headYaw*strength*gaze,dt,hover?.3:1.2),pitch=this.pitch.step(targetPitch*strength*gaze,dt,hover?.3:1.2);
+  // The eyes notice a nearby pointer before a hit on the silhouette.
+  // During a deliberate look, share the existing window or flight target.
+  let x=targetYaw*3,y=-targetPitch*5;
+  if(context&&!follow&&(hover||b!=='observe'&&b!=='inspect')){
+   const {actor,pointer}=context;
+   if(actor.width>0&&actor.height>0&&Number.isFinite(pointer.x)&&Number.isFinite(pointer.y)){
+    const dx=(pointer.x-actor.x)/actor.width-.5,dy=(pointer.y-actor.y)/actor.height-.70;
+    const near=ease((1.05-Math.hypot(dx,dy))/.4);
+    x=dx*2.55*near;y=dy*3.1*near;
+   }
+  }
+  const gain=(b==='dreaming'?0:strength)/Math.max(1,Math.hypot(x,y));
+  const ix=this.irisX.step(x*gain,dt,.115),iy=this.irisY.step(y*gain,dt,.115);
   const body=this.body.step(targetYaw*.45*strength,dt,.55);
   const care=this.care.step((b==='plane_care'||b==='plane_play')&&!quiet&&!oneShot?envelope:0,dt,.38);
   const toss=this.toss.step(b==='plane_play'&&!quiet&&!oneShot?ease((director.elapsed-1.35)/.6)*(1-ease((director.elapsed-2.4)/.8)):0,dt,.3);
@@ -172,6 +186,9 @@ export class PoseLayer {
    if(performance?.gesture==='wave')this.rotate('head',0,0,gestureWeight*-.025);
   }
   this.hands.apply(dt,{performance:quiet||!nearEnabled?undefined:performance,dragging:context?.interaction.dragging,holding:director.holdsPlane&&!quiet&&!hover&&!oneShot});
+  // Ease back as the head catches up, without a reverse glance on exit.
+  const settle=1-.32*Math.max(0,Math.min(1,ix*yaw*4-iy*pitch*6));
+  return {x:ix*settle,y:iy*settle};
  }
  private sleepPose(depth:number,breath:number){
   this.rotate('head',depth*.12,0,-depth*.1);
@@ -180,5 +197,5 @@ export class PoseLayer {
  stillSleep(){this.sleepPose(1,0);}
  distributeRoll(dt:number){this.near.distributeRoll(dt);}
  settle(){this.near.reset();this.near.apply(0,undefined,true);this.hands.apply(0);this.distributeRoll(0);}
- rest(){this.near.reset();this.restore();this.hands.reset();this.yaw.reset();this.pitch.reset();this.body.reset();this.care.reset();this.toss.reset();this.stretch.reset();this.lean.reset();this.sleep.reset();this.gestureBlend.reset();this.lastPerformance=undefined;}
+ rest(){this.near.reset();this.restore();this.hands.reset();this.irisX.reset();this.irisY.reset();this.yaw.reset();this.pitch.reset();this.body.reset();this.care.reset();this.toss.reset();this.stretch.reset();this.lean.reset();this.sleep.reset();this.gestureBlend.reset();this.lastPerformance=undefined;}
 }

@@ -66,7 +66,9 @@ export class CharacterMotion {
   const running=!fade&&this.restore();
   if(this.sleeping)this.resetMotion();
   this.character.player.setActivity(activity,animate&&!this.dragging);
-  if(!fade)this.rig?.capture();
+  // In reduced motion there is no procedural arm pass on the next tick.
+  // Put back the relaxed arms after the mixer restores the base clip.
+  if(!fade)this.rig?.capture(this.quiet);
   // The host suppresses entry feedback while dragging. Synchronous draws
   // still need the current stride, without advancing it a second time.
   if(running&&!this.quiet&&!this.sleeping)this.rig?.resumeStride();

@@ -10,7 +10,9 @@ from mathutils.bvhtree import BVHTree
 
 
 sc = bpy.context.scene
-motion = json.load(open(sys.argv[-2]))
+source = Path(sys.argv[-2])
+motion = json.loads(source.read_bytes())
+wrists = json.loads(source.with_name("wrists.json").read_bytes())
 bones = motion.pop('bones')
 seams = motion.pop('seams', [])
 if seams:
@@ -67,6 +69,15 @@ class Block:
                 faces.append([v+offset for v in f.vertices])
                 objects.append(obj.name)
         self.points = np.asarray(points)
+        self.offsets = None
+        if name == "body":
+            # Match exported offsets by bind position as for the sleeve seams.
+            self.offsets = np.zeros((2, len(points), 4))
+            for delta, rows in zip(self.offsets, wrists["targets"], strict=True):
+                offsets = {tuple(row[1:4]): row[4:] for row in rows}
+                for i, point in enumerate(points):
+                    delta[i, :3] = offsets.pop(tuple(point[:3]), (0, 0, 0))
+                assert not offsets, f"{len(offsets)} unmatched wrist coordinates"
         self.faces = faces
         self.objects = objects
         self.weights = np.zeros((len(points),len(bones)))
@@ -82,9 +93,12 @@ class Block:
         x,z,y,w = self.points[self.faces[index]].mean(axis=0)
         return [round(x,4),round(-y,4),round(z,4)]
 
-    def update(self, matrices):
+    def update(self, matrices, amounts):
         transform = self.weights @ matrices[self.active]
-        p = np.einsum('ni,nij->nj', self.points, transform.reshape(-1,4,4))
+        points = self.points
+        if self.offsets is not None:
+            points = points + np.einsum('i,ijk->jk', amounts, self.offsets)
+        p = np.einsum('ni,nij->nj', points, transform.reshape(-1,4,4))
         self.xyz = p[:,:3]
         self.tree = BVHTree.FromPolygons(self.xyz.tolist(), self.faces)
 
@@ -98,10 +112,10 @@ pairs = [('body','skirt'),('body','cuffs'),('body','boots'),('sleeves','skirt'),
 results = {}
 for name,frames in motion.items():
     episode = defaultdict(list)
-    for frame,values in frames:
+    for frame,values,*_ in frames:
         matrices = np.array(values[:16 * len(bones)]).reshape(len(bones),16)
         for piece in blocks.values():
-            piece.update(matrices)
+            piece.update(matrices, wrists["weights"][name][str(frame)])
         for a,b in pairs:
             u,v = blocks[a],blocks[b]
             hits = u.tree.overlap(v.tree)

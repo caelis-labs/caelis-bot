@@ -144,14 +144,26 @@ pairs = [("body", "skirt"), ("body", "cuffs"), ("body", "shoes"), ("body", "bow"
          ("face", "bow"), ("barrette", "sleeves"), ("barrette", "chest"),
          ("barrette", "bow"), ("body", "barrette"), ("body", "chest")]
 
+# Match the renderer's two wrist correctives to the Blender bind skin.
+wrists = json.loads(source.with_name("wrists.json").read_bytes())
+body = parts["body"]
+offsets = np.zeros((2, *body.points.shape))
+for delta, rows in zip(offsets, wrists["targets"], strict=True):
+    shifts = {tuple(row[1:4]): row[4:] for row in rows}
+    for i, point in enumerate(body.points):
+        delta[i, :3] = shifts.pop(tuple(point[:3]), (0, 0, 0))
+    assert not shifts, f"{len(shifts)} unmatched wrist coordinates"
+
 report = {}
 for name, frames in motion.items():
     hits = defaultdict(list)
     for number, values, influence in frames[::stride]:
         matrices = np.asarray(values).reshape(len(bones), 16)
         face = jaw.points + np.einsum("k,kij->ij", influence, deltas)
+        amounts = wrists["weights"][name][str(number)]
+        posed = body.points + np.einsum("i,ijk->jk", amounts, offsets)
         for piece in parts.values():
-            piece.pose(matrices, face if piece is jaw else None)
+            piece.pose(matrices, face if piece is jaw else posed if piece is body else None)
         for a, b in pairs:
             left, right = parts[a], parts[b]
             contacts = left.tree.overlap(right.tree)
