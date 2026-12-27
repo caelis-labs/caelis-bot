@@ -27,7 +27,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "3d57095a5e101b9397d03bbe3496a9586b184cdd4f0022a07196e7ee6a402e90",
+            "sourceSHA256": "7ef170d3fa7c4be4dad2c4a09a7c7120f1a5c1d768141e50ee35eb9beb5b7be3",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -64,7 +64,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "24ab6aa93ddfb97a1633ed5b8ee620931b1767da6a76196283966c7029bba7d2",
+            "sourceSHA256": "6821753e46a2e79e019bbc4cc9ccd769df86fccc24ab0c210f7e60076fcaa287",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -101,7 +101,7 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "53ac60870ccf62a24862d2ce7f9b98f8e04aee09ec253ec548d95df59bce0ed6",
+            "sourceSHA256": "fa95f612785094a02d626b88579ec099143d41361965fa111262b65688e59143",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
@@ -169,12 +169,12 @@
     {
       "path": "frontend/public/models/caelis-garden-outfit-v3.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "3d57095a5e101b9397d03bbe3496a9586b184cdd4f0022a07196e7ee6a402e90"
+      "sha256": "7ef170d3fa7c4be4dad2c4a09a7c7120f1a5c1d768141e50ee35eb9beb5b7be3"
     },
     {
       "path": "frontend/public/models/caelis-star-witch-v1.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "24ab6aa93ddfb97a1633ed5b8ee620931b1767da6a76196283966c7029bba7d2"
+      "sha256": "6821753e46a2e79e019bbc4cc9ccd769df86fccc24ab0c210f7e60076fcaa287"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v1/poster.png",
@@ -224,7 +224,7 @@
     {
       "path": "frontend/public/models/caelis-berry-winter-v1.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "53ac60870ccf62a24862d2ce7f9b98f8e04aee09ec253ec548d95df59bce0ed6"
+      "sha256": "fa95f612785094a02d626b88579ec099143d41361965fa111262b65688e59143"
     },
     {
       "path": "frontend/public/portraits/caelis-berry-winter-v1/poster.png",

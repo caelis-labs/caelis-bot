@@ -113,12 +113,14 @@ export class NearGesturePose {
    const desired=arm.localHand
     ?rootWorld.clone().invert().multiply(parentWorld).multiply(arm.localHand)
     :arm.restHand.clone();
-   if(arm.localHand&&frame?.gesture&&frame.amount>0&&!run){
-    const endpoint=this.root.userData.desktopPetHandGestures?.[frame.gesture]?.[arm.side===1?'L':'R'];
+   const cue=frame?.gesture??(!enabled&&frame?.expression==='joy'?'celebrate':undefined);
+   if(arm.localHand&&frame&&cue&&!run){
+    const endpoint=this.root.userData.desktopPetHandGestures?.[cue]?.[arm.side===1?'L':'R'];
     if(Array.isArray(endpoint)&&endpoint.length===4&&endpoint.every(Number.isFinite)){
      const endpointRotation=new Quaternion().fromArray(endpoint).normalize().multiply(arm.neutralHand);
      const turn=anatomical?Math.min(1,this.root.userData.desktopPetArmMotion.wristTurnLimit/Math.max(1e-6,desired.angleTo(endpointRotation))):1;
-     desired.slerp(endpointRotation,frame.amount*turn);
+     const amount=cue==='celebrate'?frame.expressionAmount:frame.amount;
+     desired.slerp(endpointRotation,amount*turn);
     }
    }
    const presentation=this.root.userData.desktopPetFingerRig?.gripBones?.[arm.side===1?'L':'R']?.presentation;

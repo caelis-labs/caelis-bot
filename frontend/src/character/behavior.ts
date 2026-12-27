@@ -161,7 +161,10 @@ export class PoseLayer {
   // Follow the same smoothed nod and release as the cheek, including when
   // a pointer leaves or feedback interrupts the thinking pose.
   const chinPitch=this.lastPerformance?.gesture==='think'?pitch*blend:0;
-  this.near.apply(dt,quiet||!nearEnabled||b==='stretch'?undefined:performance,nearEnabled,undefined,bell?stretch:0,care,chinPitch);
+  // During a one-shot the clip owns the arm. Its expression can still
+  // cue an authored wrist turn without starting another reach.
+  const handFrame=!quiet&&(oneShot||nearEnabled&&b!=='stretch')?performance:undefined;
+  this.near.apply(dt,handFrame,nearEnabled,undefined,bell?stretch:0,care,chinPitch);
   const gestureWeight=quiet?0:performance?.amount??0;
   if(!anatomical){
    if(performance?.gesture==='think')this.rotate('head',gestureWeight*.065,0,gestureWeight*-.035);

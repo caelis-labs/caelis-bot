@@ -341,14 +341,52 @@ test('a standing feedback crossfade keeps the drawn thinking pose until the next
  }
 });
 
+function caelisOutfits(){
+ const pack=JSON.parse(readFileSync('resources/character-pack.json','utf8'));
+ return pack.characters.find(c=>c.id===pack.defaultCharacter).variants.map(({id})=>({
+  id,key:id===pack.defaultVariant?sage:sage+'/'+id,
+ }));
+}
+
+test('the greeting, invitation and celebration turn the palms without flattening the wrist',async t=>{
+ propFixture(t);
+ t.mock.method(Math,'random',()=>.75);
+ for(const {id,key} of caelisOutfits())await t.test(id,async()=>{
+  const actor=await model(key);
+  const motion=await CharacterMotion.load(actor);
+  try{
+   const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);
+   camera.position.z=5;camera.updateMatrixWorld();
+   motion.attach(new Scene(),camera);
+   function play(name,frames){
+    motion.rest(false);motion.setActivity('idle',true);
+    if(name==='celebrate')assert.equal(motion.react(name),true);
+    else motion.preview('near',name,'idle');
+    for(let i=1;i<=frames;i++){motion.update(1/30,i*1000/30,'idle');motion.view();}
+   }
+   // Measure the palm plane after IK, wrist limits and smoothing.
+   function palm(side){
+    const at=name=>actor.root.getObjectByName(name+side).getWorldPosition(new Vector3());
+    const wrist=at('hand'),axis=at('middle01').sub(wrist);
+    assert.ok(axis.angleTo(wrist.sub(at('forearm')))<Math.PI/6,'the wrist follows the forearm');
+    return axis.cross(at('pinky01').sub(at('index01'))).normalize().multiplyScalar(side==='L'?1:-1);
+   }
+   play('wave',31);
+   assert.ok(palm('L').z<-.75,'the palm faces the viewer through the wave');
+   play('ask',44);
+   const ask=palm('L');
+   assert.ok(ask.y>.7&&ask.z<-.2,'the offered hand turns out and up');
+   play('celebrate',25);
+   for(const side of ['L','R'])assert.ok(palm(side).z>.75,'the open arms show both hand silhouettes');
+  }finally{motion.dispose();actor.dispose();}
+ });
+});
+
 test('working near a moving pointer keeps the right fingers and cuff clear of the jaw',async t=>{
  propFixture(t);
  const {transitionTake}=await import('../art/caelis/star-witch/transitions.js');
- const takes={'wake-work':[122,136,176,203],'work-turn':[84,86,89,145,299]};
- const pack=JSON.parse(readFileSync('resources/character-pack.json','utf8'));
- const costumes=pack.characters.find(c=>c.id===pack.defaultCharacter).variants;
- for(const {id} of costumes)for(const [take,frames] of Object.entries(takes))await t.test(id+' '+take,async()=>{
-  const key=id===pack.defaultVariant?sage:sage+'/'+id;
+ const takes={'wake-work':[122,136,176,203],'work-turn':[84,85,86,87,88,89,145,299]};
+ for(const {id,key} of caelisOutfits())for(const [take,frames] of Object.entries(takes))await t.test(id+' '+take,async()=>{
   const actor=await model(key),motion=await CharacterMotion.load(actor);
   try{
    const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);

@@ -14,7 +14,7 @@ GLB for these views. Only the labeled construction view hides the lower locks.
 
 ## Construction
 
-The [Sage Dress scene](../shipped-sage-dress.blend) supplies the fitted body,
+The [Sage Dress scene](../shipped-sage-dress.blend) with the [hand fit](../fit_hands.py) supplies the fitted body,
 head, hair, 61-joint skeleton, facial targets and five clips. The sweater and
 dress are recut on its weighted panels. Keep the original scalp and temples
 when fitting the asymmetric bow. The hidden clip pad anchors it against the hair.
@@ -46,7 +46,10 @@ cp "$d"/*.py "$d"/*.svg "$out/scene/"
 for print in tartan knit floss; do
   rsvg-convert "$out/scene/$print.svg" -o "$out/scene/$print.png"
 done
+master="$out/shipped-sage-dress.blend"
 blender -b --factory-startup --disable-autoexec art/caelis/shipped-sage-dress.blend \
+  --python-exit-code 1 --python art/caelis/fit_hands.py -- "$master"
+blender -b --factory-startup --disable-autoexec "$master" \
   --python-exit-code 1 --python "$out/scene/make-outfit.py"
 scene="$out/scene/berry-winter.blend"
 ```
@@ -87,11 +90,13 @@ for suite in standard transitions; do
   node "$probe/render.mjs" motion "$run" "${flags[@]}"
   blender -b --factory-startup --disable-autoexec "$scene" --python-exit-code 1 \
     --python "$probe/measure-fit.py" -- "$run/frames.json" "$run/contact.json"
+  blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
+    --python art/caelis/check-hands.py -- "frontend/public/models/caelis-berry-winter-v1.glb" "$run/frames.json"
   node "$probe/render.mjs" sleeves "$run" "${flags[@]}"
   node "$probe/render.mjs" boots "$run" "${flags[@]}"
 done
 node "$d/review.mjs" "$out" "$out/boards"
-node --test --test-name-pattern='working near a moving pointer|standing feedback' script/night-rest.test.mjs
+node --test --test-name-pattern='working near a moving pointer|standing feedback|greeting, invitation' script/night-rest.test.mjs
 node script/asset-pack.mjs verify
 ```
 
@@ -100,6 +105,11 @@ node script/asset-pack.mjs verify
   the exported bone transforms to test mesh contacts. A bent elbow can
   touch the sleeve interior. Cuff facings and the folded socks join the
   skin deliberately.
+- [Check both hands](../check-hands.py) with the finished GLB and the
+  recorded matrices. On each frame, the test skins the actual indexed
+  triangles from the covered wrist to the fingertips and checks for
+  intersections between triangles that share no vertex. Inspect the
+  density of the palm silhouette at wave frame 31 and celebration frame 25.
 - In `wake-work` and `work-turn`, inspect the right fingertips and the
   top of the cuff under the moving jaw. The shared test samples skinned
   vertices with view morphs for each installed Caelis outfit. The relaxed
