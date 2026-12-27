@@ -36,8 +36,13 @@ The fitted `desktopPetHandGestures.space` is `forearm`. Targets are rotations
 relative to the local hand bind. The solver distributes the turn after the
 standing and running poses are composed, before reading the plane anchor.
 Existing assets without that marker keep their original gesture space.
-When changing hand poses, rebuild each fitted outfit from its unfitted
-source and check the resulting GLB with [check-hands.py](caelis/check-hands.py).
+When editing the bind mesh or authored hand poses, rebuild each fitted
+outfit from its unfitted source. The [runtime corrections](../frontend/src/character/skin-correctives.ts)
+derive wrist offsets from the existing twist weights. The iris gradient and
+star reflections share a small displacement along the face. Keep these layer
+names and relative morphs intact. Neither adjustment needs new joints or
+changes the distributed GLBs. Check the result with
+[check-hands.py](caelis/check-hands.py) and the [eye and pose tests](../script/night-rest.test.mjs).
 
 Running the Whale Girl generator replaces its editable scene.
 

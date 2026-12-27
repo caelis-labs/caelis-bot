@@ -149,6 +149,16 @@ Atlas encoding and type on review sheets can vary by browser and platform.
   the original blouse
   receives up to 0.012 units of normal offset at the underarm seams. The
   motion run records the actual adjusted vertices for the fit check.
+  Keep `wrists.json` alongside each take's `frames.json`. This sidecar
+  contains sparse bind offsets and two weights per frame. The Blender
+  checks apply the offsets before skinning, matching the visible arm.
+- Move the pointer just outside the face and then onto it. At 180 × 240
+  points, the amber iris and star should shift together by at most about
+  1.6 points horizontally and 1 point vertically before the head follows.
+  Check the upper edge during focus, the return to centre, both profiles
+  and a slow blink. Looking away, closing the eyes and reducing motion
+  should leave no residual gaze. The tests in `script/night-rest.test.mjs`
+  use the real meshes and the existing desktop context stream.
 - A bent elbow can touch the inside of the sleeve. The separate visibility
   check marks arm skin in bind coordinates, verifies a positive control
   with clothing hidden, then checks six views at 315 × 420 every sixth frame

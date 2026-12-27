@@ -102,7 +102,7 @@ for suite in standard transitions; do
   node "$probe/render.mjs" boots "$run" "${flags[@]}"
 done
 node "$d/review.mjs" "$out" "$out/boards"
-node --test --test-name-pattern='working near a moving pointer|standing feedback|greeting, invitation|interrupting the paper' script/night-rest.test.mjs
+node --test --test-name-pattern='working near a moving pointer|standing feedback|greeting, invitation|interrupting the paper|Caelis glances|Caelis eye layers' script/night-rest.test.mjs
 node script/asset-pack.mjs verify
 ```
 
@@ -112,13 +112,15 @@ node script/asset-pack.mjs verify
   touch the sleeve interior. Cuff facings and the folded socks join the
   skin deliberately.
 - [Check both hands](../check-hands.py) with the finished GLB and the
-  recorded matrices. On each frame, the test skins the actual indexed
+  recorded matrices. Keep the matching `wrists.json` next to `frames.json`
+  for both Blender checks. On each frame, the test skins the actual indexed
   triangles from the covered wrist to the fingertips and checks for
   intersections between triangles that share no vertex. It also follows
   37 closed cross sections per arm in 5 mm steps from the wrist to 180 mm
-  towards the elbow. Each loop must retain over 70% of its bind area
-  after skinning. This tests the two sides of the twist joint and the
-  wrist transition separately.
+  towards the elbow. Each loop must retain over 87% of its bind area
+  after skinning. In the open left hand at ask frame 44, the loop 25 mm
+  behind the wrist retains about 96%. Check the two blends separately.
+  The correction depends on the actual twist and vanishes at zero turn.
 - Read the palm direction from wrist to middle knuckle crossed with
   little to index knuckle, reversing the sign on the right. Verify that
   the four fingers curl towards that normal in `softGrip`. The open palm

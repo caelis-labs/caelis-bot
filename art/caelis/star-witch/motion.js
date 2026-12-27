@@ -137,6 +137,26 @@ export function singleTake(name,motion){
  };
 }
 
+// These two offsets live in the renderer, outside the shipping GLB.
+// Record their bind coordinates too, since Blender can split seams differently.
+function wristSampler(root,log,name){
+ const mesh=root.getObjectByName('Caelis_body')?.children.find(m=>m.material?.name==='Caelis / soft hand skin');
+ const indices=['L','R'].map(side=>mesh?.morphTargetDictionary?.['wristVolume'+side]);
+ if(indices.some(i=>i===undefined))throw Error('Missing Caelis wrist correction');
+ log.targets??=indices.map(index=>{
+  const rest=mesh.geometry.attributes.position,delta=mesh.geometry.morphAttributes.position[index];
+  const points=[];
+  for(let i=0;i<delta.count;i++){
+   const x=delta.getX(i),y=delta.getY(i),z=delta.getZ(i);
+   if(x||y||z)points.push([i,rest.getX(i),rest.getY(i),rest.getZ(i),x,y,z]);
+  }
+  if(!points.length)throw Error('Empty Caelis wrist correction');
+  return points;
+ });
+ const values=log.weights[name]={};
+ return frame=>{values[frame]=indices.map(i=>mesh.morphTargetInfluences[i]);};
+}
+
 export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
  const episodes=transitions?transitionEpisodes:singleEpisodes;
  const sampleEvery=transitions?2:6;
@@ -148,6 +168,7 @@ export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
  renderer.setClearColor(0,0);renderer.setSize(w,h);renderer.setPixelRatio(coverage?1:1.6);
  const camera=new OrthographicCamera(-half,half,top,bottom,.1,20);
  camera.position.z=5;camera.updateMatrixWorld();
+ const wrists={weights:{}};
  const report={},samples={},sheet=document.createElement('canvas');
  sheet.width=w*4;sheet.height=(h+8)*3;
  const ctx=sheet.getContext('2d');ctx.fillStyle='#faf8f6';ctx.fillRect(0,0,sheet.width,sheet.height);
@@ -170,6 +191,7 @@ export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
   });
   const original=cotton?.slice();
   motion.attach(scene,camera);motion.rest(name==='reduced'||name==='still');
+  const sampleWrist=coverage?undefined:wristSampler(root,wrists,name);
   if(cotton){
    samples.seams=[];
    for(let i=0;i<cotton.length;i+=3){
@@ -195,6 +217,7 @@ export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
     continue;
    }
    if(!preview||i%3===1||i===peakFrame||i===frames){
+    sampleWrist(i);
     root.updateMatrixWorld(true);skin.update();box.setFromObject(root,true);
     episode.union(box);
     series.push([i,Array.from(skin.boneMatrices.subarray(0,skin.bones.length*16),x=>Math.round(x*1e7)/1e7)]);
@@ -228,6 +251,7 @@ export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
   await window.save(rings?'sleeves-capped.json':mode+'.json',JSON.stringify(report));
   if(Object.values(report).flat().some(r=>r.exposed))throw Error('Inspect exposed skin for '+mode);
  }else{
+  await window.save('wrists.json',JSON.stringify(wrists));
   await window.save('frames.json',JSON.stringify(samples));
   await window.save('bounds.json',JSON.stringify(report,null,2));
   await window.save('motion.png',sheet.toDataURL());

@@ -359,10 +359,11 @@ function handPose(root,side){
  const at=name=>root.getObjectByName(name+side).getWorldPosition(new Vector3());
  const wrist=at('hand'),axis=at('middle01').sub(wrist).normalize();
  const normal=axis.clone().cross(at('index01').sub(at('pinky01'))).normalize().multiplyScalar(side==='L'?1:-1);
- const bend=axis.angleTo(wrist.sub(at('forearm')));
+ const arm=wrist.sub(at('forearm')),bend=axis.angleTo(arm);
+ const elbow=at('forearm').sub(at('upper_arm')).angleTo(arm);
  const fingers=digits.map(name=>at(name+'03').sub(at(name+'01')).normalize());
  const thumb=at('thumb02').sub(at('middle01')).normalize();
- return {normal,bend,fingers,thumb};
+ return {normal,bend,elbow,fingers,thumb};
 }
 
 test('the greeting, invitation and celebration turn the palms without flattening the wrist',async t=>{
@@ -403,7 +404,8 @@ test('the greeting, invitation and celebration turn the palms without flattening
    fingers.restore();
    play('idle',33);
    for(const side of ['L','R']){
-    const {thumb,bend}=hand(side);
+    const {thumb,bend,elbow}=hand(side);
+    assert.ok(elbow>.14&&elbow<.27,'a slight bend in the resting arm');
     assert.ok(thumb.y>0&&bend<Math.PI/15,'the resting hand continues the forearm');
    }
    play('wave',31);
@@ -411,6 +413,9 @@ test('the greeting, invitation and celebration turn the palms without flattening
    assert.ok(wave.normal.z>.75,'the palm faces the viewer through the wave');
    play('ask',44);
    const ask=hand('L');
+   const skin=actor.root.getObjectByName('Caelis_body').children.find(m=>m.material.name==='Caelis / soft hand skin');
+   const volume=side=>skin.morphTargetInfluences[skin.morphTargetDictionary['wristVolume'+side]];
+   assert.ok(volume('L')>.4&&volume('L')<.55&&volume('R')<.2,'support follows the turning wrist');
    assert.ok(ask.normal.y>.8,'the offered hand faces up');
    for(const {bend,fingers,normal} of [wave,ask]){
     assert.ok(bend<Math.PI/10,'the wrist follows the forearm');
@@ -501,4 +506,92 @@ test('working near a moving pointer keeps the right fingers and cuff clear of th
    }
   }finally{motion.dispose();actor.dispose();}
  });
+});
+
+test('Caelis glances before turning, holds gaze through a change and settles without overshoot',async t=>{
+ propFixture(t);seedMotion(t);
+ const actor=await model(sage),{root}=actor,motion=await CharacterMotion.load(actor);
+ const camera=new OrthographicCamera(-1.05,1.05,2.29,-.51,.1,20);
+ camera.position.z=5;camera.updateMatrixWorld();
+ try{
+  const layers=root.getObjectByName('Caelis_face').children;
+  const eye=layers.find(m=>m.material.name==='Amber iris gradient');
+  const star=layers.find(m=>m.material.name==='Cream star reflections');
+  const read=(m,k)=>m.morphTargetInfluences[m.morphTargetDictionary[k]];
+  const head=root.getObjectByName('head'),bind=head.getWorldQuaternion(new Quaternion()).invert();
+  const yaw=()=>new Vector3(0,0,1).applyQuaternion(head.getWorldQuaternion(new Quaternion()).multiply(bind)).x;
+  motion.attach(new Scene(),camera);motion.rest(false);
+  let frame=0;
+  function step(x,y=478,hovering=false){
+   const c=x===undefined?undefined:{actor:{x:400,y:310,width:180,height:240},pointer:{x,y,hovering},activeWindow:{frame:null},interaction:{}};
+   motion.contextChanged(c);motion.update(1/30,++frame*1000/30,'idle',c);motion.view();
+   const dx=read(eye,'gazeX'),dy=read(eye,'gazeY');
+   assert.equal(dx,read(star,'gazeX'));assert.equal(dy,read(star,'gazeY'));
+   assert.ok(Math.hypot(dx,dy)<=1.00001);
+   return dx;
+  }
+  // Beside the silhouette the iris moves while the head stays still.
+  for(let i=0;i<12;i++)step(564);
+  assert.ok(read(eye,'gazeX')>.95&&Math.abs(yaw())<.005);
+  const before=read(eye,'gazeX');
+  for(const {key} of caelisOutfits()){
+   const next=await model(key);
+   try{motion.changeOutfit(next);motion.view();assert.equal(read(eye,'gazeX'),before);}
+   finally{next.dispose();}
+  }
+  let last=before;
+  for(let i=0;i<10;i++){
+   const x=step(920);
+   assert.ok(x>=0&&x<last&&last-x<.4);
+   last=x;
+  }
+  assert.ok(last<.001);
+  for(let i=0;i<12;i++)step(422,539);
+  assert.ok(read(eye,'gazeX')<-.6&&read(eye,'gazeY')>.4);
+  motion.rest(false);
+  step(552,478,true);const early=step(552,478,true),turn=yaw();
+  for(let i=0;i<4;i++)step(552,478,true);
+  assert.ok(early>.5&&turn>0&&turn<.4*yaw(),'iris leads the visible turn');
+  for(let i=0;i<3;i++)step(552,478,true);
+  assert.ok(read(eye,'blinkLeft')>.99&&read(eye,'gazeX')===0);
+  motion.rest(true);
+  for(const activity of ['idle','working','dreaming','waiting']){
+   motion.setActivity(activity,false);
+   for(let i=0;i<10;i++){
+    motion.update(.05,++frame*50,activity,{actor:{x:400,y:310,width:180,height:240},pointer:{x:550,y:515,hovering:true},interaction:{}});
+    motion.view();
+    assert.equal(read(eye,'gazeX'),0);assert.equal(read(eye,'gazeY'),0);
+    for(const side of ['L','R'])assert.ok(handPose(root,side).bend<.15,'the quiet clip must keep the wrist relaxed');
+   }
+  }
+ }finally{motion.dispose();actor.dispose();}
+});
+
+test('Caelis eye layers stay inside their travel and fade under the lids and in profile',async()=>{
+ const actor=await model(berry);
+ try{
+  const {root}=actor,face=new FacialAnimation(root,()=>.8);
+  const eye=root.getObjectByName('Caelis_face').children.find(m=>m.material.name==='Amber iris gradient');
+  const gain=()=>eye.morphTargetInfluences[eye.morphTargetDictionary.gazeX];
+  const delta=eye.geometry.morphAttributes.position[eye.morphTargetDictionary.gazeX];
+  let peak=0;
+  for(let i=0;i<delta.count;i++){
+   const x=delta.getX(i);
+   if(eye.geometry.attributes.position.getY(i)<1.25)assert.ok(Math.abs(x)<.0003);
+   peak=Math.max(peak,x);
+  }
+  assert.ok(peak>.015&&peak<.02);
+  const tick=(activity='idle',depth=0)=>{
+   for(let i=0;i<30;i++)face.update(1/30,{activity,progress:0},undefined,depth,{x:1,y:0});
+   face.view(0);return gain();
+  };
+  assert.equal(tick(),1);face.view(1.1);assert.equal(gain(),0);
+  face.view(0);assert.equal(gain(),1,'view readback is idempotent');
+  const focused=tick('working');
+  assert.ok(focused>0&&focused<.25);
+  face.rest();face.preview('joy');assert.equal(tick(),0);
+  face.rest();assert.equal(tick('idle',.7),0);
+  face.rest();assert.equal(tick('dreaming'),0);
+  face.rest();face.view(0);assert.equal(gain(),0);
+ }finally{actor.dispose();}
 });
