@@ -6,7 +6,7 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {CharacterPreview} from '../CharacterPreview';
 import type {Appearance} from '../appearance';
-import {defaultCharacterKey,fallbackCharacter,starWitchKey} from './assets';
+import {defaultCharacterKey,fallbackCharacter,starWitchKey,sakuraTeaKey} from './assets';
 import '../theme/caelis.css';
 import '../styles/base.css';
 import '../styles/settings-shell.css';
@@ -22,19 +22,22 @@ HTMLCanvasElement.prototype.getContext=function(this:HTMLCanvasElement,id:string
 const previews=[
  {name:'Caelis',key:defaultCharacterKey,model:''},
  {name:'Star Witch',key:starWitchKey,model:''},
+ {name:'Sakura Tea',key:sakuraTeaKey,model:''},
  {name:'Stick',key:'fixture:stick',model:fallbackCharacter.url},
  {name:'Whale Girl',key:'builtin:whale-girl/maid',model:''},
 ];
 const appearance=({key,model}:typeof previews[number]):Appearance=>({revision:0,selection:{character:key,avatar:'follow'},model,avatar:'',key});
 const frame=()=>new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
 const assert=(value:unknown,message:string)=>{if(!value)throw new Error(message);};
-async function pixels() {
+// The previous canvas stays visible until its replacement has drawn.
+// Wait for a different canvas even if the loading caption has not committed.
+async function pixels(previous?:HTMLCanvasElement) {
  await frame();
  const deadline=performance.now()+15000;
  while(performance.now()<deadline){
   const canvas=document.querySelector<HTMLCanvasElement>('.character-preview canvas');
   const gl=canvas&&contexts.get(canvas);
-  if(canvas&&gl&&!document.querySelector('.character-preview figcaption')){
+  if(canvas&&canvas!==previous&&gl&&!document.querySelector('.character-preview figcaption')){
    assert(!gl.isContextLost(),'Preview reported ready with a lost WebGL context');
    const data=new Uint8Array(gl.drawingBufferWidth*gl.drawingBufferHeight*4);
    gl.readPixels(0,0,gl.drawingBufferWidth,gl.drawingBufferHeight,gl.RGBA,gl.UNSIGNED_BYTE,data);
@@ -59,7 +62,7 @@ function Regression(){
     const frames:{canvas:HTMLCanvasElement;visible:number;hash:number}[]=[];
     for(const model of [...previews,previews[0]]){
      flushSync(()=>{setModel(model);setMounted(true);});
-     const rendered=await pixels();frames.push(rendered);
+     const rendered=await pixels(frames.at(-1)?.canvas);frames.push(rendered);
      assert([...contexts].filter(([node])=>node.isConnected).length===1,'Multiple active preview canvases');
      if(frames.length>1){const previous=frames.at(-2)!;assert(contexts.get(previous.canvas)!.isContextLost(),'Previous preview context was not released');}
      setSteps(old=>[...old,`${strictMode?'StrictMode':'Normal'} / ${model.name}: ${rendered.visible} visible pixels, hash ${rendered.hash}`]);
@@ -74,6 +77,6 @@ function Regression(){
   }catch(error){setResult(`FAIL: ${String(error)}`);}finally{setBusy(false);}
  };
  const preview=mounted?<CharacterPreview appearance={appearance(model)}/>:null;
- return <main style={{maxWidth:760,margin:'30px auto',padding:24}}><h1>Character preview lifecycle regression</h1><p>Real WebGL: Caelis → Star Witch → Stick → Whale Girl → Caelis, then unmount; repeated in StrictMode.</p><button disabled={busy} onClick={()=>void run()}>Run regression</button><h2 role="status">{result}</h2><ol>{steps.map((step,i)=><li key={i}>{step}</li>)}</ol>{strict?<StrictMode>{preview}</StrictMode>:preview}</main>;
+ return <main style={{maxWidth:760,margin:'30px auto',padding:24}}><h1>Character preview lifecycle regression</h1><p>Real WebGL: Caelis → Star Witch → Sakura Tea → Stick → Whale Girl → Caelis, then unmount; repeated in StrictMode.</p><button disabled={busy} onClick={()=>void run()}>Run regression</button><h2 role="status">{result}</h2><ol>{steps.map((step,i)=><li key={i}>{step}</li>)}</ol>{strict?<StrictMode>{preview}</StrictMode>:preview}</main>;
 }
 createRoot(document.getElementById('root')!).render(<Regression/>);

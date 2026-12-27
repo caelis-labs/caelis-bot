@@ -8,7 +8,7 @@ import {transitionEpisodes,transitionTake} from './transitions';
 import {installTransport} from '../../../frontend/src/transport';
 import {characterProfile} from '../../../frontend/src/character/profile';
 import {CharacterMotion} from '../../../frontend/src/character/character-motion';
-import {characterSource,defaultCharacterKey,starWitchKey} from '../../../frontend/src/character/assets';
+import {characterSource,defaultCharacterKey,starWitchKey,sakuraTeaKey} from '../../../frontend/src/character/assets';
 import {loadCharacter} from '../../../frontend/src/character/load';
 
 const w=315,h=420,half=1.05,bottom=-2.8*44/240,top=bottom+2.8;
@@ -136,12 +136,12 @@ function singleTake(name,motion){
  };
 }
 
-export async function render(data,preview,{mode,sage,rings,transitions}){
+export async function render(data,preview,{mode,sage,tea,rings,transitions}){
  const episodes=transitions?transitionEpisodes:singleEpisodes;
  const sampleEvery=transitions?2:6;
  installTransport(async(_service,method)=>{if(method==='LaunchPlane')return false;throw Error('Unexpected call '+method);});
  const sleeves=mode==='sleeves',url=URL.createObjectURL(new Blob([data]));
- const source={...characterSource(sage?defaultCharacterKey:starWitchKey,''),url};
+ const source={...characterSource(sage?defaultCharacterKey:tea?sakuraTeaKey:starWitchKey,''),url};
  const renderer=new WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true});
  renderer.setClearColor(0,0);renderer.setSize(w,h);renderer.setPixelRatio(sleeves?1:1.6);
  const camera=new OrthographicCamera(-half,half,top,bottom,.1,20);
@@ -182,20 +182,28 @@ export async function render(data,preview,{mode,sage,rings,transitions}){
   const test=sleeves?sleeveTest(root,renderer,scene,camera,rings):undefined;
   const frames=Math.round(duration*30),peakFrame=Math.round(peak*30);
   const box=new Box3(),episode=new Box3(),series=samples[name]=[];
-  let skin;root.traverse(o=>{if(o.isSkinnedMesh)skin=o.skeleton;});
+  let skin,cheek;
+  root.traverse(o=>{
+   if(o.isSkinnedMesh)skin=o.skeleton;
+   if(o.material?.name==='Peach blush gradient')cheek=o;
+  });
+  if(tea)samples.views??=['view3QLeft','view3QRight','viewSideLeft','viewSideRight'];
   samples.bones??=skin.bones.map(b=>b.name);
   if(skin.bones.length!==61)throw Error('Unexpected skeleton');
   for(let i=1;i<=frames;i++){
    advance(i);
    motion.view();
    if(test){
-    if(i%sampleEvery===1||i===peakFrame||i===frames)test.sample(i);
+    if(tea||i%sampleEvery===1||i===peakFrame||i===frames)test.sample(i);
     continue;
    }
    if(!preview||i%3===1||i===peakFrame||i===frames){
     root.updateMatrixWorld(true);skin.update();box.setFromObject(root,true);
     episode.union(box);
-    series.push([i,Array.from(skin.boneMatrices.subarray(0,skin.bones.length*16),x=>Math.round(x*1e7)/1e7)]);
+    const sample=[i,Array.from(skin.boneMatrices.subarray(0,skin.bones.length*16),x=>Math.round(x*1e7)/1e7)];
+    // The tea cuff comes closest to the jaw during a head turn.
+    if(tea)sample.push(samples.views.map(key=>cheek.morphTargetInfluences[cheek.morphTargetDictionary[key]]));
+    series.push(sample);
    }
    if(i===peakFrame){
     renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);

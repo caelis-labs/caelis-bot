@@ -8,21 +8,22 @@ import {CharacterMotion} from '../frontend/src/character/character-motion';
 import {AppearanceSettings} from '../frontend/src/AppearanceSettings';
 import {I18nProvider} from '../frontend/src/i18n';
 import {BotAvatar} from '../frontend/src/BotAvatar';
-import {defaultCharacterKey,starWitchKey,characterSource} from '../frontend/src/character/assets';
+import {defaultCharacterKey,starWitchKey,sakuraTeaKey,characterSource} from '../frontend/src/character/assets';
 import {observeAppearance} from '../frontend/src/appearance';
 import '../frontend/src/application.css';
 
 const config=new URL(location.href).searchParams;
-const raw=key=>({key,model:key===starWitchKey?characterSource(key,'').url:'',selection:{character:key,avatar:'follow'},avatar:'',revision:1});
+const raw=key=>({key,model:key===defaultCharacterKey?'':characterSource(key,'').url,selection:{character:key,avatar:'follow'},avatar:'',revision:1});
 let choice=raw(config.get('key')||defaultCharacterKey);
-const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'鲸鱼娘':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
+const state=()=>({appearance:choice,characters:[defaultCharacterKey,starWitchKey,sakuraTeaKey,'builtin:whale-girl/maid'].map(id=>({id,name:id==='builtin:whale-girl/maid'?'鲸鱼娘':id,pack:'',group:''})),avatars:[],packs:[],notice:''});
 const info=window.info={masks:0,frames:0,changes:[],calls:[],depth:0,errors:0,active:'',presentation:'',snapshots:[],now:0,settled:0};
 const emit=window.send=(name,detail)=>window.dispatchEvent(new CustomEvent(name,{detail}));
 const choose=window.choose=(key,revision=choice.revision+1)=>{
  choice={...raw(key),revision};
  emit('appearance-changed',choice);
 };
-installTransport(async(service,method,args)=>{
+const optionsReady=new Promise(resolve=>{window.releaseOptions=resolve;});
+const bridge=async(service,method,args)=>{
  if(method==='SetPackedHitMask'){
   info.masks++;info.mask=args[0];return;
  }
@@ -30,8 +31,8 @@ installTransport(async(service,method,args)=>{
  switch(method){
   case 'LanguagePreferences':return {revision:1,locale:'zh-CN',preference:'zh-CN'};
   case 'Appearance':return choice;
-  case 'ContentState':return state();
-  case 'Placement':return {visible:true};
+  case 'ContentState':if(config.has('settings'))await optionsReady;return state();
+  case 'Placement':return {visible:true,scale:1};
   case 'CharacterActivity':return 'idle';
   case 'DesktopContext':return null;
   case 'SelectAppearance':
@@ -43,7 +44,11 @@ installTransport(async(service,method,args)=>{
   case 'LaunchPlane':return false;
   default:throw Error('Unexpected '+method);
  }
-});
+};
+// Installing the Web transport selects the static poster. The desktop
+// settings case exercises the native model preview and its GPU lifecycle.
+if(config.has('settings'))window.fixtureCall=(name,...args)=>bridge('desktop',name.split('.').at(-1),args);
+else installTransport(bridge);
 // Real-time samples use a late-night browser time zone. Deterministic
 // boundary cases drive civil and monotonic clocks separately.
 const measured=config.has('measured');
@@ -91,11 +96,15 @@ if(config.has('settings')){
    info.next=[...callbacks.values()].map(([when])=>when-info.now);
   };
  }
- const key=character=>character.root.userData.desktopPetSoftOutfit?.longBell?starWitchKey:defaultCharacterKey;
+ const key=character=>{
+  const garment=character.root.userData.desktopPetSoftOutfit;
+  if(garment?.skirt==='orchard')return sakuraTeaKey;
+  return garment?.longBell?starWitchKey:defaultCharacterKey;
+ };
  const load=GLTFLoader.prototype.loadAsync;
  GLTFLoader.prototype.loadAsync=async function(url,...args){
   try{return await load.call(this,url,...args);}
-  finally{if(url.endsWith('star-witch-v1.glb'))info.settled++;}
+  finally{if([starWitchKey,sakuraTeaKey].some(key=>url.endsWith(characterSource(key,'').url)))info.settled++;}
  };
  const oldUpdate=CharacterMotion.prototype.update;
  for(const method of ['attach','changeOutfit']){

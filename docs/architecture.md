@@ -1220,7 +1220,7 @@ and GPU disposal; chat portraits use finished sprite atlases. Character contract
 provenance live in [content packs](content-packs.md), independently of conversation/task
 identity. The shared pet passes activity, touch, gestures and pointer context to the
 selected presentation. Each model owns its mixer and pose layers. Changing
-characters releases the existing props and animation state. The two bundled
+characters releases the existing props and animation state. The bundled
 Caelis outfits share a verified skeleton and a fitted pose. After decoding
 both fabric maps and checking bind matrices, the renderer swaps only clothing
 and accessories. The running mixer, body, facial weights and any prop receipt

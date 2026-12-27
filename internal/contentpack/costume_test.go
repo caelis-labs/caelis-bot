@@ -11,6 +11,7 @@ func TestCaelisCostumePreference(t *testing.T) {
 	const (
 		sage  = "builtin:caelis"
 		witch = "builtin:caelis/star-witch"
+		tea   = "builtin:caelis/sakura-tea"
 		auto  = "builtin:caelis/local-time"
 	)
 	root := t.TempDir()
@@ -30,7 +31,7 @@ func TestCaelisCostumePreference(t *testing.T) {
 	if slices.ContainsFunc(state.Characters, func(c Choice) bool { return c.ID == auto }) {
 		t.Fatalf("local-time choice must be removed: %+v", state.Characters)
 	}
-	for _, id := range []string{witch, sage, "builtin:whale-girl/maid"} {
+	for _, id := range []string{witch, tea, sage, "builtin:whale-girl/maid"} {
 		if !slices.ContainsFunc(state.Characters, func(c Choice) bool { return c.ID == id }) {
 			t.Fatalf("missing choice %s", id)
 		}
@@ -44,6 +45,9 @@ func TestCaelisCostumePreference(t *testing.T) {
 			t.Fatalf("restore %s: %+v", id, got)
 		}
 		if id == sage && (got.Model != "" || got.Avatar != "") {
+			t.Fatal(got)
+		}
+		if id == tea && (got.Model != "/models/caelis-sakura-tea-v1.glb" || got.Avatar != "") {
 			t.Fatal(got)
 		}
 		if id == witch && (got.Model != "/models/caelis-star-witch-v1.glb" || got.Avatar != "") {

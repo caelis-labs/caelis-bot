@@ -39,3 +39,11 @@ studies and authoring scripts are in `art/caelis/star-witch`. The concept studie
 are separate from the runtime meshes and textures. The `caelis-star-witch-v1`
 portraits use the eight-clip format above and were rendered directly from the
 corresponding GLB. The same lineage and license limitations apply.
+
+Sakura Tea v1 follows the second outfit in the same user-provided sheet.
+The left-side barrette and sash, lace, fruit print, shoes and back fastenings
+were built on the shipped Caelis body. The Blender source, original vector
+prints, scripts and generated design studies are in `art/caelis/sakura-tea`.
+The studies serve as references only. The `caelis-sakura-tea-v1` portrait
+atlases and poster are rendered from its GLB. The same lineage and license
+limitations apply.

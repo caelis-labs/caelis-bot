@@ -7,6 +7,7 @@ export type CharacterSource = {url:string;presentation:Presentation;bundled:bool
 const publicURL = (path:string) => '/' + path.replace(/^frontend\/public\//, '');
 export const defaultCharacterKey = `builtin:${pack.defaultCharacter}`;
 export const starWitchKey = 'builtin:caelis/star-witch';
+export const sakuraTeaKey = 'builtin:caelis/sakura-tea';
 export const fallbackCharacter:CharacterSource = {
  url:publicURL(pack.fallbackModel),presentation:{idle:[]},bundled:true,
 };

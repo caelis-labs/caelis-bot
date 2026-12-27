@@ -3,7 +3,10 @@ import {readFileSync,writeFileSync,mkdirSync} from 'node:fs';
 import assert from 'node:assert/strict';
 // Isolated browser checks with actual GLBs, the web CSP and an in-memory bridge.
 const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-const [mode,dest,engine='chrome']=process.argv.slice(2);
+const [mode,dest,engine='chrome',variant='star-witch']=process.argv.slice(2);
+assert.ok(['star-witch','sakura-tea'].includes(variant));
+const modelFile='caelis-'+variant+'-v1.glb';
+const title=variant==='sakura-tea'?'樱粉茶会':'星空小魔女';
 const measured=mode==='realtime'||mode==='realtime-quiet';
 const deterministic=['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles','masks','masks-quiet'];
 const travel=mode==='travel'&&engine==='chrome';
@@ -21,7 +24,7 @@ const zone=delta===0?'UTC':delta<=12?'Etc/GMT-'+delta:'Etc/GMT+'+(24-delta);
 const page=await browser.newPage({viewport:mode==='settings'?{width:660,height:808}:{width:180,height:240},deviceScaleFactor:2,timezoneId:travel?undefined:measured?zone:'Asia/Shanghai',reducedMotion:mode.endsWith('quiet')?'reduce':'no-preference'});
 const csp='default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsafe-inline\'; img-src \'self\' http: https: data: blob:; font-src \'self\'; connect-src \'self\'; frame-ancestors \'none\'; object-src \'none\'; base-uri \'self\'';
 const errors=[],events=[],requests=[];
-const day='builtin:caelis',night=day+'/star-witch';
+const day='builtin:caelis',night=day+'/'+variant;
 const choose=(key,revision)=>page.evaluate(([key,r])=>window.choose(key,r),[key,revision]);
 const forward=(ms,count=1)=>page.evaluate(([ms,count])=>window.step(ms,count),[ms,count]);
 const wall=(hour,minute=0,event='focus')=>page.evaluate(args=>window.wall(...args),[hour,minute,event]);
@@ -47,7 +50,7 @@ async function shot(name){
 }
 const hold=Promise.withResolvers();
 let delay=false,fail=false,corrupt=false;
-const latest=()=>requests.filter(r=>r.endsWith('star-witch-v1.glb')).length;
+const latest=()=>requests.filter(r=>r.endsWith(modelFile)).length;
 const eventLog=[];
 page.on('console',m=>{if(['error','warning'].includes(m.type())&&!m.text().includes('ReadPixels')){console.log(m.type(),m.text().slice(0,160));eventLog.push(m.text().slice(0,160));}});
 page.on('pageerror',err=>{errors.push(err.message);console.log('error',err.message.slice(0,150));});
@@ -57,11 +60,12 @@ await page.route('**/*',async route=>{
  if(url.protocol==='blob:')return route.continue();
  requests.push(path);
  if(path==='/')return route.fulfill({headers:{'Content-Security-Policy':csp},contentType:'text/html',body:'<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><link rel="stylesheet" href="/styles.css"></head><body style="background:transparent;margin:0"><div id="settings" class="settings-window" style="display:'+(mode==='settings'?'block':'none')+';width:660px;height:808px;background:var(--caelis-content);padding:24px 32px"><\/div><canvas width="180" height="240" style="width:180px;height:240px;display:'+(mode==='settings'?'none':'block')+'" id="pet"></canvas><script src="/script.js"></script></body></html>'});
+ if(path==='/wails/runtime.js'&&mode==='settings')return route.fulfill({body:'export const Call={ByName:window.fixtureCall};',contentType:'application/javascript'});
  if(path==='/script.js')return route.fulfill({body:script,contentType:'application/javascript; charset=utf-8'});
  if(path==='/styles.css')return route.fulfill({body:css,contentType:'text/css'});
  if(!/^\/(?:models|portraits|icons)\/[a-z0-9._/-]+$/.test(path)||path.includes('..'))return route.abort();
  const body=readFileSync('frontend/public'+path);
- if(path.endsWith('star-witch-v1.glb')){
+ if(path.endsWith(modelFile)){
   if(delay)await hold.promise;
   if(fail)return route.fulfill({status:503,body:'fixture'});
   if(corrupt){
@@ -72,7 +76,7 @@ await page.route('**/*',async route=>{
  return route.fulfill({body,contentType:path.endsWith('glb')?'model/gltf-binary':path.endsWith('png')?'image/png':'image/webp'});
 });
 try{
- const starting=['quiet','rest','masks','masks-quiet','cold'].includes(mode)?night:day;
+ const starting=measured||['quiet','rest','masks','masks-quiet','cold'].includes(mode)?night:day;
  const session=travel?await page.context().newCDPSession(page):null;
  if(session)await session.send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Shanghai'});
  if(mode==='cold')fail=true;
@@ -119,33 +123,37 @@ try{
  }else if(mode==='settings'){
   const label=page.locator('#appearance-character');
   const selected=label.locator('.settings-select-value > .settings-select-option-copy');
-  const select=async pattern=>{
+  const select=async name=>{
    await label.click();
-   await page.getByRole('menuitemradio',{name:pattern}).click({timeout:4000});
+   await page.getByRole('menuitemradio',{name,exact:true}).click({timeout:4000});
    await page.locator('.character-preview figcaption').waitFor({state:'hidden'});
   };
   await label.waitFor();
+  assert.ok(await label.isDisabled());
+  assert.equal((await selected.textContent()).trim(),'鼠尾草裙','Use a short name while loading the wardrobe');
+  await page.evaluate(()=>window.releaseOptions());
+  await page.locator('#appearance-character:enabled').waitFor();
   assert.equal((await selected.textContent()).trim(),'鼠尾草裙');
   await label.click();
   const options=await page.getByRole('menuitemradio').allTextContents();
-  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','鲸鱼娘']);
+  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','樱粉茶会','鲸鱼娘']);
   await page.keyboard.press('Escape');
   const canvas=page.locator('.character-preview canvas');
   await canvas.waitFor();
   const original=await canvas.elementHandle();
-  const loading=page.waitForRequest('**/caelis-star-witch-v1.glb');
+  const loading=page.waitForRequest('**/'+modelFile);
   delay=true;
-  const switched=select(/^星空小魔女$/);
+  const switched=select(title);
   await loading;
   assert.ok(await original.evaluate(el=>el.isConnected),'Retain the last complete preview');
   delay=false;hold.resolve();await switched;
   assert.equal(await original.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
-  assert.equal((await selected.textContent()).trim(),'星空小魔女');
-  await page.locator('.portrait-avatar img[src*="witch"]').waitFor();
+  assert.equal((await selected.textContent()).trim(),title);
+  await page.locator('.portrait-avatar img[src*="'+variant+'"]').waitFor();
   await shot('settings-night');
   await page.evaluate(()=>{window.loseReply=true;});
-  await select(/^鼠尾草裙$/);
+  await select('鼠尾草裙');
   await selected.filter({hasText:/^鼠尾草裙$/}).waitFor({timeout:4000});
   assert.equal(await page.locator('.operation-error').count(),0);
   assert.equal(await page.getByText(/日夜自动换装|晚上 8 点|Caelis ·/).count(),0);
@@ -154,14 +162,14 @@ try{
   await page.locator('.portrait-avatar img[src*="sage"]').waitFor();
   assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,2);
   const sage=await canvas.elementHandle(),baseline=latest();
-  fail=true;await label.click();await page.getByRole('menuitemradio',{name:/^星空小魔女$/}).click();
+  fail=true;await label.click();await page.getByRole('menuitemradio',{name:title,exact:true}).click();
   await page.getByText(/仍显示上一次的预览/).waitFor({timeout:12000});
   assert.equal(latest()-baseline,3);
   assert.ok(await sage.evaluate(el=>el.isConnected&&el.clientHeight>0));
   assert.equal(await canvas.count(),1);
   await shot('settings-unavailable');
   fail=false;
-  await select(/^鼠尾草裙$/);await select(/^星空小魔女$/);
+  await select('鼠尾草裙');await select(title);
   assert.equal(await sage.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
   assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,5);
@@ -221,11 +229,11 @@ try{
    assert.equal(requests.filter(x=>x.endsWith('plane.glb')).length,1);
   }else if(mode==='stale'){
    delay=true;
-   const load=page.waitForRequest('**/caelis-star-witch-v1.glb');
+   const load=page.waitForRequest('**/'+modelFile);
    await choose(night);await load;await forward(40,3);await shot('delayed');
    assert.equal((await stats('held')).active,day);
    await choose(day);delay=false;
-   const done=page.waitForEvent('requestfinished',r=>r.url().endsWith('witch-v1.glb'));
+   const done=page.waitForEvent('requestfinished',r=>r.url().endsWith(modelFile));
    hold.resolve();await done;
    await until(()=>window.info.settled===1);
    await forward(40,7);

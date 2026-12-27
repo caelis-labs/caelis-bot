@@ -26,7 +26,7 @@ export function fitSageSleeves(root:Object3D){
  });
 }
 
-// Both bundled Caelis GLBs share one verified body. A costume owns only
+// Bundled Caelis GLBs share one verified body. A costume owns only
 // these two top-level layers, with no expression or camera morphs.
 function wardrobe(root:Object3D){
  const hair=root.getObjectByName('Caelis_hair');

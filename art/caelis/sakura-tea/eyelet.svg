@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="64" viewBox="0 0 128 64">
+  <title>Sakura Tea · eyelet embroidery, one scallop</title>
+  <path fill="#fff6e4" d="M0 0H128V64H0Z"/>
+  <g fill="#c98a7a">
+    <ellipse cx="64" cy="17" rx="4" ry="7"/><ellipse cx="64" cy="37" rx="4" ry="7"/>
+    <ellipse cx="53" cy="27" rx="7" ry="4"/><ellipse cx="75" cy="27" rx="7" ry="4"/>
+    <circle cx="21" cy="27" r="4"/><circle cx="107" cy="27" r="4"/>
+  </g>
+  <path stroke="#e4bba0" stroke-width="3" d="M0 54H128M0 4H128"/>
+</svg>

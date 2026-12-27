@@ -6,19 +6,22 @@ import {build} from 'vite';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const [mode,output,...options]=process.argv.slice(2);
 if(!['plates','portraits','motion','sleeves'].includes(mode)||!output)
- throw Error('Usage: render.mjs <plates|portraits|motion|sleeves> <out> [--preview] [--sage] [--transitions] [--cuff-control]');
+ throw Error('Usage: render.mjs <plates|portraits|motion|sleeves> <out> [--preview] [--sage|--sakura-tea] [--transitions] [--cuff-control]');
 const file=mode==='sleeves'?'motion':mode;
+const tea=options.includes('--sakura-tea');
+const folder=tea&&file==='plates'?'sakura-tea':'star-witch';
 const bundle=await build({configFile:false,publicDir:false,logLevel:'error',build:{
- write:false,lib:{entry:'art/caelis/star-witch/'+file+'.js',name:'Proof',formats:['iife']},
+ write:false,lib:{entry:'art/caelis/'+folder+'/'+file+'.js',name:'Proof',formats:['iife']},
 }});
 const sage=options.includes('--sage'),preview=options.includes('--preview');
+if(sage&&tea)throw Error('Select only one costume');
 if(sage&&mode!=='motion'&&mode!=='sleeves')throw Error('Sage is the motion reference');
 const transitions=options.includes('--transitions');
 if(transitions&&file!=='motion')throw Error('Transitions apply to motion and sleeve tests only');
 const capped=options.includes('--cuff-control');
 if(capped&&(!sage||mode!=='sleeves'))throw Error('The control applies only to the original open sleeves');
 const rings=capped?JSON.parse(readFileSync(join(output,'cuff-rims.json'),'utf8')):undefined;
-const glb=readFileSync('frontend/public/models/'+(sage?'caelis-garden-outfit-v3':'caelis-star-witch-v1')+'.glb');
+const glb=readFileSync('frontend/public/models/'+(sage?'caelis-garden-outfit-v3':tea?'caelis-sakura-tea-v1':'caelis-star-witch-v1')+'.glb');
 const plane=readFileSync('frontend/public/models/xiaoai-paper-plane.glb');
 mkdirSync(output,{recursive:true});
 const browser=await chromium.launch({headless:true,channel:process.env.CHROME_CHANNEL});
@@ -44,7 +47,7 @@ try{
  await page.addScriptTag({content:bundle[0].output.find(file=>file.isEntry).code});
  const result=await page.evaluate(([bytes,preview,review])=>
   Proof.render(Uint8Array.fromBase64(bytes).buffer,preview,review),
- [glb.toString('base64'),preview,{mode,sage,rings,transitions}]);
+ [glb.toString('base64'),preview,{mode,sage,tea,rings,transitions}]);
  if(mode==='portraits'){
   console.log('Minimum margin inside circular crop in 128px frame',result);
   if(Math.min(...Object.values(result))<1)throw Error('Accessory too near portrait edge');

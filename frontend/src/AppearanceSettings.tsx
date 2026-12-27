@@ -4,7 +4,7 @@ import {recoverRead} from './read-recovery';
 import { acceptDisplay, useDisplay, type DisplayState } from './theme/display';
 import { SettingsSelect } from './SettingsSelect';
 import { useEffectEvent, useEffect, useRef, useState } from 'react';
-import { defaultCharacterKey, starWitchKey } from './character/assets';
+import { defaultCharacterKey, starWitchKey, sakuraTeaKey } from './character/assets';
 import { desktop } from './desktop';
 import { acceptAppearance, useAppearance, type ContentState, type Selection } from './appearance';
 import { SettingGroup, SettingRow } from './SettingsUI';
@@ -19,6 +19,7 @@ export function AppearanceSettings(){
   switch(id){
    case defaultCharacterKey:return t('settings.caelisSage');
    case starWitchKey:return t('settings.caelisStarWitch');
+   case sakuraTeaKey:return t('settings.caelisSakuraTea');
    default:return name;
   }
  };
@@ -48,7 +49,7 @@ export function AppearanceSettings(){
  return <section className="appearance-settings"><h1>{t('settings.appearance')}</h1>
   {state&&<CharacterPreview appearance={appearance}/>}
   <SettingGroup title={t('settings.appearanceFigure')}>
-   <SettingRow label={t('settings.characterAndCostume')} htmlFor="appearance-character"><SettingsSelect id="appearance-character" disabled={!state||busy} value={state?.appearance.selection.character??defaultCharacterKey} onChange={e=>select({character:e.target.value})}>{state?.characters.map(c=><option key={c.id} value={c.id}>{outfitName(c.id,c.name)}{c.pack?` — ${c.group}`:''}</option>)}</SettingsSelect></SettingRow>
+   <SettingRow label={t('settings.characterAndCostume')} htmlFor="appearance-character"><SettingsSelect id="appearance-character" disabled={!state||busy} value={state?.appearance.selection.character??''} placeholder={outfitName(appearance.selection.character,t('common.loading'))} onChange={e=>select({character:e.target.value})}>{state?.characters.map(c=><option key={c.id} value={c.id}>{outfitName(c.id,c.name)}{c.pack?` — ${c.group}`:''}</option>)}</SettingsSelect></SettingRow>
   {!isWebSurface()&&<PetSizeSettings/>}</SettingGroup>
   <SettingGroup title={t('settings.interfaceAppearance')}>
    <SettingRow label={t('settings.colorMode')}><div className="runtime-segments" role="group" aria-label={t('settings.colorMode')}>{(['system','light','dark'] as const).map(mode=><button key={mode} disabled={busy||!display.revision} aria-pressed={display.mode===mode} onClick={()=>void setMode(mode)}>{t(mode==='system'?'settings.system':mode==='light'?'settings.lightMode':'settings.darkMode')}</button>)}</div></SettingRow>

@@ -7,7 +7,6 @@ import {ease, envelope, facialTargets, neutralFace} from '../../../frontend/src/
 
 const size=128, frames=120, columns=12;
 const clips=['companion','think','scan','focus','waiting','listen','delight','dreaming'];
-const centerX=.062,centerY=1.585,radius=.75;
 
 function expression(name,p){
  const fade=envelope(p,0,1,.19),beat=Math.sin(2*Math.PI*p),look=Math.sin(4*Math.PI*p);
@@ -37,7 +36,8 @@ function expression(name,p){
  return {weights,turn};
 }
 
-export async function render(buffer,preview=false){
+export async function render(buffer,preview=false,{tea}={}){
+ const [centerX,centerY,radius]=tea?[.009,1.492,.644]:[.062,1.585,.75];
  const {scene:root}=await new GLTFLoader().parseAsync(buffer,'');
  pruneEmptyViewTargets(root);
  const views=new ViewCorrectives(root),scene=new Scene();
@@ -52,6 +52,14 @@ export async function render(buffer,preview=false){
  root.getObjectByName('Caelis_accessories').traverse(m=>{if(m.isMesh)pins.push(m);});
  root.traverse(m=>{if(m.isMesh&&m.morphTargetDictionary)morphs.push(m);});
  if(!pins.length||!views.available||!morphs.length)throw Error('Missing Caelis portrait components');
+ // Keep the hair curl inside the tea portrait too, including head rolls.
+ const hair=root.getObjectByName('Caelis_hair');
+ const curl=[];
+ if(tea){
+  const p=hair.geometry.attributes.position;
+  for(let i=0;i<p.count;i++)if(p.getY(i)>1.97)curl.push(i);
+  if(!curl.length)throw Error('Missing hair curl');
+ }
  const sheet=document.createElement('canvas'),poster=document.createElement('canvas');
  sheet.width=size*columns;sheet.height=size*frames/columns;
  poster.width=poster.height=size;
@@ -76,6 +84,10 @@ export async function render(buffer,preview=false){
      mesh.getVertexPosition(j,vertex).applyMatrix4(mesh.matrixWorld);
      maxRadius=Math.max(maxRadius,Math.hypot(vertex.x-centerX,vertex.y-centerY));
     }
+   }
+   for(const j of curl){
+    hair.getVertexPosition(j,vertex).applyMatrix4(hair.matrixWorld);
+    maxRadius=Math.max(maxRadius,Math.hypot(vertex.x-centerX,vertex.y-centerY));
    }
    if(preview&&i!==0&&i!==60)continue;
    renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);

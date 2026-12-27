@@ -8,7 +8,7 @@ import {parseGLB} from './parse-glb.mjs';
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
 after(()=>server.close());
 const load=name=>server.ssrLoadModule('/src/character/'+name+'.ts');
-const {characterSource,defaultCharacterKey:sage,starWitchKey:witch}=await load('assets');
+const {characterSource,defaultCharacterKey:sage,starWitchKey:witch,sakuraTeaKey:tea}=await load('assets');
 const {lateNight}=await load('local-time');
 const {exchangeCostume,fitSageSleeves}=await load('costume');
 const {NightRest}=await load('night-rest');
@@ -53,7 +53,7 @@ test('visible quiet time gates drowsiness, waking resets it, reduced motion goes
 });
 
 test('the raised-arm fit affects only the original cotton underarms and never accumulates',async()=>{
- for(const key of [sage,witch]){
+ for(const key of [sage,witch,tea]){
   const actor=await model(key);
   try{
    const surfaces=[];
@@ -86,8 +86,8 @@ test('the raised-arm fit affects only the original cotton underarms and never ac
  }
 });
 
-test('the finished GLB keeps the face, hair, body, joints, morphs and original clips',async()=>{
- const a=await model(sage),b=await model(witch);
+for(const outfit of [witch,tea])test(outfit+' keeps the face, hair, body, joints, morphs and original clips',async()=>{
+ const a=await model(sage),b=await model(outfit);
  try{
   const meshes=(root,part)=>{
    const result=[];
@@ -103,7 +103,8 @@ test('the finished GLB keeps the face, hair, body, joints, morphs and original c
     assert.equal(one.skeleton.bones.length,61);
     assert.deepEqual(one.skeleton.bones.map(b=>b.name),two.skeleton.bones.map(b=>b.name));
     assert.deepEqual(one.skeleton.boneInverses,two.skeleton.boneInverses);
-    for(const key of ['position','normal','skinIndex','skinWeight']){
+    assert.ok(equalBuffer(one.geometry.index.array,two.geometry.index.array));
+    for(const key of Object.keys(one.geometry.attributes)){
      assert.ok(equalBuffer(one.geometry.attributes[key].array,two.geometry.attributes[key].array),part+' '+key);
     }
     assert.deepEqual(one.morphTargetDictionary,two.morphTargetDictionary);
@@ -116,7 +117,7 @@ test('the finished GLB keeps the face, hair, body, joints, morphs and original c
    return Buffer.from(a.buffer,a.byteOffset,a.byteLength).equals(Buffer.from(b.buffer,b.byteOffset,b.byteLength));
   }
   const original=await parseGLB('frontend/public'+characterSource(sage,'').url);
-  const dressed=await parseGLB('frontend/public'+characterSource(witch,'').url);
+  const dressed=await parseGLB('frontend/public'+characterSource(outfit,'').url);
   try{
    assert.equal(dressed.animations.length,5);
    for(const clip of original.animations){
@@ -131,7 +132,7 @@ test('the finished GLB keeps the face, hair, body, joints, morphs and original c
    }
    const fabric=Array.from(dressed.parser.associations.keys()).find(m=>m.map);
    fabric.map=null;
-   assert.throws(()=>prepareCharacter(dressed,characterSource(witch,'')),/Missing character fabric/);
+   assert.throws(()=>prepareCharacter(dressed,characterSource(outfit,'')),/Missing character fabric/);
   }finally{releaseModel(original.scene);releaseModel(dressed.scene);}
  }finally{a.dispose();b.dispose();}
 });
@@ -253,6 +254,8 @@ test('outfits continue the live clip, face, gesture, gaze and stride at the same
     assert.deepEqual(pose(),before,state);
    };
    assertLayers(a,b);
+   const sakura=await model(tea);
+   try{assertLayers(a,sakura);}finally{sakura.dispose();}
    if(depth===1)assert.ok(face(a.root,'blinkLeft')>.99,state);
    const day=await model(sage);
    try{assertLayers(a,day);}finally{day.dispose();}
@@ -277,6 +280,8 @@ test('switching outfits preserves an in-flight prop request and its original rec
   assert.equal(calls.length,1);
   const [request]=calls;assert.equal(request[0],'LaunchPlane');
   motion.changeOutfit(b);
+  const sakura=await model(tea);
+  try{motion.changeOutfit(sakura);}finally{sakura.dispose();}
   assert.equal(scene.children.length,1);assert.equal(scene.children[0],plane);
   launch.resolve(true);
   await new Promise(resolve=>setImmediate(resolve));
