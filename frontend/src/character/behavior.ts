@@ -151,19 +151,27 @@ export class PoseLayer {
   // A performance owns the whole posture. Props and one-shot clips keep their
   // own ownership, and direct interaction fades the standing pose away.
   const nearEnabled=b!=='dreaming'&&!oneShot&&b!=='plane_care'&&b!=='plane_play'&&(b!=='stretch'||bell);
-  const present=!quiet&&nearEnabled&&b!=='stretch'&&!!performance?.gesture;
+  // A work cue exists for a full second before the hand starts moving.
+  // Keep the outgoing wave or invitation while its spring is releasing.
+  const present=!quiet&&nearEnabled&&b!=='stretch'&&!!performance?.gesture&&performance.amount>0;
   if(present)this.lastPerformance=performance;
-  const blend=this.gestureBlend.step(present?performance!.amount:0,dt,.36);
+  const blend=this.gestureBlend.step(present?performance.amount:0,dt,.36);
   const anatomical=this.root.userData.desktopPetArmMotion?.version===1;
-  if(anatomical&&(nearEnabled||oneShot)&&this.lastPerformance&&blend>.00001){
-   const score=gestureScore({...this.lastPerformance,amount:blend});
-   groundedPose(this.root,score.shift,score.drop,score.roll,score.pitch);
-   this.rotate('chest',...score.chest);this.rotate('head',...score.head);
-   tilt+=score.head[2]+score.chest[2];
-   this.rotate('hair.back',-score.pitch*.35,0,-score.roll*.3);
-  }else if(anatomical&&nearEnabled&&Math.abs(lean)>.00001){
-   groundedPose(this.root,-lean*.32,Math.abs(lean)*.12,-lean*.4,0);
-   this.rotate('head',0,0,-lean*.9);
+  if(anatomical){
+   const score=this.lastPerformance&&blend>.00001?gestureScore({...this.lastPerformance,amount:blend}):undefined;
+   // Share one planted stance. The idle weight shift recedes as a hand
+   // takes the lead, then returns without switching the whole torso.
+   const sway=lean*(1-blend);
+   if(score||Math.abs(sway)>.00001){
+    groundedPose(this.root,(score?.shift??0)-sway*.32,(score?.drop??0)+Math.abs(sway)*.12,
+     (score?.roll??0)-sway*.4,score?.pitch??0);
+    this.rotate('head',0,0,-sway*.9);
+   }
+   if(score){
+    this.rotate('chest',...score.chest);this.rotate('head',...score.head);
+    tilt+=score.head[2]+score.chest[2];
+    this.rotate('hair.back',-score.pitch*.35,0,-score.roll*.3);
+   }
   }
   if(bell){
    // Let gravity keep the ends of the long locks out of the widened skirt.

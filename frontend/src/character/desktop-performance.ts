@@ -27,8 +27,11 @@ export class DesktopPerformance {
  private anchor:HeldPlaneAnchor|undefined;
  private flight:ActiveFlight|undefined;
  private release=new Vector3();
+ private joints:Object3D[]=[];
+ private sampledBase:(()=>void)|undefined;
 
  constructor(root:Object3D,private scene:Scene,private camera:OrthographicCamera,private plane?:Group){
+  root.traverse(node=>{if(node===root||node.type==='Bone')this.joints.push(node);});
   this.pose=new PoseLayer(root);this.face=new FacialAnimation(root);
   this.views=new ViewCorrectives(root);this.running=new DragRunPose(root);
   if(plane){
@@ -67,14 +70,31 @@ export class DesktopPerformance {
    if(flight.interrupted)this.finish(flight.id);
   }).catch(clear);
  }
- restore(){
-  const running=this.running.restore();
-  this.pose.restore();
-  return running;
+ private poseSnapshot(){
+  const pose=this.joints.map(node=>({
+   node,position:node.position.clone(),rotation:node.quaternion.clone(),scale:node.scale.clone(),
+  }));
+  return ()=>{
+   for(const {node,position,rotation,scale} of pose){
+    node.position.copy(position);node.quaternion.copy(rotation);node.scale.copy(scale);
+   }
+  };
  }
- resumeStride(){this.running.resume();}
+ restore(){
+  if(this.sampledBase){this.sampledBase();this.sampledBase=undefined;}
+  this.running.restore();this.pose.restore();
+ }
+ // A forced mixer restart must cancel feedback immediately. Until the
+ // next tick can compose the whole rig, event redraws still need the
+ // last complete frame, including the fingers and any partial stride.
+ resample(change:()=>void){
+  const redraw=this.poseSnapshot();
+  this.restore();change();this.pose.capture();
+  this.sampledBase=this.poseSnapshot();
+  redraw();
+ }
  capture(restArms=false){this.pose.capture();if(restArms)this.pose.settle();}
- resetPose(){this.running.rest();this.pose.rest();}
+ resetPose(){this.restore();this.running.rest();this.pose.rest();}
  settle(){
   this.interrupt();this.capture(true);
   this.face.rest();this.performance.reset();this.director.reset();
