@@ -232,7 +232,6 @@ function seedMotion(t){
 
 test('outfits continue the live clip, face, gesture, gaze and stride at the same phase',async t=>{
  const {calls}=propFixture(t);
- // Keep the spontaneous blink outside the explicit wake observation.
  seedMotion(t);
  for(const state of ['idle','working','waiting','wave','drag','sleep','feedback','quiet','drowsy','dreaming']){
   const a=await model(sage),b=await model(witch),motion=await CharacterMotion.load(a);
@@ -240,6 +239,9 @@ test('outfits continue the live clip, face, gesture, gaze and stride at the same
    const scene=new Scene();
    motion.attach(scene,new OrthographicCamera());
    assert.equal(scene.children.length,1);
+   // Mesh UUIDs also consume Math.random. Schedule the spontaneous blink
+   // on the face itself, after the 63 sleep and 30 wake samples (3.1 s).
+   t.mock.method(motion.rig.face,'random',()=>.8);
    motion.rest(state==='quiet');
    const activity=['working','waiting','dreaming'].includes(state)?state:'idle';
    motion.setActivity(activity,true);
@@ -277,7 +279,7 @@ test('outfits continue the live clip, face, gesture, gaze and stride at the same
    try{assertLayers(a,day);}finally{day.dispose();}
    if(state==='quiet')motion.rest(true);
    for(let i=0;i<30;i++)motion.update(1/30,4000+i*1000/30,activity,context,0);
-   if(depth)assert.ok(face(a.root,'blinkLeft')<.1,'natural wake');
+   if(depth)assert.ok(face(a.root,'blinkLeft')<.1,`natural wake from ${state}`);
   }finally{motion.dispose();a.dispose();b.dispose();}
  }
  assert.deepEqual(calls,[]);
