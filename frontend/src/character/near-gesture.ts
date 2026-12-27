@@ -95,8 +95,8 @@ export class NearGesturePose {
    else this.solve(arm,target,pole,influence);
    // Near a straight-arm configuration, a small pole change can otherwise
    // produce a fast elbow swivel. Limit joint angular travel, not bone length.
-   // Running and authored clips retain their own timing and ownership.
-   if(anatomical&&enabled&&!run&&dt>0&&arm.previousUpper&&arm.previousLower){
+   // Keep the same limit as the lifted hand yields to a baked clip.
+   if(anatomical&&!run&&dt>0&&arm.previousUpper&&arm.previousLower){
     arm.upper.quaternion.copy(arm.previousUpper.rotateTowards(arm.upper.quaternion,4*dt));
     arm.lower.quaternion.copy(arm.previousLower.rotateTowards(arm.lower.quaternion,5*dt));
     this.root.updateMatrixWorld(true);

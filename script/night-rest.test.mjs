@@ -2,7 +2,7 @@ import {after,test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'vite';
 import {readFileSync} from 'node:fs';
-import {OrthographicCamera,Scene} from 'three';
+import {OrthographicCamera,Scene,Vector3} from 'three';
 import {parseGLB} from './parse-glb.mjs';
 
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
@@ -285,4 +285,43 @@ test('switching outfits preserves an in-flight prop request and its original rec
   assert.deepEqual(calls,[request,['FinishPlane',request[1],false]]);
  }finally{motion.dispose();a.dispose();b.dispose();}
  assert.equal(scene.children.length,0);assert.equal(calls.length,2);
+});
+
+test('a standing feedback crossfade keeps the drawn thinking pose until the next tick',async t=>{
+ propFixture(t);
+ t.mock.method(Math,'random',()=>.75);
+ for(const key of [sage,witch]){
+  const actor=await model(key),motion=await CharacterMotion.load(actor);
+  try{
+   const camera=new OrthographicCamera(-1.05,1.05,2.8*196/240,-2.8*44/240,.1,20);
+   camera.position.z=5;camera.updateMatrixWorld();
+   motion.attach(new Scene(),camera);motion.rest(false);motion.setActivity('working',true);
+   let frame=0,activity='working';
+   const tick=()=>{motion.update(1/30,++frame*1000/30,activity);motion.view();};
+   const point=name=>actor.root.getObjectByName(name).getWorldPosition(new Vector3());
+   const wrist=()=>point('handR').project(camera).multiply(new Vector3(90,120,0));
+   const axis=()=>actor.root.getObjectByName('handR').localToWorld(new Vector3(0,1,0)).sub(point('handR'));
+   const changed=action=>{
+    const before=['head','upper_armR','forearmR','handR'].map(point);
+    action();motion.view();
+    assert.deepEqual(['head','upper_armR','forearmR','handR'].map(point),before,'no bind pose flash between ticks');
+   };
+   while(frame<122)tick();
+   assert.ok(point('handR').y>1,'hand has reached cheek');
+   changed(()=>motion.setActivity(activity='idle',true));
+   while(frame<126)tick();
+   changed(()=>assert.equal(motion.react('celebrate'),true));
+   assert.equal(actor.player.feedback,'celebrate');
+   const initial=wrist();
+   let previous=initial,direction=axis();
+   for(let i=0;i<24;i++){
+    tick();
+    const current=wrist();
+    assert.ok(previous.distanceTo(current)<7,`wrist moved ${previous.distanceTo(current)} px on frame ${frame}`);
+    assert.ok(direction.angleTo(axis())<Math.PI/6,`palm snapped on frame ${frame}`);
+    previous=current;direction=axis();
+   }
+   assert.ok(initial.distanceTo(previous)>20,'the authored celebration takes over');
+  }finally{motion.dispose();actor.dispose();}
+ }
 });

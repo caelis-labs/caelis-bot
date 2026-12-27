@@ -141,7 +141,7 @@ export class PoseLayer {
   if(present)this.lastPerformance=performance;
   const blend=this.gestureBlend.step(present?performance!.amount:0,dt,.36);
   const anatomical=this.root.userData.desktopPetArmMotion?.version===1;
-  if(anatomical&&nearEnabled&&this.lastPerformance&&blend>.00001){
+  if(anatomical&&(nearEnabled||oneShot)&&this.lastPerformance&&blend>.00001){
    const score=gestureScore({...this.lastPerformance,amount:blend});
    groundedPose(this.root,score.shift,score.drop,score.roll,score.pitch);
    this.rotate('chest',...score.chest);this.rotate('head',...score.head);
