@@ -91,6 +91,7 @@ for suite in standard transitions; do
   node "$probe/render.mjs" boots "$run" "${flags[@]}"
 done
 node "$d/review.mjs" "$out" "$out/boards"
+node --test --test-name-pattern='working near a moving pointer|standing feedback' script/night-rest.test.mjs
 node script/asset-pack.mjs verify
 ```
 
@@ -99,6 +100,11 @@ node script/asset-pack.mjs verify
   the exported bone transforms to test mesh contacts. A bent elbow can
   touch the sleeve interior. Cuff facings and the folded socks join the
   skin deliberately.
+- In `wake-work` and `work-turn`, inspect the right fingertips and the
+  top of the cuff under the moving jaw. The shared test samples skinned
+  vertices with view morphs for each installed Caelis outfit. The relaxed
+  thinking hand follows the nod after wrist smoothing. No skeleton or
+  clip conversion is needed for another outfit on this rig.
 - Two separate visibility runs mark arm skin and skin below the sock
   binding (bind height 0.29). Each has a garment-hidden positive control
   per episode. Each tests six views on every frame, 44,730 projections
