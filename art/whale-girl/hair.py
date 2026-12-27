@@ -95,6 +95,8 @@ def sweep_back(surface, material):
                 # backward glance. Stagger them before sweeping the rings
                 # so their sections stay round through the turn.
                 if name in glance_lift:
+                    # Leave daylight between the wrist lace and the curl tips.
+                    x+=.029*fall**3
                     if sign>0:
                         z+=glance_lift[name]*fall
                         y-=.043*fall

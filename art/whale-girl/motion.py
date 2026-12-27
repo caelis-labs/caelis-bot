@@ -98,7 +98,11 @@ def expression(scene,name,length,keys):
         mesh=scene.objects[layer]
         def draw(frame):
             focus,joy,alert,blink,closed=keys[frame]
-            values=dict(Focus=focus,Joy=joy,Alert=alert,Blink=blink,MouthClose=closed)
+            # The first drowsy blink and the last wake-up blink stay
+            # neutral. Ease into the resting arc only on the long closure.
+            asleep=name=='dream' or (name=='nap' and 79<=frame<=349)
+            values=dict(Focus=focus,Joy=joy,Alert=alert,Blink=blink,
+                        Sleep=blink if asleep else 0,MouthClose=closed)
             for key in mesh.data.shape_keys.key_blocks:
                 if key.name in values:
                     key.value=values[key.name]

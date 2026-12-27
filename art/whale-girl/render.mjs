@@ -24,7 +24,7 @@ try{
  await page.addScriptTag({content:bundle[0].output.find(file=>file.isEntry).code});
  const images=await page.evaluate(()=>Plates.render());
  for(const [name,url] of Object.entries(images)){
-  if(!/^[a-z-]+$/.test(name))throw Error('Unexpected proof name');
+  if(!/^[a-z0-9-]+$/.test(name))throw Error('Unexpected proof name');
   writeFileSync(join(output,name+'.png'),Buffer.from(url.split(',')[1],'base64'));
  }
 }finally{await browser.close();}

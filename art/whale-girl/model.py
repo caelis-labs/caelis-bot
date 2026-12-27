@@ -392,7 +392,7 @@ paint_exposed_skin(figure,rig)
 from standing_bind import open_greeting_thumb
 open_greeting_thumb(rig)
 
-from acting import perform,fit_elbows
+from acting import perform,fit_elbows,support_wrists
 fit_elbows(figure)
 perform(scene,rig)
 from motion import add_motion
@@ -404,6 +404,7 @@ from atelier import finish
 finish(scene,linear)
 from meal import meal
 meal(scene,rig,surface,fabric)
+support_wrists(scene,rig)
 scene["pairedFaceActions"]=True
 scene.render.filepath="//preview.png"
 # Open on the standing figure with an orbit pivot inside the torso.

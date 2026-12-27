@@ -24,6 +24,8 @@ def shape_portrait(face, pieces):
                 ("Left",-.023,0),("Right",.023,0),("Up",0,.016),("Down",0,-.016))]
         if mouth:
             keys.append(obj.shape_key_add(name="MouthClose"))
+        else:
+            keys.append(obj.shape_key_add(name="Sleep"))
         targets=[(k,0,0) for k in keys]+gaze
         for i,(x,y,z) in enumerate(source):
             def depth(x,z):
@@ -36,8 +38,8 @@ def shape_portrait(face, pieces):
             arch=max(0,1-u*u)
             for key,dx,dz in targets:
                 style="Basis" if dx or dz else key.name
-                if style=="Blink":
-                    style="Basis" if mouth or brow else "Joy"
+                if style=="Blink" and (mouth or brow):
+                    style="Basis"
                 nx,nz,dy=x,z,offset
                 if dx or dz:
                     # Preserve the iris crop at both lids. The gradient, pupil and
@@ -67,17 +69,25 @@ def shape_portrait(face, pieces):
                             dy=-.00765 if name=="Smile opening" else -.00725
                             nz=1.211+.009*(x/.073)**2+(z-1.214)*.020
                 elif brow:
-                    nz+= {"Basis":-.010,"Focus":.012-.009*u+(.013 if x<0 else 0),"Joy":.012-.018*u,"Alert":-.037+.046*u}[style]
-                elif style=="Joy":
-                    # The closed lid forms an upward arc; withdraw the eye paint
-                    # just beneath it so no iris is exposed at either corner.
-                    nz=1.327+.038*arch-.008*u
+                    nz+= {"Basis":-.010,"Focus":.012-.009*u+(.013 if x<0 else 0),"Joy":.012-.018*u,"Sleep":-.018+.005*u,"Alert":-.037+.046*u}[style]
+                elif style in ("Blink","Sleep","Joy"):
+                    # The upper lid travels farther than the lower. Only a
+                    # smile lifts the middle of the stroke above its corners.
+                    if style=="Joy":
+                        nz=1.327+.038*arch-.008*u
+                    elif style=="Sleep":
+                        nz=1.323-.028*arch+.004*u
+                    else:
+                        nz=1.330-.018*arch+.002*u
                     if lash:
                         upper=lids(abs(x))[1]
-                        nz+=(z-upper)*.76
+                        nz+=(z-upper)*{"Joy":.76,"Blink":.67,"Sleep":.58}[style]
                     else:
-                        nz+=(z-1.345)*.025
-                        dy=.009
+                        # Close every layer onto the seam before it passes
+                        # beneath the cheek. Withdrawing too early clips
+                        # the lower iris while the lid is still half open.
+                        nz+=.003*arch
+                        dy=.001
                 elif style in ("Focus","Basis"):
                     if style=="Focus":
                         if not (lash or name.startswith(("Oval sclera","Outer canthus","Outer lower lid","Lid crease"))):
@@ -132,16 +142,36 @@ def shape_portrait(face, pieces):
 
 
 def assemble_portrait(scene):
+    # The final cheek fit bends the painted layers differently from the
+    # triangulated face. Seat closed eye paint just inside that surface.
+    from mathutils.bvhtree import BVHTree
+    face=scene.objects["Face / shallow cheeks and rounded jaw"].data
+    skin=BVHTree.FromPolygons([v.co for v in face.vertices],[p.vertices[:] for p in face.polygons])
     meshes=[]
     for layer in ("acting_ink","acting_iris"):
         pieces=[o for o in scene.objects if o.get("caelisLayer")==layer]
         bpy.ops.object.select_all(action="DESELECT")
         for obj in pieces:
             obj.select_set(True)
+            if layer=="acting_iris" or obj.name.startswith("Oval sclera"):
+                for pose in ("Blink","Joy","Sleep"):
+                    for p in obj.data.shape_keys.key_blocks[pose].data:
+                        hit=skin.ray_cast(Vector((p.co.x,-1,p.co.z)),Vector((0,1,0)))[0]
+                        p.co.y=hit.y+.001
         bpy.context.view_layer.objects.active=pieces[0]
         bpy.ops.object.join()
         joined=bpy.context.object
         joined.name=layer
+        # Blink remains the closure channel for pointer gaze. Store Sleep
+        # as only the extra settling motion, relative to that closed eye.
+        blocks=joined.data.shape_keys.key_blocks
+        # Append the correction after all existing morph indices.
+        joined.active_shape_key_index=blocks.find("Sleep")
+        if joined.active_shape_key_index!=len(blocks)-1:
+            bpy.ops.object.shape_key_move(type='BOTTOM')
+        joined.active_shape_key_index=0
+        for p,base,blink in zip(blocks["Sleep"].data,blocks["Basis"].data,blocks["Blink"].data):
+            p.co+=base.co-blink.co
         meshes.append(joined)
     return meshes
 
@@ -285,7 +315,7 @@ def author_clips(rig, meshes, fit_landmark):
                         finger.keyframe_insert("rotation_quaternion",frame=frame,group=finger.name)
             for mesh in meshes:
                 keys=mesh.data.shape_keys
-                for name in ("Focus","Joy","Alert","Blink"):
+                for name in ("Focus","Joy","Alert","Blink","Sleep"):
                     active={"working":"Focus","celebrate":"Joy","attention":"Alert","nod":"Blink"}.get(label)
                     key=keys.key_blocks[name]
                     key.value=strength if name==active else 0
@@ -354,8 +384,8 @@ def pose_arm(rig,side,label,frame,amount):
 
     def rest():
         breath=amount if label=='idle' else 0
-        target(.273+.003*sign+.008*breath,-.112-.006*breath,.733+.006*breath,
-               (.275,.106,.790),(.24,-.58,-.79),(-.86,.48,-.21),.15)
+        target(.270+.002*sign+.006*breath,-.117-.006*breath,.733+.006*breath,
+               (.275,.106,.790),(.19,-.58,-.79),(-.77,.64,-.30),align=.55)
 
     if label=='working':
         if frame in (1,121):
@@ -390,14 +420,14 @@ def pose_arm(rig,side,label,frame,amount):
     if label in ('celebrate','greet') and side=='R':
         period=13 if label=='celebrate' else 9
         target(.332,-.141,1.052,(.40,-.050,.84),
-               (.26-.42*sin((frame-12)*pi/period),-.07,.95),(0,-1,0),.26)
+               (.26-.42*sin((frame-12)*pi/period),-.07,.95),(0,-1,0),.26,align=.30)
     elif label=='celebrate':
-        target(.34,-.136,.997,(.39,.01,.825),(.63,-.17,.73),(.28,-1,0),.26)
+        target(.34,-.136,.997,(.39,.01,.825),(.63,-.17,.73),(.28,-1,0),.26,align=.30)
     elif label=='listen':
         target(.175,-.188,.801,(.356,-.008,.824),(-.84,-.35,-.34),(-.45,.76,-.47))
         amount=.72+.23*amount
     elif label=='ask' and side=='R':
-        target(.257,-.210,.829,(.357,-.025,.79),(-.16,-.91,.28),(-.23,-.07,.95),.32,align=.48)
+        target(.257,-.210,.829,(.357,-.025,.79),(-.16,-.91,.28),(-.23,-.07,.95),.32,align=.66)
     elif label=='attention':
         target(.216,-.147,.754,(.32,.03,.82),(-.64,-.45,-.53),(-1,.66,-.1),.26)
     elif label=='nod':
@@ -407,7 +437,7 @@ def pose_arm(rig,side,label,frame,amount):
     elif label=='peek' and side=='R':
         target(.239,-.178,.832,(.325,.012,.761),(-.32,-.87,.25),(-.55,.51,-.52))
     elif label in ('dream','nap'):
-        target(.241,-.126,.729,(.27,.106,.812),(.08,-.48,-.84),(-.68,.72,-.11))
+        target(.241,-.126,.729,(.27,.106,.812),(.08,-.48,-.84),(-.68,.72,-.11),align=.53)
     else:
         return
     for bone,start in zip(bones,relaxed):
@@ -494,4 +524,60 @@ def perform(scene,rig):
                 bone.keyframe_insert('rotation_quaternion',frame=frame,group=name)
     animation.action=bpy.data.actions['idle']
     animation.action_slot=animation.action.slots[0]
+    scene.frame_set(1)
+
+
+def support_wrists(scene, rig):
+    """Share axial roll with the existing twist bones without moving the palms."""
+    from body import smooth
+    from math import exp
+    animation=rig.animation_data
+    idle=animation.action
+    for side in ('L','R'):
+        fore,twist,hand=[rig.pose.bones[name+'.'+side] for name in ('forearm','forearm_twist','hand')]
+        wrist=hand.bone.head_local
+        axis=(wrist-fore.bone.head_local).normalized()
+        # Transfer only the forearm contribution. Both the skin and its
+        # inverted outline must keep the same fit through the heel of the hand.
+        for name in ('Whale Girl / continuous figure','Contour / Whale Girl palms'):
+            obj=scene.objects[name]
+            lower=obj.vertex_groups[fore.name]
+            roll=obj.vertex_groups.get(twist.name) or obj.vertex_groups.new(name=twist.name)
+            for v in obj.data.vertices:
+                weight=next((g.weight for g in v.groups if g.group==lower.index),0)
+                if not weight and not any(obj.vertex_groups[g.group].name==hand.name for g in v.groups):
+                    continue
+                along=(v.co-wrist).dot(axis)
+                share=weight*smooth(-.13,-.024,along)
+                if share:
+                    if share==weight:
+                        lower.remove([v.index])
+                    else:
+                        lower.add([v.index],weight-share,'REPLACE')
+                    roll.add([v.index],share,'REPLACE')
+                # Ease the narrow wrist into the base of the thumb.
+                radial=v.co-wrist-axis*along
+                v.co+=radial*(.105*exp(-((along-.005)/.029)**2))
+            obj.data.update()
+
+        # Twist Y follows the fitted forearm. Express the hand rotation
+        # in that frame, keeping swing and the bowl contact on the hand.
+        basis=twist.bone.matrix_local.to_quaternion().inverted() @ hand.bone.matrix_local.to_quaternion()
+        for track in animation.nla_tracks:
+            action=track.strips[0].action
+            animation.action=action
+            animation.action_slot=action.slots[0]
+            curves=action.layers[0].strips[0].channelbag(action.slots[0]).fcurves
+            for curve in list(curves):
+                if curve.data_path==twist.path_from_id('rotation_quaternion'):
+                    curves.remove(curve)
+            channels=[curves.find(hand.path_from_id('rotation_quaternion'),index=i) for i in range(4)]
+            for key in channels[0].keyframe_points:
+                frame=key.co.x
+                q=Quaternion([c.evaluate(frame) for c in channels]).normalized()
+                _,roll=(basis @ q @ basis.inverted()).to_swing_twist('Y')
+                twist.rotation_quaternion=Quaternion((0,1,0),.55*roll)
+                twist.keyframe_insert('rotation_quaternion',frame=frame,group=twist.name)
+    animation.action=idle
+    animation.action_slot=idle.slots[0]
     scene.frame_set(1)

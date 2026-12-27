@@ -129,6 +129,33 @@ for(const name of ['idle','working','ask','peek','sway','nap','rice','fluke']){
 }
 assert.ok(swings.peek>.025&&swings.peek<swings.sway*.7,'a small peek and a broader sway');
 console.log('Whale Girl: paired performances, resting posture, breathing and occasional gestures passed');
+// Blink also suppresses pointer gaze during sleep. The additive settling
+// curve must follow that closure on both the iris and the lash primitives.
+for(const clip of model.animations){
+  const action=mixer.clipAction(clip).reset().setLoop(LoopOnce,1).play();
+  action.clampWhenFinished=true;
+  let previous;
+  for(let i=0;i<=Math.round(clip.duration*60);i++){
+    mixer.setTime(i/60);
+    const weight=(mesh,key)=>mesh.morphTargetInfluences[mesh.morphTargetDictionary[key]];
+    const blink=weight(faces[0],'Blink'),sleep=weight(faces[0],'Sleep');
+    const closure=blink+weight(faces[0],'Joy');
+    assert.ok(closure<=1.001&&sleep<=blink+.001,clip.name+' excessive closure');
+    if(i)assert.ok(Math.abs(closure-previous)<.26,clip.name+' abrupt blink');
+    previous=closure;
+    for(const mesh of faces)for(const key of ['Blink','Joy','Sleep']){
+      assert.ok(Math.abs(weight(mesh,key)-weight(faces[0],key))<.001,clip.name+' unpaired '+key);
+    }
+    const frame=i/2+1;
+    if(clip.name==='dream'||(clip.name==='nap'&&frame>=79&&frame<=349)){
+      assert.ok(sleep>.99,'missing sleep hold');
+    }else if(clip.name!=='nap'||frame<=68||frame>=361){
+      assert.ok(sleep<.001,clip.name+' unexpected sleep');
+    }
+  }
+  action.stop();
+}
+
 // Inspect the beats in the delivered clips, including a hold between the
 // two standing breaths and another while asleep.
 for(const name of ['idle','nap','fluke']){
