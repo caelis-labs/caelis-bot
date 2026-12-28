@@ -75,11 +75,12 @@ function presentationClips(p){
 const baseClips=p=>[...p.idle,...Object.values(p.activities??{}),...Object.values(p.feedback??{})];
 export function validateManifest(m){
  exactKeys(m,['schemaVersion','packId','version','contractVersion','defaultCharacter','defaultVariant','characters','fallbackModel','props','branding','files']);
- assert.equal(m.schemaVersion,1);assert.ok([1,2,3,4,5,6,7].includes(m.contractVersion),'unsupported runtime contract');
+ assert.equal(m.schemaVersion,1);assert.ok([1,2,3,4,5,6,7,8].includes(m.contractVersion),'unsupported runtime contract');
  assert.ok(id(m.packId)&&/^\d+\.\d+\.\d+$/.test(m.version),'invalid pack version');
  assert.ok(Array.isArray(m.files)&&m.files.length>0&&m.files.length<=64);
  const paths=new Set();
  for(const f of m.files){
+  if(m.contractVersion>=8)assert.ok(!f.path.endsWith(".webp"),"v8 does not ship portrait sheets");
   exactKeys(f,['path','sha256','license']);
   assert.ok(fixedPaths.has(f.path)||modelPath(f.path)||(m.contractVersion>=2&&f.path===animatedAvatar)||(m.contractVersion>=3&&portraitPath(f.path))||(m.contractVersion>=4&&noticePath(f.path)),`not an approved output path: ${f.path}`);
   assert.ok(!paths.has(f.path),'duplicate file');paths.add(f.path);
@@ -108,7 +109,17 @@ export function validateManifest(m){
     for(const path of [v.avatar,v.notice]){use(path);assert.equal(m.files.find(f=>f.path===path).license,license);}
    }else assert.deepEqual(v.capabilities,['body-v1','face-v1','hands-v1','view-v1','drag-run-v1'],'new capabilities require a reviewed app contract change');
    if(m.contractVersion>=5)validatePresentation(v.presentation,basic,m.contractVersion);
-   if(v.portrait){
+   if(m.contractVersion>=8&&!basic&&c.id===m.defaultCharacter)assert.ok(v.portrait,'missing model portrait');
+   if(m.contractVersion>=8&&v.portrait){
+    const p=v.portrait;
+    exactKeys(p,['version','sourceSHA256','frameSize','poster']);
+    assert.equal(p.version,2);
+    assert.equal(p.frameSize,128);
+    const source=m.files.find(f=>f.path===v.model);
+    assert.equal(p.sourceSHA256,source.sha256,'portrait/model provenance mismatch');
+    assert.ok(portraitPath(p.poster)&&p.poster.endsWith('/poster.png'));use(p.poster);
+    assert.equal(m.files.find(f=>f.path===p.poster).license,source.license,'portrait license must follow source model');
+   }else if(v.portrait){
     const p=v.portrait;exactKeys(p,['version','sourceSHA256','frameSize','columns','frameCount','fps','poster','clips']);
     assert.equal(p.version,1);assert.equal(p.sourceSHA256,m.files.find(f=>f.path===v.model).sha256,'portrait/model provenance mismatch');
     for(const [key,min,max] of [['frameSize',64,256],['columns',1,16],['frameCount',1,240],['fps',1,30]])assert.ok(Number.isInteger(p[key])&&p[key]>=min&&p[key]<=max,`portrait ${key} budget`);
@@ -134,8 +145,7 @@ export function readManifest(root='.'){return validateManifest(JSON.parse(readFi
 export function distribution(root='.',options={}){
  return distribute(root,readManifest(root),options);
 }
-async function distribute(root,m,{output,reuse=false,portraitProbe=false},validate){
- assert.ok(!portraitProbe||(output&&!process.env.BOT_RELEASE_TAG),'portrait probe requires a non-release output');
+async function distribute(root,m,{output,reuse=false},validate){
  const {costumePaths,buildWardrobe}=await import('../frontend/wardrobe.ts');
  const costumes=costumePaths(m),inputs=new Map(),expected=new Set();
  let count=0,total=0;
@@ -159,7 +169,7 @@ async function distribute(root,m,{output,reuse=false,portraitProbe=false},valida
   const bytes=verifiedBytes(root,f);
   if(validate)await validate(f,bytes);
   if(costumes.has(f.path))inputs.set(f.path,bytes);
-  else if(!(portraitProbe&&portraitPath(f.path)&&f.path.endsWith('.webp')))emit(f.path,bytes);
+  else emit(f.path,bytes);
  }
  buildWardrobe(inputs,emit);
  if(output){
@@ -192,7 +202,7 @@ export async function verifyPack(root='.',{strict=false}={}){
  }
  for(const c of m.characters)for(const v of c.variants)if(v.portrait){
   const p=v.portrait;dimensions.set(p.poster,[p.frameSize,p.frameSize]);
-  for(const path of Object.values(p.clips))dimensions.set(path,[p.frameSize*p.columns,p.frameSize*p.frameCount/p.columns]);
+  for(const path of Object.values(p.clips??{}))dimensions.set(path,[p.frameSize*p.columns,p.frameSize*p.frameCount/p.columns]);
  }
  await distribute(root,m,{},async(f,bytes)=>{
   if(f.path.endsWith('.glb')){

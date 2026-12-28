@@ -1,4 +1,4 @@
-// Contact sheets use actual decoded frames, including the shipped atlas tiles.
+// Contact sheets use individual PNG samples.
 // Pass a proof root containing portraits, standard and transitions, then a destination.
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
@@ -17,7 +17,7 @@ try{
   const portrait=suite==='portraits';
   const names=portrait?clips:Object.keys(JSON.parse(readFileSync(join(input,suite,'bounds.json'),'utf8')));
   const images=names.map(name=>{
-   const ext=portrait&&name!=='poster'?'webp':'png';
+   const ext='png';
    return 'data:image/'+ext+';base64,'+readFileSync(join(input,suite,name+'.'+ext)).toString('base64');
   });
   const png=await page.evaluate(async({suite,names,images,portrait})=>{
@@ -44,12 +44,11 @@ try{
      const i=portrait?col:col+row*cols,x=24+cell*(col+.5);
      const image=new Image();image.src=images[i];await image.decode();
      if(portrait){
-      const frame=[0,27,60,30,60,60,51,60,60][i];
-      if(image.width!==(i?1536:128)||image.height!==(i?1280:128))throw Error('Atlas size');
+      if(image.width!==128||image.height!==128)throw Error('Portrait size');
       for(const [cx,cy,s] of [[x,top+82,128],[x-25,top+181,40],[x+25,top+181,32]]){
        ctx.save();ctx.beginPath();ctx.arc(cx,cy,s/2,0,Math.PI*2);ctx.clip();
        ctx.fillStyle=dark?'#493446':'#f3dfd7';ctx.fillRect(cx-s/2,cy-s/2,s,s);
-       ctx.drawImage(image,frame%12*128,Math.floor(frame/12)*128,128,128,cx-s/2,cy-s/2,s,s);
+       ctx.drawImage(image,cx-s/2,cy-s/2,s,s);
        ctx.restore();
       }
      }else ctx.drawImage(image,x-90,top,180,240);

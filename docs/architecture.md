@@ -1216,7 +1216,9 @@ independent. Shared mouse/focus input is not an independent background input dev
 OS adapters own nonactivating surfaces, hit masks, drag, Space/display changes, logical
 geometry, capture and permissions. Native coordinates use primary-display bottom-left,
 Y up; saved scale is independent of pixels/DPI. Three.js owns model/mixer/local poses
-and GPU disposal; chat portraits use finished sprite atlases. Character contracts and
+and GPU disposal. Visible chat portraits share a per-document worker and
+load the selected built-in GLB on demand. A static PNG covers startup and
+unavailable rendering. See [portrait lifetime](model-portrait-probe.md). Character contracts and
 provenance live in [content packs](content-packs.md), independently of conversation/task
 identity. The shared pet passes activity, touch, gestures and pointer context to the
 selected presentation. Each model owns its mixer and pose layers. Changing

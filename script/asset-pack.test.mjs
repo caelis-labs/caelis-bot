@@ -141,7 +141,7 @@ test('v5 validates presentation and visibility while v4 manifests retain their o
  legacy.contractVersion=4;
  for(const character of legacy.characters){
   delete character.hidden;
-  for(const variant of character.variants)delete variant.presentation;
+  for(const variant of character.variants){delete variant.presentation;delete variant.portrait;}
  }
  assert.equal(validateManifest(legacy),legacy);
 });
@@ -161,7 +161,8 @@ test('v6 validates optional motion settings and keeps shipped v5 mappings readab
  ])assert.throws(edit(invalid));
  assert.doesNotThrow(edit(p=>{p.pointer={head:'crown',chest:'trunk'};}));
  const old=readManifest();old.contractVersion=5;
- for(const character of old.characters)for(const {presentation:p} of character.variants){
+ for(const character of old.characters)for(const variant of character.variants){
+  delete variant.portrait;const p=variant.presentation;
   delete p.intervals;delete p.run;delete p.lift;delete p.feedback.greet;
   if(p.pointer){delete p.pointer.origin;delete p.pointer.inertia;}
  }
@@ -177,6 +178,7 @@ test('timed motion requires dedicated clips and valid quiet intervals; v6 stays 
   const copy=structuredClone(pack);change(copy.characters[1].variants[0].presentation);
   assert.throws(()=>validateManifest(copy));
  }
+ for(const v of pack.characters[0].variants)delete v.portrait;
  pack.contractVersion=6;assert.throws(()=>validateManifest(pack));
  delete p.intervals;assert.equal(validateManifest(pack),pack);
 });
@@ -201,12 +203,15 @@ test('built-in distribution charges actual emitted parts and preserves full-file
  copyFileSync(v.model,join(root,extra));
  m.files.push({...m.files.find(f=>f.path===v.model),path:extra});
  c.variants.push({...v,id:'extra',model:extra});
+ // v8 removed the atlases. Cross the raw limit by one byte even with smaller outfits.
+ const padding=Math.max(0,64*1024*1024+1-m.files.reduce((n,f)=>n+statSync(join(root,f.path)).size,0));
+ if(padding)addNotice(padding);
  save();
  assert.ok(m.files.reduce((n,f)=>n+statSync(join(root,f.path)).size,0)>64*1024*1024);
  await verifyPack(root);
  const actual=await distribution(root,{output});
  const delta=join(output,'models/caelis-extra.glb.delta');
- assert.deepEqual(actual,{count:original.count+1,total:original.total+statSync(delta).size});
+ assert.deepEqual(actual,{count:original.count+1+Number(padding>0),total:original.total+padding+statSync(delta).size});
  assert.deepEqual(await distribution(root,{output,reuse:true}),actual);
  const stale=join(output,'models/caelis-extra.glb');
  copyFileSync(v.model,stale);
@@ -244,4 +249,19 @@ test('built-in distribution charges actual emitted parts and preserves full-file
  await assert.rejects(distribution(root),/asset size/);
  writeFileSync(join(root,extra),'bad');
  await assert.rejects(distribution(root),/hash mismatch/);
+});
+
+test('v8 ships checked model posters without sheets',()=>{
+ const pack=readManifest();
+ assert.equal(pack.contractVersion,8);
+ for(const change of [
+  v=>delete v.portrait,v=>v.portrait.frameSize=256,v=>v.portrait.version=1,
+  v=>v.portrait.clips={},v=>v.portrait.sourceSHA256='0'.repeat(64),
+  v=>v.portrait.poster='frontend/public/portraits/missing/poster.png',
+ ]){
+  const copy=structuredClone(pack);change(copy.characters[0].variants[0]);
+  assert.throws(()=>validateManifest(copy));
+ }
+ pack.files.push({...pack.files[0],path:'frontend/public/portraits/old/scan.webp'});
+ assert.throws(()=>validateManifest(pack));
 });

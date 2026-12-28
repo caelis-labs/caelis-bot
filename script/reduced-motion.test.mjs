@@ -82,3 +82,9 @@ test('status observer scans only added subtrees and cleans up removed indicators
  intersections([{target:nested,isIntersecting:true}]);assert.equal(nested.dataset.motionPaused,undefined,'late IO cannot restore removed state');
  stop();assert.equal(observed.size,0);assert.equal(indicator.dataset.motionPaused,undefined);
 });
+
+test('a portrait released during paint leaves no pending callback',()=>{
+ const scheduler=clock(),player=portraitClock(()=>player.dispose(),scheduler);
+ player.setRunning(true);scheduler.step(0);
+ assert.equal(scheduler.size,0);
+});

@@ -3,7 +3,7 @@
 角色、完整服装变体和头像是独立的数据内容，不携带执行代码，不改变 Bot 的长期身份、
 对话、任务、Runtime 或权限。默认角色身份与对话身份分离；切换角色或服装不创建新助手。
 
-当前有两份独立合同：用户导入的 `.caelispack` v1，以及随应用交付的内置成品合同 v1/v2/v3/v4/v5/v6/v7。
+当前有两份独立合同：用户导入的 `.caelispack` v1，以及随应用交付的内置成品合同 v1/v2/v3/v4/v5/v6/v7/v8。
 内置增强表现不等于社区能力；不能把内置 metadata、SVG 或头像图集直接加入社区包。
 
 ## 仓库、授权与成品边界
@@ -119,7 +119,7 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 二创须保留原授权与署名、说明修改并使用自己的包 ID；不要冒充原作者更新。
 发行时附版本、作者、许可证和预览；创作者 CI 应锁定已验收的应用提交来构建验证工具。
 
-## 内置成品合同 v1 / v2 / v3 / v4 / v5 / v6 / v7
+## 内置成品合同 v1 / v2 / v3 / v4 / v5 / v6 / v7 / v8
 
 [resources/character-pack.json](../resources/character-pack.json) 记录成品版本、默认角色/变体、
 逐文件 SHA-256 和许可证。`character.id` 与 `variant.id` 分离，每个变体交付完整 GLB。
@@ -143,6 +143,7 @@ CW01 记录原始长度、共享数据 SHA-256 和按原序排列的引用或字
 | v5 | 变体声明 `presentation` 动作映射，角色可用 `hidden: true` 暂停生产选择 |
 | v6 | 可选的原地跑步或悬挂、停留问候、局部关节与追视响应参数 |
 | v7 | 可选的间歇待机和工作动作，支持按片段指定安静时长 |
+| v8 | 内置 Caelis 使用模型头像和中性 PNG，取消内置帧图集 |
 
 首次启动和原有 `builtin:caelis` 选择都使用鼠尾草裙。在「设置 → 外观 → 角色与服装」
 可以手动选择[星空小魔女](../art/caelis/star-witch/README.md)、[莓果冬日](../art/caelis/berry-winter/README.md)、[樱粉茶会](../art/caelis/sakura-tea/README.md)或鲸鱼娘并持久保存，不会随时间自动换装。
@@ -204,7 +205,14 @@ v2 SVG 使用 `layered-2d-v1` 的 128×128 画布：`head` 绕 (64,90) 转动，
 外部资源、实体和内置动画，大小 ≤32 KiB。仅校验后的本地成品可内联到聊天 DOM，动画由宿主调度。
 v1 仍使用 PNG；Dock 和应用图标保持各自品牌成品。
 
-v3 `portrait.sourceSHA256` 必须匹配变体 GLB，头像资源的许可证也必须与模型一致。
+v8 的内置 Caelis 每个变体必须包含 `portrait`，字段为 `version`（2）、`frameSize`（128）、
+`poster` 和 `sourceSHA256`。PNG 必须为 128 × 128，路径为
+`frontend/public/portraits/<versioned-variant>/poster.png`，许可证随模型，来源摘要必须匹配对应 GLB。
+发布文件清单不再允许 WebP。换装时一起更新模型、海报与哈希。八种状态由聊天端复用
+原模型按需绘制，修改镜头、表情或光照时更新 `portrait-cache.ts` 的配方版本。
+参考[运行与验证](model-portrait-probe.md)。外部包的 PNG 约定保持不变。
+
+历史内置合同 v3–v7 的 `portrait.sourceSHA256` 必须匹配变体 GLB，头像资源的许可证也必须与模型一致。
 `poster` 为中性头肩 PNG，`clips` 将动作名映射到静态 WebP 图集，路径位于
 `frontend/public/portraits/<versioned-variant>/`。图集按行排列，以 `frameSize / columns / frameCount / fps`
 描述：帧边长 64–256、列数 1–16、帧数 1–240、fps 1–30，帧数须整除列数，

@@ -4,7 +4,7 @@ import { CharacterAnimation } from './animation';
 import type { CharacterSource, Presentation } from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'costume'='actor'){
+export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'portrait'|'costume'='actor'){
  const loader=new GLTFLoader();
  if(mode!=='actor')loader.register(parser=>({
   name:'caelis-rig',
@@ -42,6 +42,22 @@ export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'ri
    const image=parser.json.images?.[source];
    if(image?.bufferView===undefined||image.mimeType!=='image/png')return null;
    return parser.loadTextureImage(index,source,new TextureLoader(parser.options.manager));
+  },
+ }));
+ // Workers cannot use DOM images. Decode embedded bytes without fetching
+ // blob URLs under the Web surface's same-origin connect policy.
+ else if(typeof createImageBitmap!=='undefined')loader.register(parser=>({
+  name:'caelis-worker-images',
+  beforeRoot(){
+   const original=parser.loadImageSource.bind(parser);
+   parser.loadImageSource=async(index,decoder)=>{
+    const image=parser.json.images[index];
+    if(image.bufferView===undefined)return original(index,decoder);
+    const bytes=await parser.getDependency('bufferView',image.bufferView);
+    const texture=new Texture(await createImageBitmap(new Blob([bytes],{type:image.mimeType}),{colorSpaceConversion:'none'}));
+    texture.needsUpdate=true;return texture;
+   };
+   return Promise.resolve();
   },
  }));
  if(!signal)return loader.loadAsync(url);
@@ -105,9 +121,9 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
  return {root,player,presentation,referenceLighting,dispose(){player.dispose();releaseModel(root);}};
 }
 
-export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'costume'='actor'):Promise<LoadedCharacter> {
+export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'portrait'|'costume'='actor'):Promise<LoadedCharacter> {
  const rig=source.bundled&&source.presentation.rig==='desktop-pet-v1';
  const gltf=await loadCharacterModel(source.url,signal,rig&&mode==='actor'?'rig':mode);
- try{signal?.throwIfAborted();return prepareCharacter(gltf,mode==='costume'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);}
+ try{signal?.throwIfAborted();return prepareCharacter(gltf,mode!=='actor'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);}
  catch(error){releaseModel(gltf.scene);throw error;}
 }
