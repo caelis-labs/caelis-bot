@@ -4,8 +4,22 @@ import { CharacterAnimation } from './animation';
 import type { CharacterSource, Presentation } from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export async function loadCharacterModel(url:string,signal?:AbortSignal){
+export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'actor'|'costume'='actor'){
  const loader=new GLTFLoader();
+ if(mode==='costume')loader.register(parser=>({
+  name:'caelis-costume',
+  beforeRoot(){
+   // Only exchangeCostume consumes this spare scene. Keep the hair as
+   // skeleton anchor and every garment, accessory and joint. The live
+   // actor keeps its own body, facial targets and animation mixer.
+   const {nodes,scenes}=parser.json;
+   for(const scene of scenes){
+    scene.nodes=scene.nodes.filter((i:number)=>!['Caelis_body','Caelis_face'].includes(nodes[i].name));
+   }
+   parser.json.animations=[];
+   return Promise.resolve();
+  },
+ }));
  // The web surface permits local blob images under img-src. Three's
  // ImageBitmapLoader fetches the blob again under connect-src instead.
  // Keep the same network policy and decode packed PNGs as images.
@@ -79,8 +93,8 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
  return {root,player,presentation,referenceLighting,dispose(){player.dispose();releaseModel(root);}};
 }
 
-export async function loadCharacter(source:CharacterSource,signal?:AbortSignal):Promise<LoadedCharacter> {
- const gltf=await loadCharacterModel(source.url,signal);
- try{signal?.throwIfAborted();return prepareCharacter(gltf,source);}
+export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'costume'='actor'):Promise<LoadedCharacter> {
+ const gltf=await loadCharacterModel(source.url,signal,mode);
+ try{signal?.throwIfAborted();return prepareCharacter(gltf,mode==='costume'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);}
  catch(error){releaseModel(gltf.scene);throw error;}
 }
