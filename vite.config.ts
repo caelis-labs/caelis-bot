@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import { cpSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import { buildWardrobe, costumes, previewCostume } from './frontend/wardrobe';
+import { buildWardrobe, costumes, previewCostume } from './frontend/wardrobe.ts';
 import pack from './resources/character-pack.json' with { type: 'json' };
 const runtimeFiles = pack.files.filter(f => f.path.startsWith('frontend/public/models/')||f.path.startsWith('frontend/public/portraits/')).map(f => f.path.replace('frontend/public/',''));
 
