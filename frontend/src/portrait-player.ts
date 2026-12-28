@@ -30,7 +30,7 @@ export function portraitClock(draw:(elapsed:number)=>void,scheduler:Scheduler,fp
  const tick=(now:number)=>{
   if(!running||disposed)return;
   if(last!==undefined)elapsed+=Math.max(0,Math.min((now-last)/1000,.1));
-  last=now;if(elapsed-painted>=1/fps){draw(elapsed);painted=elapsed;}request=scheduler.request(tick);
+  last=now;if(elapsed-painted>=1/fps){draw(elapsed);painted=elapsed;}if(running&&!disposed)request=scheduler.request(tick);
  };
  return {
   setRunning(value:boolean){

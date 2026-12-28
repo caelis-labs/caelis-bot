@@ -18,6 +18,22 @@ export async function loadCharacterModel(url:string,signal?:AbortSignal){
    return parser.loadTextureImage(index,source,new TextureLoader(parser.options.manager));
   },
  }));
+ // Workers cannot use DOM images. Decode embedded bytes without fetching
+ // blob URLs under the Web surface's same-origin connect policy.
+ else if(typeof createImageBitmap!=='undefined')loader.register(parser=>({
+  name:'caelis-worker-images',
+  beforeRoot(){
+   const original=parser.loadImageSource.bind(parser);
+   parser.loadImageSource=async(index,decoder)=>{
+    const image=parser.json.images[index];
+    if(image.bufferView===undefined)return original(index,decoder);
+    const bytes=await parser.getDependency('bufferView',image.bufferView);
+    const texture=new Texture(await createImageBitmap(new Blob([bytes],{type:image.mimeType}),{colorSpaceConversion:'none'}));
+    texture.needsUpdate=true;return texture;
+   };
+   return Promise.resolve();
+  },
+ }));
  if(!signal)return loader.loadAsync(url);
  // Each Web preview owns its fetch. FileLoader pools in-flight requests by
  // URL, so a remount could otherwise inherit a cancelled or stalled read.
