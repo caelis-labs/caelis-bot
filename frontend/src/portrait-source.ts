@@ -1,6 +1,5 @@
 import type {PortraitClip} from './avatar-presentation';
-export type Frame=HTMLCanvasElement|ImageBitmap;
-export function release(image:Frame){if('close' in image)image.close();}
+type Frame=ImageData;
 
 export async function source(key:string,signal:AbortSignal){
  if(typeof OffscreenCanvas!=='undefined'&&typeof Worker!=='undefined'){
@@ -20,11 +19,12 @@ function workerSource(key:string,signal:AbortSignal){
   const pending=new Map<number,{resolve:(image:Frame)=>void;reject:()=>void}>();
   let serial=0,closed=false;
   const close=()=>{
+   if(closed)return;
    closed=true;clearTimeout(timer);worker.terminate();reject();
    for(const request of pending.values())request.reject();
    pending.clear();
   };
-  const timer=setTimeout(close,5000);
+  let timer=setTimeout(close,5000);
   signal.addEventListener('abort',close,{once:true});
   worker.onerror=close;
   worker.onmessage=({data})=>{
@@ -34,13 +34,15 @@ function workerSource(key:string,signal:AbortSignal){
     resolve((clip,frame)=>new Promise((resolve,reject)=>{
      if(closed){reject();return;}
      const id=++serial;
+     if(!pending.size)timer=setTimeout(close,5000);
      pending.set(id,{resolve,reject});worker.postMessage({id,clip,frame});
     }));
     return;
    }
    const request=pending.get(data.id);
-   if(request)request.resolve(data.image);else release(data.image);
+   request?.resolve(data.image);
    pending.delete(data.id);
+   if(!pending.size)clearTimeout(timer);
   };
   worker.postMessage({key});
  });

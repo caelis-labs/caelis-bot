@@ -3,8 +3,9 @@ import {ease,envelope,neutralFace} from './expression-profile';
 import type {PortraitClip} from '../avatar-presentation';
 
 export function expression(name:PortraitClip,p:number,sage=false){
- const fade=envelope(p,0,1,sage?.10:.19),beat=Math.sin(2*Math.PI*p),look=Math.sin(4*Math.PI*p);
- const blink=1-ease(Math.abs(p-.29)*40);
+ const fade=envelope(p,0,1,sage?.11:.19),beat=Math.sin(2*Math.PI*p),look=Math.sin(4*Math.PI*p);
+ // Sage v3 closes twice, around atlas frames 18 and 92.
+ const blink=sage?1-ease(Math.min(Math.abs(p*119-18),Math.abs(p*119-92))/3):1-ease(Math.abs(p-.29)*40);
  const pose={pitch:0,yaw:0,roll:0,smile:0,raise:0,closed:blink,focus:0,joy:0,round:0};
  switch(name){
   case 'companion': Object.assign(pose,{yaw:.08*beat,roll:.044*beat,smile:.38});break;
@@ -18,15 +19,17 @@ export function expression(name:PortraitClip,p:number,sage=false){
  }
  // The original sage bust has a closer crop and much broader acting.
  if(sage){
+  const nod=.15*Math.exp(-(((p*119-25)/5)**2));
+  const pitch=.035*beat-.01*look;
   switch(name){
-   case 'companion': Object.assign(pose,{yaw:.11*beat,roll:.09*beat});break;
-   case 'think': Object.assign(pose,{pitch:.085,yaw:-.12,roll:.245,focus:.66,round:.32});break;
-   case 'scan': Object.assign(pose,{yaw:.34*beat,raise:.54,round:.15});break;
-   case 'focus': Object.assign(pose,{pitch:.22+.025*look,yaw:.07*look,focus:.91,round:.34});break;
-   case 'waiting': Object.assign(pose,{pitch:-.07,roll:.21,raise:.84,smile:.18});break;
-   case 'listen': Object.assign(pose,{pitch:.11*look,roll:.06*beat,smile:.7});break;
-   case 'delight': Object.assign(pose,{pitch:-.055,roll:.1*beat,joy:.92});break;
-   case 'dreaming': Object.assign(pose,{pitch:.18+.03*look,roll:.09,closed:ease((p-.1)*10)});break;
+   case 'companion': Object.assign(pose,{pitch,yaw:.11*beat,roll:.12,smile:.1});break;
+   case 'think': Object.assign(pose,{pitch:pitch-.09,yaw:.10*beat-.03,roll:.25,focus:.57,round:.45});break;
+   case 'scan': Object.assign(pose,{pitch:pitch+.02,yaw:Math.max(-.31,Math.min(.35,.49*beat+.02)),roll:.065,raise:.54,round:0});break;
+   case 'focus': Object.assign(pose,{pitch:pitch+.22+.04*beat,yaw:.1*beat,roll:-.05,focus:.85,round:.49});break;
+   case 'waiting': Object.assign(pose,{pitch:pitch-.075,yaw:.08*beat-.02,roll:.22,raise:.84,smile:.12});break;
+   case 'listen': Object.assign(pose,{pitch:pitch+nod-.015,yaw:.08*beat,roll:.09,focus:.36,smile:.3});break;
+   case 'delight': Object.assign(pose,{pitch:pitch+nod-.075,yaw:.09*beat,roll:.13*Math.sin(3*Math.PI*p),joy:1});break;
+   case 'dreaming': Object.assign(pose,{pitch:pitch+.1,yaw:.03*beat,roll:.065,closed:Math.max(blink,ease((p*119-18)/5))*ease((111-p*119)/5)});break;
   }
  }
  const weights=neutralFace();

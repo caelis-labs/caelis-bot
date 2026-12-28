@@ -129,14 +129,66 @@ if(mode==='review'){
  });
  await save('quiet');
  await page.waitForFunction(()=>window.activeWorkers===0);
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await page.evaluate(async()=>{
+  const old=new Image();old.src='/old/portraits/caelis-sage-v3/dreaming.webp';await old.decode();
+  const sheet=window.board=document.createElement('canvas');sheet.width=1360;sheet.height=302;
+  const ctx=sheet.getContext('2d');ctx.fillStyle='#ededf2';ctx.fillRect(0,0,sheet.width,sheet.height);
+  ctx.font='15px system-ui';ctx.fillStyle='#333';
+  const targets=[0,12,18,22,30,60,92,105,110,117];
+  show('builtin:caelis','dreaming');
+  let last=-1,index=0;
+  const start=performance.now();
+  for(;;){
+   await tick();
+   if(performance.now()-start>16000)throw Error('No complete sleep loop');
+   const c=document.querySelector('canvas[data-clip="dreaming"]');
+   if(!c)continue;
+   const f=Number(c.dataset.frame);
+   if(last>110&&f<10&&index===targets.length)break;
+   last=f;
+   if(f<targets[index]||index===targets.length)continue;
+   const x=4+136*index++;
+   ctx.fillText(String(f),x,21);
+   ctx.drawImage(old,f%12*128,Math.floor(f/12)*128,128,128,x,28,128,128);
+   ctx.drawImage(c,x,162);
+  }
+ });
+ await save('sleep');
+ await page.waitForFunction(()=>!window.activeWorkers);
+ await page.evaluate(async()=>{
+  hidePortrait();while(document.querySelector('canvas'))await tick();
+  const request=indexedDB.open('caelis-model-portraits');
+  await new Promise((resolve,reject)=>{request.onsuccess=resolve;request.onerror=reject;});
+  const db=request.result;
+  const keys=db.transaction('frames').objectStore('frames').getAllKeys();
+  await new Promise((resolve,reject)=>{keys.onsuccess=resolve;keys.onerror=reject;});
+  db.close();
+  const sleep=keys.result.filter(k=>/^portrait-\d+\/builtin:caelis\/[a-f0-9]{64}\/dreaming\/\d+$/.test(k));
+  if(keys.result.length>480||sleep.length!==120)throw Error('Cache bounds or missing frames '+keys.result.length+' / '+sleep.length);
+  console.log('persisted',keys.result.length,'Sage sleeping',sleep.length);
+  show('builtin:caelis','dreaming');
+ });
+ await page.waitForFunction(()=>Number(document.querySelector('canvas')?.dataset.frame)>10);
+ assert.equal(await page.evaluate(()=>window.activeWorkers),0);
+ // A fresh document has no existing IDB handle. Force storage denial before
+ // the first subscription, then verify both memory-only motion and fallback.
+ await page.reload();
  await page.evaluate(()=>{
+  Object.defineProperty(window,'indexedDB',{value:undefined});
+  show();
+ });
+ await page.waitForFunction(()=>Number(document.querySelector('canvas')?.dataset.frame)>2);
+ await page.reload();
+ await page.evaluate(()=>{
+  Object.defineProperty(window,'indexedDB',{value:undefined});
   window.Worker=undefined;
   const original=HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext=function(type,...args){
    if(type.startsWith('webgl')){window.noGL=true;return null;}
    return original.call(this,type,...args);
   };
-  show();
+  show("builtin:caelis","companion");
  });
  await page.waitForFunction(()=>window.noGL&&document.querySelector('img').naturalWidth>0);
  assert.equal(await page.locator('canvas[data-ready]').count(),0);

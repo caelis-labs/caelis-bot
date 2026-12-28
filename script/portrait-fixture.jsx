@@ -9,3 +9,4 @@ window.show=(key='builtin:caelis',clip='scan',count=500)=>{
  root.render(<><div style={{display:'flex'}}><BotAvatar animate clip={clip}/><BotAvatar animate clip={clip}/></div>
  <section>{Array.from({length:count},(_,i)=><div key={i} style={{display:'flex'}}><BotAvatar/></div>)}</section></>);
 };
+window.hidePortrait=()=>root.render(null);

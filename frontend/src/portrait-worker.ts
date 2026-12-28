@@ -6,7 +6,7 @@ self.onmessage=async({data})=>{
    renderer=await openPortrait(data.key,new AbortController().signal);
    self.postMessage({ready:true});return;
   }
-  const image=renderer.render(data.clip,data.frame) as ImageBitmap;
-  self.postMessage({id:data.id,image},{transfer:[image]});
+  const image=renderer.render(data.clip,data.frame);
+  self.postMessage({id:data.id,image},{transfer:[image.data.buffer]});
  }catch{self.postMessage({failed:true});}
 };

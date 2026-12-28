@@ -28,6 +28,9 @@ export async function openPortrait(key:string,signal:AbortSignal){
   const gl=renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});
   gl.setSize(256,256,false);
   profile=characterProfile(gl,scene,root,true);
+  const image=typeof document==='undefined'?new OffscreenCanvas(128,128):document.createElement('canvas');
+  image.width=image.height=128;
+  const ctx=image.getContext('2d',{willReadFrequently:true})!;
   return {dispose,render(clip:PortraitClip,frame:number){
    if(gl.getContext().isContextLost())throw Error('Portrait unavailable');
    const {weights,turn}=expression(clip,frame/119,key===defaultCharacterKey);
@@ -38,11 +41,8 @@ export async function openPortrait(key:string,signal:AbortSignal){
    }
    views.apply(camera);
    gl.shadowMap.needsUpdate=true;gl.render(scene,camera);
-   const image=typeof document==='undefined'?new OffscreenCanvas(128,128):document.createElement('canvas');
-   image.width=image.height=128;
-   const ctx=image.getContext('2d',{willReadFrequently:true})!;
-   ctx.imageSmoothingQuality='high';ctx.drawImage(gl.domElement,0,0,128,128);
-   return 'transferToImageBitmap' in image?image.transferToImageBitmap():image;
+   ctx.clearRect(0,0,128,128);ctx.imageSmoothingQuality='high';ctx.drawImage(gl.domElement,0,0,128,128);
+   return ctx.getImageData(0,0,128,128);
   }};
  }catch(error){dispose();throw error;}
 }

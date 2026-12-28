@@ -1,73 +1,97 @@
 import type {PortraitClip} from './avatar-presentation';
 import {portraitClock} from './portrait-player';
-import {source,release,type Frame} from "./portrait-source";
-type Paint=(image:Frame,frame:number,elapsed:number)=>void;
+import {source} from './portrait-source';
+import {frameCache} from './portrait-cache';
+
+type Paint=(image:HTMLCanvasElement,frame:number,elapsed:number)=>void;
 type Subscriber={paint:Paint;fallback:()=>void};
-type Renderer=Awaited<ReturnType<typeof source>>;
 const scheduler={request:(cb:FrameRequestCallback)=>requestAnimationFrame(cb),cancel:(id:number)=>cancelAnimationFrame(id)};
 
-function session(key:string){
- const controller=new AbortController();
+function session(key:string,hash:string){
  const groups=new Map<string,{listeners:Set<Subscriber>;clock:ReturnType<typeof portraitClock>}>();
- const frames=new Map<string,Frame>();
+ const canvas=document.createElement('canvas');
+ canvas.width=canvas.height=128;
+ const context=canvas.getContext('2d',{willReadFrequently:true})!;
  let retire:ReturnType<typeof setTimeout>|undefined;
- let renderer:Renderer|undefined;
+ let handoff:ReturnType<typeof setTimeout>|undefined;
+ let controller:AbortController|undefined,renderer:ReturnType<typeof source>|undefined;
+ let pending=0;
+ function release(){
+  controller?.abort();controller=renderer=undefined;
+ }
+ async function generate(clip:PortraitClip,frame:number,active:()=>boolean){
+  clearTimeout(retire);
+  controller??=new AbortController();
+  renderer??=source(key,controller.signal);
+  pending++;
+  try{
+   const draw=await renderer;
+   if(active())return await draw(clip,frame);
+  }finally{
+   if(!--pending)retire=setTimeout(release,750);
+  }
+ }
  function dispose(){
-  clearTimeout(retire);controller.abort();
+  clearTimeout(handoff);clearTimeout(retire);release();
   for(const group of groups.values()){
    group.clock.dispose();
    for(const listener of group.listeners)listener.fallback();
   }
-  groups.clear();for(const image of frames.values())release(image);frames.clear();renderer=undefined;
+  groups.clear();
   if(current===api)current=undefined;
  }
- const api={key,dispose,subscribe(clip:PortraitClip,quiet:boolean,subscriber:Subscriber){
-  clearTimeout(retire);
+ const api={key,hash,dispose,subscribe(clip:PortraitClip,quiet:boolean,subscriber:Subscriber){
+  clearTimeout(handoff);
   const id=clip+quiet;
   let group=groups.get(id);
   if(!group){
    const listeners=new Set<Subscriber>();
-   let busy=false;
-   const clock=portraitClock(async elapsed=>{
-    if(busy)return;
-    const frame=quiet?60:Math.floor(elapsed*20)%120;
-    const token=clip+frame;
+   const active=()=>groups.get(id)?.listeners===listeners;
+   const cache=frameCache([key,hash,clip].join('/'));
+   // Only visible clips have a working set. Fetch at most one pose per RAF
+   // and at most four poses ahead of presentation, never the next clip.
+   const frames:ImageData[]=[];
+   let busy=false,next=quiet?60:0,shown=-1,start=0;
+   async function fill(frame:number){
+    busy=true;
     try{
-     let image=frames.get(token);
+     let image=await cache.read(frame);
+     if(!active())return;
      if(!image){
-      busy=true;
-      image=await renderer!(clip,frame);
-      busy=false;
-      if(!listeners.size||controller.signal.aborted){release(image);return;}
-      // One six-second loop at most (120 x 128² RGBA, 7.5 MiB of pixels).
-      frames.set(token,image);
-      if(frames.size>120){const oldest=frames.keys().next().value!;release(frames.get(oldest)!);frames.delete(oldest);}
+      image=await generate(clip,frame,active);
+      if(!active()||!image)return;
+      void cache.write(frame,image);
      }
-     for(const listener of listeners)listener.paint(image,frame,elapsed);
-    }catch{dispose();}
-   },scheduler,quiet?20:30);
+     frames[frame]=image;next++;
+    }catch{if(active())dispose();}
+    finally{busy=false;}
+   }
+   const clock=portraitClock(elapsed=>{
+    if(!busy&&next<=(quiet?60:Math.min(119,shown+4)))void fill(next);
+    if(shown<0)start=elapsed;
+    const time=elapsed-start;
+    const frame=quiet?60:Math.min(Math.floor(time*20)%120,next-1);
+    if(!frames[frame]||(!quiet&&frame===shown))return;
+    shown=frame;
+    context.putImageData(frames[frame],0,0);
+    for(const listener of listeners)listener.paint(canvas,frame,time);
+   },scheduler,quiet?20:Infinity);
    group={listeners,clock};groups.set(id,group);
-   if(renderer)clock.setRunning(true);
+   void fill(next);
+   clock.setRunning(true);
   }
   group.listeners.add(subscriber);
   return ()=>{
-   group.listeners.delete(subscriber);
+   if(!group.listeners.delete(subscriber))return;
+   if(groups.get(id)!==group)return;
    if(!group.listeners.size){group.clock.dispose();groups.delete(id);}
-   // The replacement row gets its first intersection after React cleanup.
-   // No clock runs during this short handoff.
-   if(!groups.size)retire=setTimeout(dispose,250);
+   if(!groups.size)handoff=setTimeout(dispose,150);
   };
  }};
- const {signal}=controller;
- void source(key,signal).then(value=>{
-  if(signal.aborted)return;
-  renderer=value;
-  for(const group of groups.values())group.clock.setRunning(true);
- }).catch(dispose);
  return api;
 }
 let current:ReturnType<typeof session>|undefined;
-export function subscribePortrait(key:string,clip:PortraitClip,quiet:boolean,subscriber:Subscriber){
- if(current?.key!==key){current?.dispose();current=session(key);}
+export function subscribePortrait(key:string,hash:string,clip:PortraitClip,quiet:boolean,subscriber:Subscriber){
+ if(current?.key!==key||current.hash!==hash){current?.dispose();current=session(key,hash);}
  return current.subscribe(clip,quiet,subscriber);
 }
