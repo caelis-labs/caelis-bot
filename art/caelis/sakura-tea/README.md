@@ -56,7 +56,7 @@ A product build only consumes the finished assets.
 source script/env.sh
 d=art/caelis/sakura-tea
 out=.cache/art/sakura
-# Re-export the saved scene, which already has the fitted hands.
+# Compose the saved garment with the fitted stock and export.
 bash "$d/export.sh"
 # To regenerate the two prints and replace the scene from stock, run
 # bash "$d/export.sh" --cut
@@ -91,7 +91,7 @@ for suite in standard transitions; do
   node "$review" sleeves "$run" "${flags[@]}"
   blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
     --python art/caelis/check-hands.py -- "$out/caelis-sakura-tea-v1.glb" "$run/frames.json"
-  blender -b --factory-startup --disable-autoexec "$d/sakura-tea.blend" \
+  blender -b --factory-startup --disable-autoexec "$out/sakura-tea.blend" \
     --python-exit-code 1 --python "$d/measure-fit.py" -- "$run/frames.json" "$run/contact.json"
 done
 node "$d/sheets.mjs" "$out"

@@ -40,40 +40,18 @@ when fitting the asymmetric bow. The hidden clip pad anchors it against the hair
 ## Rebuild
 
 Run from the repository root in Bash with the locked Node dependencies,
-Blender 5.2.1 and librsvg 2.60.0. This rebuilds in a fresh folder so an
-artist's edits to the checked-in scene stay intact.
+Blender 5.2.1 and, for an optional recut, librsvg 2.60.0. Run
+`bash art/caelis/cut.sh berry-winter` to generate a temporary garment.
+Adding `--replace` overwrites direct edits. To export the saved garment
+and compare the unchanged v1 source, run
 
 ```sh
 source script/env.sh
 d=art/caelis/berry-winter
 out=$(mktemp -d)
-mkdir "$out/scene"
-cp "$d"/*.py "$d"/*.svg "$out/scene/"
-for print in tartan knit floss; do
-  rsvg-convert "$out/scene/$print.svg" -o "$out/scene/$print.png"
-done
-master="$out/shipped-sage-dress.blend"
-blender -b --factory-startup --disable-autoexec art/caelis/shipped-sage-dress.blend \
-  --python-exit-code 1 --python art/caelis/fit_hands.py -- "$master"
-blender -b --factory-startup --disable-autoexec "$master" \
-  --python-exit-code 1 --python "$out/scene/make-outfit.py"
-scene="$out/scene/berry-winter.blend"
-```
-
-To export an edited scene directly, set `scene="$d/berry-winter.blend"` and
-use a fresh `out` folder. The final comparison expects the unchanged v1 source.
-
-```sh
-blender -b --factory-startup --disable-autoexec "$scene" \
-  --python-exit-code 1 --python art/caelis/check-body.py
-blender -b --factory-startup --disable-autoexec "$scene" \
-  --python-exit-code 1 --python art/tools/export_glb.py \
-  -- "$out/base.glb" --caelis-base --costume-uv
-blender -b --factory-startup --disable-autoexec "$scene" \
-  --python-exit-code 1 --python art/tools/export_face.py \
-  -- "$out/base.glb" "$out/face.glb"
-node art/tools/finish-glb.mjs "$out/face.glb" "$out/finished.glb"
-cmp "$out/finished.glb" frontend/public/models/caelis-berry-winter-v1.glb
+bash art/caelis/export.sh berry-winter "$out"
+scene="$out/berry-winter.blend"
+cmp "$out/caelis-berry-winter-v1.glb" frontend/public/models/caelis-berry-winter-v1.glb
 ```
 
 ## Review

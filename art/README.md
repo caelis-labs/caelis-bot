@@ -12,7 +12,7 @@ their original terms; see [ASSET-LICENSE.md](../ASSET-LICENSE.md).
 
 | Asset | Editable source and dependencies |
 | --- | --- |
-| Caelis, sage dress | [Stock scene](caelis/shipped-sage-dress.blend), [shared hand fit](caelis/fit_hands.py), [interaction poses](caelis/interaction-poses.json), [source notice](../frontend/public/models/caelis-SOURCES.md). The [shared sculpt](caelis/sage-dress.blend) also supplies the Whale Girl generator. |
+| Caelis, sage dress | [Editable garment](caelis/sage/sage.blend), [shared stock body](caelis/shipped-sage-dress.blend), [shared hand fit](caelis/fit_hands.py), [interaction poses](caelis/interaction-poses.json), [source notice](../frontend/public/models/caelis-SOURCES.md). The [shared sculpt](caelis/sage-dress.blend) also supplies the Whale Girl generator. |
 | Caelis, Star Witch | [Editable scene](caelis/star-witch/star-witch.blend), [design and finished renders](caelis/star-witch/README.md), [generator](caelis/star-witch/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
 | Caelis, Berry Winter | [Editable scene](caelis/berry-winter/berry-winter.blend), [design and finished renders](caelis/berry-winter/README.md), [generator](caelis/berry-winter/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
 | Caelis, Sakura Tea | [Editable scene](caelis/sakura-tea/sakura-tea.blend), [design and finished renders](caelis/sakura-tea/README.md), [generator](caelis/sakura-tea/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
@@ -22,16 +22,20 @@ their original terms; see [ASSET-LICENSE.md](../ASSET-LICENSE.md).
 
 ## Re-export
 
-Run from the repository root. The shared sculpt and the stock Sage scene
-also supply Whale Girl. Keep these inputs intact. For Caelis, apply the
-[hand fit](caelis/fit_hands.py) once to a fresh working copy of the stock
-scene before measuring a wrist or cutting a new sleeve. For an existing
-unfitted Sage v3 outfit, recut any wrist-dependent parts from the fitted
-master. The script reshapes the forearm, wrist, palm and finger pads,
-blends their weights and sets the hand poses. The 61 joints, rest transforms,
-animation clips and face are unchanged. The checked-in Star Witch, Berry Winter and
-Sakura Tea scenes already contain this fit. Sakura Tea’s `export.sh --cut` runs
-the fit on a temporary copy automatically.
+Run from the repository root with Blender 5.2.1. The four editable outfit
+files contain garment and accessory geometry, weights, binding metadata and
+materials. Edit the shared body, rig, hair, face and actions once in
+`caelis/shipped-sage-dress.blend`. Keep that stock unfitted for Whale Girl.
+[Composition](caelis/wardrobe.py) applies [hand fitting](caelis/fit_hands.py)
+once, reconnects the skin and checks weighted joint names. Keep the
+`caelisLayer` tag (clothing or accessories) and armature modifier when
+editing a piece. For edits against a live body use the generated preview,
+then run the same Blender script with `-- detach /tmp/edited-outfit.blend`
+on that preview and review the garment before replacing the source.
+Do not commit composed previews. A stock change requires re-exporting all
+four finished variants. Recut wrist-dependent parts if the fit changes.
+The optional cutters use the composed Sage panels as patterns. Normal
+exports use each saved garment directly and preserve hand edits.
 
 Ship the fitted GLBs together with the [pose solver](../frontend/src/character/near-gesture.ts).
 The fitted `desktopPetHandGestures.space` is `forearm`. Targets are rotations
@@ -50,14 +54,11 @@ Running the Whale Girl generator replaces its editable scene.
 
 ```sh
 mkdir -p .cache/art
-master="$(mktemp -d)/shipped-sage-dress.blend"
-blender -b --factory-startup --disable-autoexec art/caelis/shipped-sage-dress.blend \
-  --python-exit-code 1 --python art/caelis/fit_hands.py -- "$master"
-blender -b --factory-startup --disable-autoexec "$master" --python-exit-code 1 --python art/caelis/check-body.py
-blender -b --factory-startup --disable-autoexec "$master" --python-exit-code 1 --python art/tools/export_glb.py -- .cache/art/base.glb --caelis-base
-blender -b --factory-startup --disable-autoexec "$master" --python-exit-code 1 --python art/tools/export_face.py -- .cache/art/base.glb .cache/art/face.glb
-node art/tools/finish-glb.mjs .cache/art/face.glb .cache/art/caelis.glb
-cmp .cache/art/caelis.glb frontend/public/models/caelis-garden-outfit-v3.glb
+for name in sage star-witch berry-winter sakura-tea; do
+  bash art/caelis/export.sh "$name" || exit 1
+  file=$(echo .cache/art/"$name"/caelis-*.glb)
+  cmp "$file" "frontend/public/models/$(basename "$file")" || exit 1
+done
 
 # Regenerate the editable Whale Girl scene from the shared inputs and scripts.
 blender -b --factory-startup --disable-autoexec --python-exit-code 1 --python art/whale-girl/model.py

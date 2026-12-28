@@ -207,7 +207,7 @@ func runWindows(assets fs.FS, showError func(string)) (result error) {
 			}()
 		}
 	}
-	handler := application.AssetFileServerFS(assets)
+	handler := contentpack.WardrobeHandler(productAssets, application.AssetFileServerFS(assets))
 	if s.content != nil {
 		handler = s.content.Handler(handler)
 	}

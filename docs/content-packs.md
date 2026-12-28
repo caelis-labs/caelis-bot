@@ -126,6 +126,14 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 当前模型与品牌成品由清单决定，不依赖独立纹理下载。发布后的包版本及变体版本标识不可用
 不同字节覆盖；修订需新版本，回滚使用已审核的旧成品与清单。
 
+构建时 [Vite 插件](../frontend/wardrobe.ts) 取四套 Caelis 成品中逐字节相同的
+bufferView 交集，只打包一份 `models/caelis.base` 和每套的 `.glb.delta`。
+CW01 记录原始长度、共享数据 SHA-256 和按原序排列的引用或字面数据。
+[资源处理器](../internal/contentpack/wardrobe.go) 按原 GLB 地址还原，最多同时处理两个响应，
+仅共享数据常驻。版本、范围或哈希不符时按模型不可用处理，沿用现有换装保留和冷启回退。
+成品预算、清单哈希和外部导入仍针对完整文件。开发预览使用仓库中的完整成品。
+修改格式时同步升级两端版本，并在构建后运行 `go test -count=1 ./internal/contentpack`。
+
 | 合同 | 内置交付能力 |
 | --- | --- |
 | v1 | 完整角色 GLB、回退模型、道具与 PNG/应用品牌成品；模型能力为 `body-v1`、`face-v1`、`hands-v1`、`view-v1`、`drag-run-v1` |
