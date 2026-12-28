@@ -6,48 +6,48 @@ async(page,noGL=false)=>{
  const button=name=>page.getByRole('button',{name,exact:true});
  const open=()=>button('设置').click();
  const enter=()=>button('外观').click();
- const choose=async name=>{
-  await page.locator('#appearance-character').click();
-  await page.getByRole('menuitemradio',{name,exact:true}).click();
- };
  const preview=page.locator('.character-preview');
- const ready=()=>preview.locator('img:visible').waitFor();
- const failed=()=>preview.getByText('暂时无法显示预览。').waitFor({timeout:12000});
+ const ready=()=>preview.locator(noGL?'img:visible':'canvas').waitFor();
+ const failed=()=>preview.getByText('暂时无法显示预览。').waitFor({timeout:16000});
+ const choose=async name=>{
+  await button(name).click();
+  await page.locator('.wardrobe-actions .primary:enabled').waitFor();
+ };
  const leave=async action=>{
   if(action==='Esc')await page.keyboard.press('Escape');else await button(action).click();
   await page.waitForURL(action==='常规'?/#\/settings\/general$/:/#\/chat$/,{timeout:1500});
   await preview.waitFor({state:'detached'});
  };
- const errors=[],models=[],posters=[];
- let overview=0;
+ const errors=[],models=[];
+ let overview=0,writes=0;
  page.on('pageerror',error=>errors.push(error.name));
  page.on('request',request=>{
   const path=new URL(request.url()).pathname;
   if(path.endsWith('/setup-overview'))overview++;
-  if(path.endsWith('.glb'))models.push(path);
-  if(path.endsWith('/poster.png')&&request.resourceType()==='fetch')posters.push(path);
+  if(path.endsWith('/select-appearance'))writes++;
+  if(path.endsWith('.glb')&&path.startsWith('/models/'))models.push(path);
  });
- await page.evaluate(()=>{
-  const original=HTMLCanvasElement.prototype.getContext;
-  window.previewGL=0;
-  HTMLCanvasElement.prototype.getContext=function(type,...args){
-   if(type.startsWith('webgl'))window.previewGL++;
-   return original.call(this,type,...args);
-  };
- });
- await open();await enter();await ready();
- for(const [name,folder] of [['鼠尾草裙','caelis-sage-v4'],['星空小魔女','caelis-star-witch-v2'],['莓果冬日','caelis-berry-winter-v2'],['樱粉茶会','caelis-sakura-tea-v2'],['鲸鱼娘','whale-girl-maid-v1']]){
-  if(name!=='鼠尾草裙'){
-   const request=page.waitForRequest(r=>r.url().endsWith('/'+folder+'/poster.png')&&r.resourceType()==='fetch');
-   await choose(name);await request;await ready();
-  }
-  check(posters.at(-1)==='/portraits/'+folder+'/poster.png','wrong poster for '+name);
-  check(await preview.locator('img').evaluate(img=>img.complete&&img.naturalWidth>0),'undecoded poster');
+ await open();
+ await page.locator('#appearance-theme').waitFor();
+ check(!await page.locator('#pet-size').count(),'desktop scale control on Web');
+ await enter();await ready();
+ for(const name of ['星空小魔女','莓果冬日','樱粉茶会','鲸鱼娘']){
+  await choose(name);
+  check(await button(name).getAttribute('aria-pressed')==='true','wrong set '+name);
  }
- await page.locator('#appearance-character').click();
- await page.keyboard.press('Escape');
- await page.locator('#appearance-character[aria-expanded=false]').waitFor();
- check(page.url().endsWith('/appearance'),'Escape escaped select');
+ check(await button('头饰').isDisabled()&&await button('衣装').isDisabled(),'mixed whale');
+ await button('取消').click();
+ check(await button('鼠尾草裙').getAttribute('aria-pressed')==='true','cancel');
+ await button('头饰').click();await choose('星空小魔女');
+ await button('衣装').click();await choose('樱粉茶会');
+ await button('头饰').click();
+ check(await button('星空小魔女').getAttribute('aria-pressed')==='true','lost headwear');
+ if(!noGL){
+  const dial=preview.getByRole('slider');
+  await dial.press('ArrowRight');
+  check(await dial.getAttribute('aria-valuenow')==='15','rotation');
+ }
+ check(!writes,'trial persisted');
  await preview.evaluate(node=>node.dataset.settingsDirty='true');
  await button('常规').click();await button('关闭设置').click();await page.keyboard.press('Escape');
  check(page.url().endsWith('/appearance'),'dirty form discarded');
@@ -55,12 +55,13 @@ async(page,noGL=false)=>{
  await leave('常规');
  const unavailable=route=>route.fulfill({status:503,json:{error:'unavailable'}});
  await page.route('**/setup-overview',unavailable);
- await page.route('**/poster.png',unavailable);
+ const broken=noGL?'**/poster.png':'**/caelis-garden-outfit-v4.glb';
+ await page.route(broken,unavailable);
  await enter();await failed();await leave('常规');
  await enter();await failed();await leave('关闭设置');
  await open();await enter();await failed();await leave('Esc');
- check(!overview&&!models.length&&!await page.evaluate(()=>window.previewGL),'built-in used setup, model or WebGL');
- await page.unroute('**/poster.png',unavailable);
+ check(!overview&&!writes,'unexpected setup or write');
+ await page.unroute(broken,unavailable);
 
  // Direct hashes still require setup. Their retry must be clickable in the panel.
  await open();await page.evaluate(()=>{location.hash='#/settings/appearance'});
@@ -114,7 +115,7 @@ async(page,noGL=false)=>{
  // Substitute only the selected pack metadata. Serve real self-contained model bytes.
  await page.route('**/content-state',async route=>{
   const response=await route.fetch(),body=await response.json(),a=body.value.appearance;
-  a.key='fixture/import';a.model='/models/stick.glb';
+  a.revision++;a.key='fixture/import';a.model='/models/stick.glb';
   await route.fulfill({response,json:body});
  });
  // Observe actual cancellation, including a remount of the identical URL.
@@ -129,7 +130,7 @@ async(page,noGL=false)=>{
  const glb='**/models/stick.glb';
  if(noGL){
   await enter();await failed();await leave('Esc');
-  check(!models.length,'unavailable WebGL fetched model');
+  check(!models.includes('/models/stick.glb'),'unavailable WebGL fetched model');
  }else{
   const hold=()=>{};
   await page.route(glb,hold);

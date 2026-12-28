@@ -1,3 +1,4 @@
+import {AppearanceSettings,ContentPacks} from './AppearanceSettings';
 import {isWebSurface} from './transport';
 import { surfaceReady, surfaceMounted } from './surface-ready';
 import {SettingsToolbarContext,SettingsActionsContext,SettingsBreadcrumbs,type SettingsCrumb} from './settings/SettingsToolbar';
@@ -13,8 +14,9 @@ import { LoginAtLoginSetting } from './LoginAtLoginSetting';
 import { UpdateSettingsShell } from './UpdateSettingsShell';
 
 // Keep secondary pages out of the initial General view.
+const DisplaySettings=lazy(()=>import('./DisplaySettings').then(module=>({default:module.DisplaySettings})));
 const BotSetup=lazy(()=>import('./BotSetup').then(module=>({default:module.BotSetup})));
-const AppearanceSettings=lazy(()=>import('./AppearanceSettings').then(module=>({default:module.AppearanceSettings})));
+
 const RuntimeSettings=lazy(()=>import('./RuntimeSettings').then(module=>({default:module.RuntimeSettings})));
 const TelegramSettings=lazy(()=>import('./TelegramSettings').then(module=>({default:module.TelegramSettings})));
 const WeixinSettings=lazy(()=>import('./WeixinSettings').then(module=>({default:module.WeixinSettings})));
@@ -92,7 +94,7 @@ export function Settings({onNavigate,onCloseSettings}:{onNavigate?:(section:Sect
    <div className="settings-page" data-section="extras" hidden={section!=='extras'}><Suspense fallback={section==='extras'?loading:null}>{section==='extras'&&<><h1>{t('settings.extras')}</h1><ScreenInputSettings/></>}</Suspense></div>
    <div className="settings-page" data-section="plugins" hidden={section!=='plugins'}><Suspense fallback={section==='plugins'?loading:null}>{section==='plugins'&&<PluginSettings visible={visible}/>}</Suspense></div>
    <div className="settings-page" data-section="machines" hidden={section!=='machines'}><Suspense fallback={section==='machines'?loading:null}>{section==='machines'&&<MachineSettings standalone active={visible}/>}</Suspense></div>
-   {section==='appearance'&&(!isWebSurface()||visible)&&<div className="settings-page" data-section="appearance"><Suspense fallback={loading}><AppearanceSettings/></Suspense></div>}
+   {section==='appearance'&&visible&&<div className="settings-page" data-section="appearance"><Suspense fallback={loading}><AppearanceSettings/></Suspense></div>}
    {section==='updates'&&<div className="settings-page" data-section="updates"><Suspense fallback={loading}><Updates version={version} active={visible} focusVersion={focusVersion}/></Suspense></div>}
   </div></div>
  </main></SettingsActionsContext.Provider></SettingsToolbarContext.Provider>;
@@ -103,7 +105,8 @@ function General({active,focusVersion}:{active:boolean;focusVersion:number}) {
 
  return <section className="general-settings">
   <h1>{t('settings.general')}</h1><div className="general-preferences"><h2>{t('settings.preferences')}</h2><LanguageSetting/>{!isWebSurface()&&<LoginAtLoginSetting active={active} focusVersion={focusVersion}/>}</div>
-
+  {active&&<Suspense fallback={null}><DisplaySettings/></Suspense>}
+  {active&&<ContentPacks/>}
  </section>;
 }
 

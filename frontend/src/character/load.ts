@@ -1,15 +1,27 @@
-import { Box3, Group, Mesh, Texture, TextureLoader, Vector3, type Material, type Object3D } from 'three';
+import { SkinnedMesh, Box3, Group, Mesh, Texture, TextureLoader, Vector3, type Material, type Object3D } from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
+import { checkBindPose } from './costume';
 import { CharacterAnimation } from './animation';
 import type { CharacterSource, Presentation } from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'portrait'|'costume'='actor'){
+export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'portrait'|'costume'|'head'='actor',omitHead=false){
  const loader=new GLTFLoader();
  if(mode!=='actor')loader.register(parser=>({
   name:'caelis-rig',
   beforeRoot(){
    const {nodes,scenes,meshes,accessors}=parser.json;
+   if(mode==='head'||omitHead){
+    for(const node of nodes){
+     if(node.mesh===undefined)continue;
+     const accessory=node.name==='Caelis_accessories';
+     if(mode==='head'?!accessory:accessory){
+      delete node.mesh;delete node.skin;
+      // Keep the original node indices for animation and joint references.
+      if(omitHead)delete node.name;
+     }
+    }
+   }
    if(mode==='costume'){
     // exchangeCostume keeps the live face and body. Keep the hair
     // as bind-pose anchor and all garment, accessory and joint nodes.
@@ -111,19 +123,47 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
  if(rig){
   // GLTFLoader can resolve a GLB with a missing color map after a decode
   // failure. Keep the previous outfit instead of showing an unprinted skirt.
-  for(const [material,source] of gltf.parser.associations){
-   if(source.materials===undefined||!gltf.parser.json.materials[source.materials].pbrMetallicRoughness?.baseColorTexture)continue;
-   if(!('map' in material)||!material.map)throw new Error('Missing character fabric');
-  }
+  checkTextures(gltf);
   pruneEmptyViewTargets(scene);
  }
  const player=new CharacterAnimation(scene,gltf.animations,presentation,{strict:source.bundled,quietIdle:rig});
  return {root,player,presentation,referenceLighting,dispose(){player.dispose();releaseModel(root);}};
 }
 
+function checkTextures(gltf:GLTF){
+ for(const [material,source] of gltf.parser.associations){
+  if(source.materials===undefined||!gltf.parser.json.materials[source.materials].pbrMetallicRoughness?.baseColorTexture)continue;
+  if(!('map' in material)||!material.map)throw new Error('Missing character fabric');
+ }
+}
+
+// Decode only the donor accessory mesh and its skin. No material or skeleton
+// is shared with the discarded donor scene after rebinding.
+async function attachHead(root:Object3D,url:string,signal?:AbortSignal){
+ const donor=await loadCharacterModel(url,signal,'head');
+ try{
+  signal?.throwIfAborted();
+  checkTextures(donor);
+  const hair=root.getObjectByName('Caelis_hair'),layer=donor.scene.getObjectByName('Caelis_accessories');
+  if(!(hair instanceof SkinnedMesh)||layer?.parent!==donor.scene)throw Error('Missing attachment');
+  const meshes:SkinnedMesh[]=[];
+  layer.traverse(m=>{if(m instanceof SkinnedMesh)meshes.push(m);});
+  const rig=hair.skeleton,spare=meshes[0]?.skeleton;
+  if(!spare||meshes.some(m=>m.skeleton!==spare||m.morphTargetInfluences?.length))throw Error('Invalid attachment rig');
+  checkBindPose(rig,spare);
+  root.add(layer);
+  for(const mesh of meshes)mesh.bind(rig,mesh.bindMatrix);
+  spare.dispose();
+ }finally{releaseModel(donor.scene);}
+}
+
 export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'portrait'|'costume'='actor'):Promise<LoadedCharacter> {
  const rig=source.bundled&&source.presentation.rig==='desktop-pet-v1';
- const gltf=await loadCharacterModel(source.url,signal,rig&&mode==='actor'?'rig':mode);
- try{signal?.throwIfAborted();return prepareCharacter(gltf,mode!=='actor'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);}
- catch(error){releaseModel(gltf.scene);throw error;}
+ const gltf=await loadCharacterModel(source.url,signal,rig&&mode==='actor'?'rig':mode,!!source.headURL);
+ try{
+  signal?.throwIfAborted();
+  if(rig&&source.headURL)await attachHead(gltf.scene,source.headURL,signal);
+  signal?.throwIfAborted();
+  return prepareCharacter(gltf,mode!=='actor'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);
+ }catch(error){releaseModel(gltf.scene);throw error;}
 }

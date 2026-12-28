@@ -114,6 +114,14 @@ assert.equal(metrics.workers+metrics.contexts,1);
   show('builtin:caelis/sakura-tea','waiting');
  });
  await page.waitForFunction(()=>document.querySelector('img').src.includes('sakura-tea')&&document.querySelector('canvas[data-clip="waiting"]')&&window.activeWorkers===1);
+ // The body URL is unchanged. A superseded donor may not paint or
+ // overwrite the next look's poster or dynamic cache.
+ await page.evaluate(async()=>{
+  show('builtin:caelis+builtin:caelis/sakura-tea','waiting');await tick();await tick();
+  show('builtin:caelis+builtin:caelis/star-witch','think');
+ });
+ await page.waitForFunction(()=>document.querySelector('img').src.includes('sage-v4/with-caelis-star-witch-v2')&&
+  document.querySelector('img').naturalWidth===128&&Number(document.querySelector('canvas[data-clip="think"]')?.dataset.frame)>2&&window.activeWorkers===1);
  await page.emulateMedia({reducedMotion:'reduce'});
  for(const [row,key] of keys.entries()){
   for(const [col,clip] of names.entries()){

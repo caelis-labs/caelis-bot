@@ -28,7 +28,7 @@ Verify the download using its `.sha256` file. Platforms publish independently; f
 2. Connect a model service or reuse an authenticated model to start chatting.
 3. Click the character to chat, attach a file, or ask for help. Use **Settings → Connections & models** to change connections.
 
-Optional Computer Use asks for the permissions it needs. Import characters and avatars in **Settings → Appearance**. [Features and limits](docs/product.md) · [Content pack guide](docs/content-packs.md)
+Optional Computer Use asks for the permissions it needs. Import characters and avatars in **Settings → General → Content packs**. Try on outfits in **Appearance**. [Features and limits](docs/product.md) · [Content pack guide](docs/content-packs.md)
 
 ## Development
 

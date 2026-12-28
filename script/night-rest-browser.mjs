@@ -6,7 +6,7 @@ const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'
 const [mode,dest,engine='chrome',variant='star-witch']=process.argv.slice(2);
 const titles={'star-witch':'星空小魔女','berry-winter':'莓果冬日','sakura-tea':'樱粉茶会'};
 assert.ok(Object.hasOwn(titles,variant));
-const modelFile='caelis-'+variant+'-v1.glb',title=titles[variant];
+const modelFile='caelis-'+variant+'-v2.glb',title=titles[variant];
 const measured=mode==='realtime'||mode==='realtime-quiet';
 const deterministic=['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles','masks','masks-quiet'];
 const travel=mode==='travel'&&engine==='chrome';
@@ -159,23 +159,19 @@ try{
   await page.waitForFunction(()=>window.info.depth===0&&window.info.activity==='working',null,{timeout:2000});
   await stats('work resumes');await page.evaluate(()=>window.retire());
  }else if(mode==='settings'){
-  const label=page.locator('#appearance-character');
-  const selected=label.locator('.settings-select-value > .settings-select-option-copy');
+  const selected=page.locator('.wardrobe-items button[aria-pressed=true] span');
+  const button=name=>page.getByRole('button',{name,exact:true});
   const select=async name=>{
-   await label.click();
-   await page.getByRole('menuitemradio',{name,exact:true}).click({timeout:4000});
-   await page.locator('.character-preview figcaption').waitFor({state:'hidden'});
+   await button(name).click();
+   await button('确认').click();
+   await page.locator('.wardrobe-actions .primary:disabled').waitFor();
   };
-  await label.waitFor();
-  assert.ok(await label.isDisabled());
-  assert.equal((await selected.textContent()).trim(),'鼠尾草裙','Use a short name while loading the wardrobe');
+  await page.waitForFunction(()=>window.info.calls.includes('ContentState'));
+  assert.equal(await page.locator('.wardrobe-items button').count(),0);
   await page.evaluate(()=>window.releaseOptions());
-  await page.locator('#appearance-character:enabled').waitFor();
+  await selected.waitFor();
   assert.equal((await selected.textContent()).trim(),'鼠尾草裙');
-  await label.click();
-  const options=await page.getByRole('menuitemradio').allTextContents();
-  assert.deepEqual(options.map(s=>s.replace(/✓/g,'').trim()),['鼠尾草裙','星空小魔女','莓果冬日','樱粉茶会','鲸鱼娘']);
-  await page.keyboard.press('Escape');
+  assert.deepEqual(await page.locator('.wardrobe-items span').allTextContents(),['鼠尾草裙','星空小魔女','莓果冬日','樱粉茶会','鲸鱼娘']);
   const canvas=page.locator('.character-preview canvas');
   await canvas.waitFor();
   const original=await canvas.elementHandle();
@@ -198,28 +194,28 @@ try{
    assert.equal(await canvas.count(),1);
    await shot('settings-'+id);
   }
-  assert.equal(await page.locator('.size-control output').textContent(),'100%');
+  assert.equal(await page.locator('.size-control').count(),0);
   await page.evaluate(()=>{window.loseReply=true;});
   await select('鼠尾草裙');
   await selected.filter({hasText:/^鼠尾草裙$/}).waitFor({timeout:4000});
   assert.equal(await page.locator('.operation-error').count(),0);
   assert.equal(await page.getByText(/日夜自动换装|晚上 8 点|Caelis ·/).count(),0);
-  await label.click();await shot('settings-menu');
-  await page.keyboard.press('Escape');
+  await shot('settings-menu');
   await page.locator('.portrait-avatar img[src*="sage"]').waitFor();
   assert.equal((await stats('settings')).calls.filter(x=>x==='SelectAppearance').length,4);
   const sage=await canvas.elementHandle(),baseline=latest();
-  fail=true;await label.click();await page.getByRole('menuitemradio',{name:title,exact:true}).click();
+  fail=true;await button(title).click();
   await page.getByText(/仍显示上一次的预览/).waitFor({timeout:12000});
   assert.equal(latest()-baseline,3);
   assert.ok(await sage.evaluate(el=>el.isConnected&&el.clientHeight>0));
   assert.equal(await canvas.count(),1);
   await shot('settings-unavailable');
   fail=false;
-  await select('鼠尾草裙');await select(title);
+  assert.ok(await button('确认').isDisabled());
+  await button('取消').click();await select(title);
   assert.equal(await sage.evaluate(el=>el.isConnected),false);
   assert.equal(await canvas.count(),1);
-  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,7);
+  assert.equal((await stats('settings restored')).calls.filter(x=>x==='SelectAppearance').length,5);
  }else{
   const expected=['quiet','rest','masks','masks-quiet'].includes(mode)?night:day;
   await see(expected);const initial=await stats('initial');

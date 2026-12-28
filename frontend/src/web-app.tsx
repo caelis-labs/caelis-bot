@@ -1,3 +1,4 @@
+import {watchWebAppearance} from './appearance';
 import {useEffect,useRef,useState} from 'react';
 import {ContextWindow} from './ContextWindow';
 import {Settings} from './Settings';
@@ -15,6 +16,7 @@ import type {WebClient,WebNavigation} from './web-transport';
 
 
 export function WebApp({client}:{client:WebClient}){
+ useEffect(watchWebAppearance,[]);
  const [nav,setNav]=useState<WebNavigation|null>(null),[retryNavigation,setRetryNavigation]=useState<(()=>void)|null>(null),[editing,setEditing]=useState<boolean|null>(null);
  const onboarding=nav?.section==='setup';
  // Settings overlays the retained workspace; it must not change its width or

@@ -5,7 +5,7 @@ import { defaultCharacterKey } from './character/assets';
 export type Selection={character:string;avatar:string};
 export type Appearance={revision:number;selection:Selection;model:string;avatar:string;key:string};
 export type ContentState={appearance:Appearance;characters:Choice[];avatars:Choice[];packs:{id:string;name:string;author:string;version:string;license:string;active:boolean}[];notice:string};
-type Choice={id:string;name:string;pack:string;group:string};
+type Choice={model?:string;poster?:string;id:string;name:string;pack:string;group:string};
 export const builtinAppearance:Appearance={revision:0,selection:{character:defaultCharacterKey,avatar:'follow'},model:'',avatar:'',key:defaultCharacterKey};
 let current=builtinAppearance,initial:Promise<void>|undefined;
 const listeners=new Set<()=>void>();
@@ -28,3 +28,17 @@ export function observeAppearance(notify:(value:Appearance)=>void){
  return remove;
 }
 export function useAppearance(){const value=useSyncExternalStore(subscribe,()=>current);useEffect(()=>{void initializeAppearance();},[]);return value;}
+
+// Web tabs do not receive native window broadcasts. Only signal invalidation.
+// Each tab re-reads its own authenticated selection, including after resume.
+let channel:BroadcastChannel|undefined;
+export function watchWebAppearance(){
+ const refresh=()=>{void desktop<Appearance>('Appearance').then(acceptAppearance).catch(()=>{});};
+ try{
+  channel=new BroadcastChannel('caelis-appearance');
+  channel.onmessage=refresh;
+ }catch{/* Focus refresh also works with storage partitioning disabled. */}
+ window.addEventListener('focus',refresh);
+ return ()=>{window.removeEventListener('focus',refresh);channel?.close();channel=undefined;};
+}
+export function notifyWebAppearance(){channel?.postMessage(null);}

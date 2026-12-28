@@ -1237,6 +1237,11 @@ User input and pending decisions preempt decoration; hide/Space/disposal reclaim
 The native appearance registry saves an explicit costume or character selection
 and resolves retired built-in selections (including the former local-time auto
 outfit) to the fixed default outfit without rewriting existing manual choices.
+Appearance keeps a local trial until confirmation. The registry admits only
+reviewed built-in pairs alongside complete selections. A single selection write
+publishes the resolved key to native windows. Web tabs signal invalidation and
+read their own authenticated state. The portrait worker and pet resolve the
+same pair through the character loader and discard superseded work.
 The renderer measures visible quiet time with a monotonic clock. Only a late-night
 idle Caelis pose can drift off. The host combines resident activity with confirmed
 Worker activity from the existing watchlist, even for unpinned work. New message

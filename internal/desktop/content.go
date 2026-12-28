@@ -3,6 +3,8 @@ package desktop
 import (
 	"errors"
 	"fmt"
+
+	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/contentpack"
 )
 
@@ -29,7 +31,11 @@ func (s *Service) SelectAppearance(character, avatar string) (contentpack.State,
 	if s.content == nil {
 		return s.ContentState()
 	}
-	return s.publishContent(s.content.Select(contentpack.Selection{Character: character, Avatar: "follow"}))
+	state, err := s.content.Select(contentpack.Selection{Character: character, Avatar: "follow"})
+	if errors.Is(err, contentpack.ErrSelectionRejected) {
+		err = &api.ActionRejectedError{Code: "appearance_rejected"}
+	}
+	return s.publishContent(state, err)
 }
 func (s *Service) FallbackAppearance(revision uint64) (contentpack.Appearance, error) {
 	if s.content == nil {

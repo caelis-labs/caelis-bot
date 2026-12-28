@@ -7,6 +7,8 @@ import (
 	"github.com/caelis-labs/caelis-bot/resources"
 )
 
+var wardrobeIDs = [...]string{"builtin:caelis", "builtin:caelis/star-witch", "builtin:caelis/berry-winter", "builtin:caelis/sakura-tea"}
+
 type figure struct {
 	model, avatar string
 }
@@ -54,14 +56,14 @@ func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 				id = defaultKey
 				model = "" // The renderer resolves the default and its animated portrait from this manifest.
 			}
-			figures = append(figures, builtinFigure{Choice{id, name, "", "内置"}, figure{model, publicURL(variant.Avatar)}, character.Hidden})
+			figures = append(figures, builtinFigure{Choice{ID: id, Name: name, Group: "内置"}, figure{model, publicURL(variant.Avatar)}, character.Hidden})
 		}
 	}
 	// Recognize retired built-in selections on profile upgrade.
 	return append(
 		figures,
-		builtinFigure{Choice{"builtin:caelis/local-time", "", "", "内置"}, figure{}, true},
-		builtinFigure{Choice{"builtin:stick", "Stick", "", "内置"}, figure{model: publicURL(pack.FallbackModel)}, true},
+		builtinFigure{Choice{ID: "builtin:caelis/local-time", Group: "内置"}, figure{}, true},
+		builtinFigure{Choice{ID: "builtin:stick", Name: "Stick", Group: "内置"}, figure{model: publicURL(pack.FallbackModel)}, true},
 	), defaultKey
 }
 
