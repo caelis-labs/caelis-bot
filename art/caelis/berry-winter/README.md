@@ -1,6 +1,6 @@
 # Caelis · Berry Winter
 
-[Blender scene](berry-winter.blend) · [Runtime GLB](../../../frontend/public/models/caelis-berry-winter-v1.glb) · [Poster and atlases](../../../frontend/public/portraits/caelis-berry-winter-v1) · [Concept art](design/README.md) · [Asset notice](../../../frontend/public/models/caelis-SOURCES.md)
+[Blender scene](berry-winter.blend) · [Runtime GLB](../../../frontend/public/models/caelis-berry-winter-v2.glb) · [Poster and atlases](../../../frontend/public/portraits/caelis-berry-winter-v2) · [Concept art](design/README.md) · [Asset notice](../../../frontend/public/models/caelis-SOURCES.md)
 
 Select **莓果冬日** or **Berry Winter** under Appearance. A change of hour or
 time zone leaves the selection alone. The camera rotates around the actual
@@ -43,7 +43,7 @@ Run from the repository root in Bash with the locked Node dependencies,
 Blender 5.2.1 and, for an optional recut, librsvg 2.60.0. Run
 `bash art/caelis/cut.sh berry-winter` to generate a temporary garment.
 Adding `--replace` overwrites direct edits. To export the saved garment
-and compare the unchanged v1 source, run
+and compare the v2 export, run
 
 ```sh
 source script/env.sh
@@ -51,7 +51,7 @@ d=art/caelis/berry-winter
 out=$(mktemp -d)
 bash art/caelis/export.sh berry-winter "$out"
 scene="$out/berry-winter.blend"
-cmp "$out/caelis-berry-winter-v1.glb" frontend/public/models/caelis-berry-winter-v1.glb
+cmp "$out/caelis-berry-winter-v2.glb" frontend/public/models/caelis-berry-winter-v2.glb
 ```
 
 ## Review
@@ -75,7 +75,7 @@ for suite in standard transitions; do
   blender -b --factory-startup --disable-autoexec "$scene" --python-exit-code 1 \
     --python "$probe/measure-fit.py" -- "$run/frames.json" "$run/contact.json"
   blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
-    --python art/caelis/check-hands.py -- "frontend/public/models/caelis-berry-winter-v1.glb" "$run/frames.json"
+    --python art/caelis/check-hands.py -- "frontend/public/models/caelis-berry-winter-v2.glb" "$run/frames.json"
   node "$probe/render.mjs" sleeves "$run" "${flags[@]}"
   node "$probe/render.mjs" boots "$run" "${flags[@]}"
 done

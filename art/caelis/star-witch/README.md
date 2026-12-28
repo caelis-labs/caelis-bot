@@ -1,6 +1,6 @@
 # Caelis · Star Witch
 
-[Editable Blender scene](star-witch.blend) · [Finished model](../../../frontend/public/models/caelis-star-witch-v1.glb) · [Portraits](../../../frontend/public/portraits/caelis-star-witch-v1) · [Source and license](../../../frontend/public/models/caelis-SOURCES.md)
+[Editable Blender scene](star-witch.blend) · [Finished model](../../../frontend/public/models/caelis-star-witch-v2.glb) · [Portraits](../../../frontend/public/portraits/caelis-star-witch-v2) · [Source and license](../../../frontend/public/models/caelis-SOURCES.md)
 
 Compare the [concept sheets](design/README.md) with these **renders of the shipped-format GLB**.
 The obliques include one construction view with the lower locks temporarily hidden.
@@ -58,7 +58,7 @@ d=art/caelis/star-witch
 out=.cache/art/witch
 bash art/caelis/export.sh star-witch "$out"
 scene="$out/star-witch.blend"
-cmp "$out/caelis-star-witch-v1.glb" frontend/public/models/caelis-star-witch-v1.glb
+cmp "$out/caelis-star-witch-v2.glb" frontend/public/models/caelis-star-witch-v2.glb
 node --test script/night-rest.test.mjs
 node script/asset-pack.mjs verify
 ```
@@ -79,13 +79,13 @@ master=.cache/art/sage/sage.blend
 for suite in standard transitions; do
   for variant in witch sage; do
     file="$scene"
-    model=frontend/public/models/caelis-star-witch-v1.glb
+    model=frontend/public/models/caelis-star-witch-v2.glb
     flags=()
     run="$out/$variant-$suite"
     if [ "$suite" = transitions ]; then flags+=(--transitions); fi
     if [ "$variant" = sage ]; then
       file="$master"
-      model=frontend/public/models/caelis-garden-outfit-v3.glb
+      model=frontend/public/models/caelis-garden-outfit-v4.glb
       flags+=(--sage)
     fi
     node "$d/render.mjs" motion "$run" "${flags[@]}"

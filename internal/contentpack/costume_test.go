@@ -48,13 +48,13 @@ func TestCaelisCostumePreference(t *testing.T) {
 		if id == sage && (got.Model != "" || got.Avatar != "") {
 			t.Fatal(got)
 		}
-		if id == tea && (got.Model != "/models/caelis-sakura-tea-v1.glb" || got.Avatar != "") {
+		if id == tea && (got.Model != "/models/caelis-sakura-tea-v2.glb" || got.Avatar != "") {
 			t.Fatal(got)
 		}
-		if id == witch && (got.Model != "/models/caelis-star-witch-v1.glb" || got.Avatar != "") {
+		if id == witch && (got.Model != "/models/caelis-star-witch-v2.glb" || got.Avatar != "") {
 			t.Fatal(got)
 		}
-		if id == berry && (got.Model != "/models/caelis-berry-winter-v1.glb" || got.Avatar != "") {
+		if id == berry && (got.Model != "/models/caelis-berry-winter-v2.glb" || got.Avatar != "") {
 			t.Fatal(got)
 		}
 	}

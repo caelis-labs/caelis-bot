@@ -10,7 +10,7 @@
       "variants": [
         {
           "id": "sage-dress",
-          "model": "frontend/public/models/caelis-garden-outfit-v3.glb",
+          "model": "frontend/public/models/caelis-garden-outfit-v4.glb",
           "capabilities": [
             "body-v1",
             "face-v1",
@@ -47,7 +47,7 @@
         },
         {
           "id": "star-witch",
-          "model": "frontend/public/models/caelis-star-witch-v1.glb",
+          "model": "frontend/public/models/caelis-star-witch-v2.glb",
           "capabilities": [
             "body-v1",
             "face-v1",
@@ -64,27 +64,27 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "d4d74ebf89df64276fdd4e4e027aa46e2d08d92c3ca6c5f3fe2fc7a9cef73911",
+            "sourceSHA256": "a8dca24b6455ff6a3e57d9e76f7861463f7880e5885f72d6c7a0aeef1391d464",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
             "fps": 20,
-            "poster": "frontend/public/portraits/caelis-star-witch-v1/poster.png",
+            "poster": "frontend/public/portraits/caelis-star-witch-v2/poster.png",
             "clips": {
-              "companion": "frontend/public/portraits/caelis-star-witch-v1/companion.webp",
-              "think": "frontend/public/portraits/caelis-star-witch-v1/think.webp",
-              "scan": "frontend/public/portraits/caelis-star-witch-v1/scan.webp",
-              "focus": "frontend/public/portraits/caelis-star-witch-v1/focus.webp",
-              "waiting": "frontend/public/portraits/caelis-star-witch-v1/waiting.webp",
-              "listen": "frontend/public/portraits/caelis-star-witch-v1/listen.webp",
-              "delight": "frontend/public/portraits/caelis-star-witch-v1/delight.webp",
-              "dreaming": "frontend/public/portraits/caelis-star-witch-v1/dreaming.webp"
+              "companion": "frontend/public/portraits/caelis-star-witch-v2/companion.webp",
+              "think": "frontend/public/portraits/caelis-star-witch-v2/think.webp",
+              "scan": "frontend/public/portraits/caelis-star-witch-v2/scan.webp",
+              "focus": "frontend/public/portraits/caelis-star-witch-v2/focus.webp",
+              "waiting": "frontend/public/portraits/caelis-star-witch-v2/waiting.webp",
+              "listen": "frontend/public/portraits/caelis-star-witch-v2/listen.webp",
+              "delight": "frontend/public/portraits/caelis-star-witch-v2/delight.webp",
+              "dreaming": "frontend/public/portraits/caelis-star-witch-v2/dreaming.webp"
             }
           }
         },
         {
           "id": "berry-winter",
-          "model": "frontend/public/models/caelis-berry-winter-v1.glb",
+          "model": "frontend/public/models/caelis-berry-winter-v2.glb",
           "capabilities": [
             "body-v1",
             "face-v1",
@@ -101,27 +101,27 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "c74d1baef6f6473fa6720488e105e7e15996323dce7ccf4d1d28d955d314d5ea",
+            "sourceSHA256": "dcc7b5dc0262e614f58b95626323b39332cfa9f6c8f4e7b36bd382415edec953",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
             "fps": 20,
-            "poster": "frontend/public/portraits/caelis-berry-winter-v1/poster.png",
+            "poster": "frontend/public/portraits/caelis-berry-winter-v2/poster.png",
             "clips": {
-              "companion": "frontend/public/portraits/caelis-berry-winter-v1/companion.webp",
-              "think": "frontend/public/portraits/caelis-berry-winter-v1/think.webp",
-              "scan": "frontend/public/portraits/caelis-berry-winter-v1/scan.webp",
-              "focus": "frontend/public/portraits/caelis-berry-winter-v1/focus.webp",
-              "waiting": "frontend/public/portraits/caelis-berry-winter-v1/waiting.webp",
-              "listen": "frontend/public/portraits/caelis-berry-winter-v1/listen.webp",
-              "delight": "frontend/public/portraits/caelis-berry-winter-v1/delight.webp",
-              "dreaming": "frontend/public/portraits/caelis-berry-winter-v1/dreaming.webp"
+              "companion": "frontend/public/portraits/caelis-berry-winter-v2/companion.webp",
+              "think": "frontend/public/portraits/caelis-berry-winter-v2/think.webp",
+              "scan": "frontend/public/portraits/caelis-berry-winter-v2/scan.webp",
+              "focus": "frontend/public/portraits/caelis-berry-winter-v2/focus.webp",
+              "waiting": "frontend/public/portraits/caelis-berry-winter-v2/waiting.webp",
+              "listen": "frontend/public/portraits/caelis-berry-winter-v2/listen.webp",
+              "delight": "frontend/public/portraits/caelis-berry-winter-v2/delight.webp",
+              "dreaming": "frontend/public/portraits/caelis-berry-winter-v2/dreaming.webp"
             }
           }
         },
         {
           "id": "sakura-tea",
-          "model": "frontend/public/models/caelis-sakura-tea-v1.glb",
+          "model": "frontend/public/models/caelis-sakura-tea-v2.glb",
           "capabilities": [
             "body-v1",
             "face-v1",
@@ -138,21 +138,21 @@
           },
           "portrait": {
             "version": 1,
-            "sourceSHA256": "1a6ac5428d691c073d14ecb612aca3468d8d6ae8796ac659346706a96a1b4863",
+            "sourceSHA256": "e54488357ef09d560d5fa37c6de4961b859ff5d86e25ddc6510a96ea210fa141",
             "frameSize": 128,
             "columns": 12,
             "frameCount": 120,
             "fps": 20,
-            "poster": "frontend/public/portraits/caelis-sakura-tea-v1/poster.png",
+            "poster": "frontend/public/portraits/caelis-sakura-tea-v2/poster.png",
             "clips": {
-              "companion": "frontend/public/portraits/caelis-sakura-tea-v1/companion.webp",
-              "think": "frontend/public/portraits/caelis-sakura-tea-v1/think.webp",
-              "scan": "frontend/public/portraits/caelis-sakura-tea-v1/scan.webp",
-              "focus": "frontend/public/portraits/caelis-sakura-tea-v1/focus.webp",
-              "waiting": "frontend/public/portraits/caelis-sakura-tea-v1/waiting.webp",
-              "listen": "frontend/public/portraits/caelis-sakura-tea-v1/listen.webp",
-              "delight": "frontend/public/portraits/caelis-sakura-tea-v1/delight.webp",
-              "dreaming": "frontend/public/portraits/caelis-sakura-tea-v1/dreaming.webp"
+              "companion": "frontend/public/portraits/caelis-sakura-tea-v2/companion.webp",
+              "think": "frontend/public/portraits/caelis-sakura-tea-v2/think.webp",
+              "scan": "frontend/public/portraits/caelis-sakura-tea-v2/scan.webp",
+              "focus": "frontend/public/portraits/caelis-sakura-tea-v2/focus.webp",
+              "waiting": "frontend/public/portraits/caelis-sakura-tea-v2/waiting.webp",
+              "listen": "frontend/public/portraits/caelis-sakura-tea-v2/listen.webp",
+              "delight": "frontend/public/portraits/caelis-sakura-tea-v2/delight.webp",
+              "dreaming": "frontend/public/portraits/caelis-sakura-tea-v2/dreaming.webp"
             }
           }
         }
@@ -204,107 +204,107 @@
   },
   "files": [
     {
-      "path": "frontend/public/models/caelis-garden-outfit-v3.glb",
+      "path": "frontend/public/models/caelis-garden-outfit-v4.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "47ddb2509c19aba2ed507e540c540ec8fccf55fa07128cddfd2b13fd22695495"
+      "sha256": "f2150d78001b668931b6781c88ef667212cf076659b98d753cfd3421972ea26d"
     },
     {
-      "path": "frontend/public/models/caelis-star-witch-v1.glb",
+      "path": "frontend/public/models/caelis-star-witch-v2.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "d4d74ebf89df64276fdd4e4e027aa46e2d08d92c3ca6c5f3fe2fc7a9cef73911"
+      "sha256": "a8dca24b6455ff6a3e57d9e76f7861463f7880e5885f72d6c7a0aeef1391d464"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/poster.png",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/poster.png",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "47d7e5d9115adf562b0c14baf985d2b88394afd7a48c4d27d796ecbce35c9720"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/companion.webp",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/companion.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "c6804f6bf2641a882b70e8328c637d7a437b9ef1f7a11adcf514c2979b8ae436"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/think.webp",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/think.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "adaca1bfc7b7fe6bb8b9cd078fead9e107973b989d3f393bdd0552fb21410f05"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/scan.webp",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/scan.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "14d1d83f69547ac1cea5667b1b840fbf4be8748f47c2061412d2b37e66254b73"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/focus.webp",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/focus.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "6f7141f0d45dcfe62f05001a97f8188fa79eb11dd580e54eb03fec58d32cafd2"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/waiting.webp",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/waiting.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "2288cc506dbb806ac1797f2b47b69382f4713658c84f9223c43369e6cf51c770"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/listen.webp",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/listen.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "7dc6bd750f5dced7d57256b02caa207f76f3bd56090293294a74b6d42661f69a"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/delight.webp",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/delight.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "168febef17ad1e87dc26abd1a48c034b6adcd0c5bf86c5a293305d4165621560"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/dreaming.webp",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/dreaming.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "deafc94f54213a8f91ec941263b670a8fc4d33ab8ccb47ab8c69aa00c85fd997"
     },
     {
-      "path": "frontend/public/models/caelis-berry-winter-v1.glb",
+      "path": "frontend/public/models/caelis-berry-winter-v2.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "c74d1baef6f6473fa6720488e105e7e15996323dce7ccf4d1d28d955d314d5ea"
+      "sha256": "dcc7b5dc0262e614f58b95626323b39332cfa9f6c8f4e7b36bd382415edec953"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/poster.png",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/poster.png",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "9cec21f9cf737e97f3e8725938aeb868887a90b1138eb5e6a638be4933708d28"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/companion.webp",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/companion.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "7043909fa254355fc370486eec1d508405edd816f5e139f19dbde1ec906a30a3"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/think.webp",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/think.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "50c7c5f77bf37a59f3eb557eab969071ef0cd082bfdfb8e03c83483270c793ce"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/scan.webp",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/scan.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "d5f223fbe121f493804c7a8a828923b98e9a1d64012b202c7a0d92be113078cc"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/focus.webp",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/focus.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "9a6141b6cfb47812cef87977ec9d2b4863867c6c397a8d15dd9f249372d17685"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/waiting.webp",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/waiting.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "a8f581237b0c3e7147aded3c005a90cf7cc7b26987e22deb008e3783ee01aa6e"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/listen.webp",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/listen.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "99e348e5365b98bebab58231de7cfa8e6abe902f99d3066f927c0ef42bff0557"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/delight.webp",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/delight.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "1d9fca4d2bf2446614bf4b0ae6e8e8845f6cdef2972e011530c72f130a4627ab"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/dreaming.webp",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/dreaming.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "e7396296b01d08493fef331df4830a830b6d801a977466d09cc993ba667ae9e4"
     },
@@ -321,7 +321,7 @@
     {
       "path": "frontend/public/models/caelis-SOURCES.md",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "d0dcec4f32ca8ce6016b1ac067cba8a74969f6d697a477feb7c202b355139b53"
+      "sha256": "69f97c107285bb9ed12d9b15f7eebf02d3a9afe8b4beef127747b06af2352e47"
     },
     {
       "path": "frontend/public/icons/caelis-avatar.png",
@@ -409,55 +409,55 @@
       "sha256": "12b37305e9ffc2e66526b8a727f416bc58a43e670ed699bcd3ac75544eae00d7"
     },
     {
-      "path": "frontend/public/models/caelis-sakura-tea-v1.glb",
+      "path": "frontend/public/models/caelis-sakura-tea-v2.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "1a6ac5428d691c073d14ecb612aca3468d8d6ae8796ac659346706a96a1b4863"
+      "sha256": "e54488357ef09d560d5fa37c6de4961b859ff5d86e25ddc6510a96ea210fa141"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/poster.png",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/poster.png",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "b61eeea0183cb60de7feb13aa3162aa3583fa1a6d6da320028528385b044567a"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/companion.webp",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/companion.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "4d3e95affeadcf69ddabc882cd94900fbca87d85b9ad7dc43d005489bd2707e9"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/think.webp",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/think.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "04aabfa9ebdb69ef98e781f93e9d030015340466432434a99bc207fee9ea08c7"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/scan.webp",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/scan.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "0ace6a08fe1878995a70e8824747342168f889269bc6eff33b15a91e6dbf93b5"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/focus.webp",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/focus.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "6e4a27effc2c7ad02a5d0fa06e65124edb497c9c9b72c583d9cb4ecb17048172"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/waiting.webp",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/waiting.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "e593b700071076a4ffc6dc0db8fd9819c471862d416d4391f957d537efe780ce"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/listen.webp",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/listen.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "ae18ba574cad1e970b711b495b47626281ad3e116b6cc80ff859b2526c0038b0"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/delight.webp",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/delight.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "fc2c33c98824099dabafa4d802b373f43e7591f53353379bb13b1752e727d46c"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/dreaming.webp",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/dreaming.webp",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "5c8b0b2d7f8e6317434ea408219418d68fd6ef2e6d5af5a9fc115daedef0e16c"
     }
   ],
-  "version": "0.7.5"
+  "version": "0.7.6"
 }

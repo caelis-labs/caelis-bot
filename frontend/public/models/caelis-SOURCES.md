@@ -22,6 +22,7 @@ Only finished runtime meshes, materials, rigs, morphs, animation and required po
 metadata are distributed. Application bundles use the finished assets listed in the character pack.
 The project license grants only rights controlled by the project contributors.
 
+Sage v4 and the three v2 outfits share a rounder palm and finger fit.
 The third sage revision refines the skirt, collar and cuffs, reshapes the hair
 locks and repaints the amber eyes and cheeks on the original rig.
 
@@ -31,26 +32,26 @@ Eight local expression/pose recipes produce 120 frames at 20fps per clip; all us
 the same neutral loop boundary. Static alpha WebP atlases and the neutral PNG
 retain the model's design lineage and the project license (`LICENSE`, `LicenseRef-MITNC-1.0`).
 
-Star Witch v1 is a complete costume variant of the same Caelis model. Its
+Star Witch v2 is a complete costume variant of the same Caelis model. Its
 silhouette and palette follow the first outfit in a user-provided design.
 The reverse, fastening, fitted sleeves and repeating star chart were developed
 for this variant. The editable source, original vector prints, generated concept
 studies and authoring scripts are in `art/caelis/star-witch`. The concept studies
-are separate from the runtime meshes and textures. The `caelis-star-witch-v1`
+are separate from the runtime meshes and textures. The `caelis-star-witch-v2`
 portraits use the eight-clip format above and were rendered directly from the
 corresponding GLB. The same lineage and license limitations apply.
 
-Berry Winter v1 follows the fourth outfit in the supplied design. Its tartan,
+Berry Winter v2 follows the fourth outfit in the supplied design. Its tartan,
 cable knit and embroidery prints, holly clip, rear closure and shearling boots
 were made for this variant. See `art/caelis/berry-winter` for the editable
 scene, vector artwork, authoring scripts and separate concept studies.
-The `caelis-berry-winter-v1` poster and eight portrait atlases come from the
+The `caelis-berry-winter-v2` poster and eight portrait atlases come from the
 finished GLB. The Caelis lineage and license limitations above apply.
 
-Sakura Tea v1 follows the second outfit in the same user-provided sheet.
+Sakura Tea v2 follows the second outfit in the same user-provided sheet.
 The left-side barrette and sash, lace, fruit print, shoes and back fastenings
 were built on the shipped Caelis body. The Blender source, original vector
 prints, scripts and generated design studies are in `art/caelis/sakura-tea`.
-The studies serve as references only. The `caelis-sakura-tea-v1` portrait
+The studies serve as references only. The `caelis-sakura-tea-v2` portrait
 atlases and poster are rendered from its GLB. The same lineage and license
 limitations apply.

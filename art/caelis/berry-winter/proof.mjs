@@ -1,6 +1,6 @@
 // Inputs to the same rig, lighting and cameras as the Star Witch review.
 export default {
- key:'builtin:caelis/berry-winter',model:'caelis-berry-winter-v1',
+ key:'builtin:caelis/berry-winter',model:'caelis-berry-winter-v2',
  title:'Berry Winter',stature:2.072,checkEveryFrame:true,sockHeight:.29,
  portrait:{centerX:.036,centerY:1.543,radius:.657},
  details:[
