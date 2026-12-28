@@ -58,7 +58,7 @@ export function PortraitAvatar({portrait,clip,animate}:{portrait:Portrait;clip:P
   return()=>{disposed=true;unsubscribe?.();observer.disconnect();document.removeEventListener('visibilitychange',sync);reduced.removeEventListener('change',sync);};
  },[portrait,clip,animate]);
  return <span className="bot-avatar portrait-avatar" role="img" aria-label="Caelis Bot" data-portrait={animate?clip:'still'}>
-  <img src={url(portrait.poster)} alt="" draggable={false} onError={event=>{if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src='/icons/caelis-avatar.png';}}}/>
+  <img key={portrait.poster} src={url(portrait.poster)} alt="" draggable={false} onError={event=>{if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src='/icons/caelis-avatar.png';}}}/>
   {animate&&<canvas key={portrait.key} ref={canvas} width={portrait.frameSize} height={portrait.frameSize} aria-hidden="true"/>}
  </span>;
 }

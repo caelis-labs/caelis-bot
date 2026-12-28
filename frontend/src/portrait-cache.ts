@@ -1,12 +1,17 @@
 // One origin-wide budget, including stale outfits and previous recipe versions.
-// 480 raw RGBA frames = 30 MiB of payload, excluding database overhead.
-const limit=480;
+// 128 raw RGBA frames = 8 MiB of payload, excluding database overhead.
+const limit=128;
 const recipe='portrait-3';
 let database:Promise<IDBDatabase>|undefined;
 function open(){
  return database??=new Promise<IDBDatabase>((resolve,reject)=>{
-  const request=indexedDB.open('caelis-model-portraits',1);
-  request.onupgradeneeded=()=>request.result.createObjectStore('frames').createIndex('created','created');
+  const request=indexedDB.open('caelis-model-portraits',2);
+  request.onupgradeneeded=()=>{
+   // Drop the previous probe's larger cache on upgrade.
+   const db=request.result;
+   if(db.objectStoreNames.contains('frames'))db.deleteObjectStore('frames');
+   db.createObjectStore('frames').createIndex('created','created');
+  };
   request.onerror=request.onblocked=()=>reject();
   request.onsuccess=()=>{
    const db=request.result;

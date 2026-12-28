@@ -8,7 +8,7 @@ import {characterSource,defaultCharacterKey,berryWinterKey,sakuraTeaKey} from '.
 import type {PortraitClip} from '../avatar-presentation';
 
 export async function openPortrait(key:string,signal:AbortSignal){
- const actor=await loadCharacter(characterSource(key,''),signal);
+ const actor=await loadCharacter(characterSource(key,''),signal,'portrait');
  const root=actor.root,scene=new Scene();
  const [x,y,r]=key===defaultCharacterKey?[0,1.445,.665]:key===berryWinterKey?[.036,1.543,.657]:key===sakuraTeaKey?[.009,1.492,.644]:[.062,1.585,.75];
  const camera=new OrthographicCamera(x-r,x+r,y+r,y-r,.1,20);

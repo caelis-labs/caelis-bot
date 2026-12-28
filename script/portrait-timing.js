@@ -27,6 +27,7 @@ const run=async()=>{
  probe.width=probe.height=40;
  const context=probe.getContext('2d',{willReadFrequently:true});
  let previous;
+ if(params.has('nocache'))Object.defineProperty(window,'indexedDB',{value:undefined});
  const duration=Number(params.get('ms')||1400);
  for(const n of (params.get('order')||'01230').split('')){
   const key=keys[n],gaps=[],visible=[],pulses=[];
@@ -63,6 +64,23 @@ const run=async()=>{
   const max=gaps.sort((a,b)=>b[0]-a[0])[0];
   const sorted=visible.sort((a,b)=>a-b);
   report(JSON.stringify({n,poster,first,changed,scroll,workers,live,marks,max,input:Math.max(...pulses.map((t,i)=>t-(pulses[i-1]??start))),tail:Math.round(last-(paint??start)),lastFrame:frame,frames:visible.length,p95:sorted[Math.floor(sorted.length*.95)],worst:sorted.at(-1)},(_,v)=>typeof v==='number'?Math.round(v):v));
+ }
+ if(params.has('memory')){
+  hidePortrait();
+  report('unmount');
+  if(!params.has('nocache')){
+   const db=await new Promise((resolve,reject)=>{
+    const request=indexedDB.open('caelis-model-portraits');
+    request.onsuccess=()=>resolve(request.result);request.onerror=reject;
+   });
+   if(db.objectStoreNames.contains('frames')){
+    const count=db.transaction('frames').objectStore('frames').count();
+    count.onsuccess=()=>report('cache '+count.result);
+   }
+   db.close();
+  }
+  await new Promise(resolve=>setTimeout(resolve,5000));
+  report('idle '+live);
  }
  report('done');
 };

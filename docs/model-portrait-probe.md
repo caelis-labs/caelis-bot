@@ -35,7 +35,7 @@ renderer, which can block the UI. Rendering failure leaves the poster.
 The worker returns raw ImageData. IndexedDB stores only generated frames,
 keyed by the built-in appearance, portrait source SHA-256, clip, frame
 and recipe revision. Bump the revision for rendering changes. Writes
-enforce a shared 480-frame budget (30 MiB of pixel payload per origin,
+enforce a shared 128-frame budget (8 MiB of pixel payload per origin,
 plus database overhead) by removing an older different clip in the same
 transaction. Storage denial, a 300 ms read timeout or a quota abort leaves
 memory playback available. A partial loop may need to decode again.
@@ -87,7 +87,82 @@ focus, waiting, listen, delight and dreaming. The script reports mean absolute
 premultiplied RGB difference on a 0–255 scale. These are sampled pixels, not
 a perceptual score or a full-loop equivalence test.
 
-## Local cache results and remaining blockers
+## Generation cost experiment
+
+The camera uses procedural head rotation and facial weights. None of the
+five embedded action clips plays in this path. The ordinary loader previously
+allocated morph attributes before removing zero targets. The shared lighting
+profile also disables frustum culling. In portrait mode the GLTFLoader now
+skips action clips and meshes' entirely empty target lists before decoding.
+This avoids requesting 38.6–56.2 MiB of nominal float arrays per load. That
+number describes accessor lengths, not physical memory savings. Keep sparse
+accessors, all actual geometry, the full joint hierarchy and corrective
+expressions. The 61 matrix palette is only 3904 bytes before texture
+padding. Remapping skin indices would endanger the joint hierarchy for
+little benefit. The actor path is unchanged. This uses the original URL from
+characterSource and does not assume any GLB hash. The reconstructed URLs
+described in #679 at 9bf5a1aa have the same contract. No combined build
+was tested.
+
+An experiment dropping primitives whose bind-space maximum Y was below
+0.76 reduced triangle submissions including shadows by only 5–10%. During
+eight WebKit switches the middle two first-frame observations went from
+266/282 to 249/266 ms. First draw still took 113–170 ms. This test rule
+would be unsafe for future poses lifting the hands. It was discarded.
+Removing shadows also changed lighting and left a 782 ms first draw in a
+slow run. Keep the original lighting and never crop an accessory or collar
+using a name or a fixed height. The 64 samples on each browser matched
+the previous sample indices and rounded error measurements.
+
+A temporary Wails v3 harness launched its own window and used its custom
+scheme to serve the local synthetic BotAvatar fixture. There was no Bot
+backend. The expected initial Appearance binding lookup was unavailable.
+Synthetic changes supplied the outfits. Eight full-loader requests with
+storage disabled showed 43–67 ms to fetch and parse, 4–9 ms to set up the
+renderer, 66–108 ms for the first render call and 1–7 ms for copy/readback.
+The render call includes shader and upload work. It does not separate GPU
+execution from driver waits. Poster readiness after switching took 15–16 ms,
+a rendered pose 165–232 ms and a changed sample 215–282 ms. Synthetic page
+input gaps during switches reached 23 ms. The sampled WebContent peak was
+267.6 MiB, dropping to about 187 MiB during the five seconds after unmount.
+Neither persistent writes nor the 7.5 MiB visible loop explain that peak.
+
+The first Wails trial skipping padding timed out of three consecutive
+1.45 s outfit windows without a moving frame. The fourth took 1016 ms.
+A second pass reached 150–266 ms on three uncached appearances. Later
+native windows stopped receiving RAF and reported hidden. Exclude those
+runs. There is no matched final Wails memory or cold-start acceptance.
+On Chrome with persistence disabled, eight switches sampled every 150 ms
+showed the largest renderer RSS fall from 321.3 to 309.6 MiB and from
+212.0 to 199.9 MiB five seconds after removal. This small single-run
+difference needs replication. Worker retirement does not guarantee prompt
+allocator return. Neither measurement includes GPU process memory.
+
+The previous 30 MiB budget was reduced to 8 MiB and the old database store
+is discarded on upgrade. A complete loop plus eight isolated poses fit.
+An older loop may be evicted and regenerated. In a Chrome profile the
+012300 sequence at 6900 ms per step ended with 120 records and 3868 KiB
+allocated under IndexedDB after shutdown. This is a footprint sample,
+not cumulative writes or a filesystem quota. The final remount took 51 ms
+and created no new worker. This single-loop cap trades cross-outfit
+replay for a smaller footprint.
+
+During concurrent Go checks one WebKit restart reread the GLB and observed
+a 579 ms display gap and a 214 ms input timer gap. A separate instrumented
+run took 346 ms on the 44th missing frame lookup, exceeding the storage
+deadline and leaving 43 records. The following process found frame zero
+but fetched the model at the end of that prefix. The exact cause of the
+579 ms gap is unknown. Stop looking up missing frames after the first
+miss in sequential playback. The next loaded run persisted 120 frames,
+had no worker on restart and reached a first frame in 308/211 ms cold/warm.
+Repeat with these optional diagnostics.
+
+```sh
+node script/portrait-timing.mjs probe chrome 'order=012300&ms=6900&memory'
+node script/portrait-timing.mjs probe webkit 'order=01230123&ms=1200&nocache'
+```
+
+## Earlier 238c3127 cache results and remaining blockers
 
 Keep this draft. A completed loop reopens without decoding a GLB. A new
 outfit still pays for model loading and the first draw, and a partial

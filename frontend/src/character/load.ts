@@ -4,8 +4,26 @@ import { CharacterAnimation } from './animation';
 import type { CharacterSource, Presentation } from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export async function loadCharacterModel(url:string,signal?:AbortSignal){
+export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'actor'|'portrait'='actor'){
  const loader=new GLTFLoader();
+ if(mode==='portrait')loader.register(parser=>({
+  name:'portrait-pose-only',
+  beforeRoot(){
+   // Portraits pose the bind skeleton directly. Avoid allocating whole
+   // arrays for the exporter's zero-filled morph padding. A sparse accessor
+   // can carry real deltas even when its base bufferView is absent.
+   const {meshes,accessors}=parser.json;
+   parser.json.animations=[];
+   type Primitive={targets?:Record<string,number>[]};
+   const empty=(index:number)=>accessors[index].bufferView===undefined&&!accessors[index].sparse;
+   for(const mesh of meshes){
+    if(!mesh.primitives.every((p:Primitive)=>p.targets?.every(target=>Object.values(target).every(empty))))continue;
+    for(const primitive of mesh.primitives)delete primitive.targets;
+    delete mesh.weights;
+   }
+   return Promise.resolve();
+  }
+ }));
  // The web surface permits local blob images under img-src. Three's
  // ImageBitmapLoader fetches the blob again under connect-src instead.
  // Keep the same network policy and decode packed PNGs as images.
@@ -95,8 +113,8 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
  return {root,player,presentation,referenceLighting,dispose(){player.dispose();releaseModel(root);}};
 }
 
-export async function loadCharacter(source:CharacterSource,signal?:AbortSignal):Promise<LoadedCharacter> {
- const gltf=await loadCharacterModel(source.url,signal);
- try{signal?.throwIfAborted();return prepareCharacter(gltf,source);}
+export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'portrait'='actor'):Promise<LoadedCharacter> {
+ const gltf=await loadCharacterModel(source.url,signal,mode);
+ try{signal?.throwIfAborted();return prepareCharacter(gltf,mode==='portrait'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);}
  catch(error){releaseModel(gltf.scene);throw error;}
 }

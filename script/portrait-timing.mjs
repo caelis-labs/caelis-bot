@@ -3,7 +3,7 @@ import {tmpdir} from 'node:os';
 import {mkdtempDisposableSync,readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {createServer} from 'node:http';
-import {spawn} from 'node:child_process';
+import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 const [mode,engine,query='',runs='1']=process.argv.slice(2);
 if(!['base','probe'].includes(mode)||!['native','chrome','webkit'].includes(engine))throw Error('Expected base|probe and native|chrome|webkit');
@@ -44,6 +44,10 @@ try{
     const done=page.waitForEvent('console',{predicate:m=>m.text()==='done',timeout:120000});
     await page.goto(url);await done;
    }finally{await browser.close()}
+   if(engine==='chrome'&&process.platform==='darwin'&&url.includes('memory')&&!url.includes('nocache')){
+    const dir=resolve(profile.path,'Default/IndexedDB');
+    console.log('Profile IndexedDB KiB',execFileSync('du',['-sk',dir]).toString().split('\t')[0]);
+   }
   }
  }
 }finally{server.close();profile.remove()}

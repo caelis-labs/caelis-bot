@@ -27,7 +27,12 @@ await page.route('**/*',r=>{
 });
 await page.goto('https://proof.invalid/');
 const metrics=await page.evaluate(async()=>{
- let workers=0;
+ let workers=0,reads=0;
+ const read=IDBObjectStore.prototype.get;
+ IDBObjectStore.prototype.get=function(...args){
+  if(this.name==='frames')reads++;
+  return read.apply(this,args);
+ };
  window.activeWorkers=0;
  window.Worker=class extends Worker{
   constructor(...args){super(...args);workers++;window.activeWorkers++}
@@ -44,13 +49,14 @@ const metrics=await page.evaluate(async()=>{
   const frame=document.querySelector('canvas')?.dataset.frame;
   if(frame){first??=now-start;frames.add(frame)}
  }while(last-start<3500);
- return {workers,poster,first,frames:frames.size,contexts,max:Math.max(...gaps),p95:gaps.sort((a,b)=>a-b)[Math.floor(gaps.length*.95)],history:document.querySelectorAll('section canvas').length};
+ return {workers,reads,poster,first,frames:frames.size,contexts,max:Math.max(...gaps),p95:gaps.sort((a,b)=>a-b)[Math.floor(gaps.length*.95)],history:document.querySelectorAll('section canvas').length};
 });
 console.log(browser.version(),metrics);
 assert.equal(metrics.history,0);
 assert.ok(metrics.poster&&metrics.frames>1);
 if(mode!=='base')assert.equal(metrics.workers+metrics.contexts,1);
 if(mode==='review'){
+ assert.equal(metrics.reads,1,'A new clip should stop looking up missing poses after its first miss');
  const keys=['builtin:caelis','builtin:caelis/star-witch','builtin:caelis/berry-winter','builtin:caelis/sakura-tea'];
  const names=['companion','think','scan','focus','waiting','listen','delight','dreaming'];
  await page.evaluate(()=>{
@@ -165,7 +171,7 @@ if(mode==='review'){
   await new Promise((resolve,reject)=>{keys.onsuccess=resolve;keys.onerror=reject;});
   db.close();
   const sleep=keys.result.filter(k=>/^portrait-\d+\/builtin:caelis\/[a-f0-9]{64}\/dreaming\/\d+$/.test(k));
-  if(keys.result.length>480||sleep.length!==120)throw Error('Cache bounds or missing frames '+keys.result.length+' / '+sleep.length);
+  if(keys.result.length>128||sleep.length!==120)throw Error('Cache bounds or missing frames '+keys.result.length+' / '+sleep.length);
   console.log('persisted',keys.result.length,'Sage sleeping',sleep.length);
   show('builtin:caelis','dreaming');
  });
