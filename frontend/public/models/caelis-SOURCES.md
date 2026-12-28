@@ -26,9 +26,12 @@ Sage v4 and the three v2 outfits share a rounder palm and finger fit.
 The third sage revision refines the skirt, collar and cuffs, reshapes the hair
 locks and repaints the amber eyes and cheeks on the original rig.
 
-The `portraits/caelis-sage-v3` finished bust atlas set is rendered from the fitted
+The `portraits/caelis-sage-v4` finished bust atlas set is rendered from the fitted
 sage-dress GLB identified by `portrait.sourceSHA256` in the official pack manifest.
-Eight local expression/pose recipes produce 120 frames at 20fps per clip; all use
+The offline Sage recipe in `art/caelis/star-witch/portraits.js` reconstructs the
+v3 acting from the archived atlases and calibration at 238c3127. Rebuild with
+`node art/caelis/star-witch/render.mjs portraits OUT --sage` using the same
+Chrome setup as Star Witch. Eight local expression/pose recipes produce 120 frames at 20fps per clip; all use
 the same neutral loop boundary. Static alpha WebP atlases and the neutral PNG
 retain the model's design lineage and the project license (`LICENSE`, `LicenseRef-MITNC-1.0`).
 

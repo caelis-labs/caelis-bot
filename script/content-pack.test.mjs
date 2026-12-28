@@ -704,7 +704,7 @@ test('shipped quiet clips yield the held meal to activity, drag and lifecycle re
 
 test('Web preview posters follow each shipped variant and never replace imported models',()=>{
  for(const [key,folder] of [
-  [defaultCharacterKey,'caelis-sage-v3'],
+  [defaultCharacterKey,'caelis-sage-v4'],
   ['builtin:caelis/star-witch','caelis-star-witch-v2'],
   ['builtin:caelis/berry-winter','caelis-berry-winter-v2'],
   ['builtin:caelis/sakura-tea','caelis-sakura-tea-v2'],

@@ -18,7 +18,7 @@ const preview=options.includes('--preview');
 const outfit=berry?(await import('../berry-winter/proof.mjs')).default:
  tea?(await import('../sakura-tea/proof.mjs')).default:undefined;
 if(mode==='boots'&&!outfit?.sockHeight)throw Error('Boot audit requires --berry');
-if(sage&&mode!=='motion'&&mode!=='sleeves')throw Error('Sage is the motion reference');
+if(sage&&mode!=='portraits'&&mode!=='motion'&&mode!=='sleeves')throw Error('Unsupported Sage proof mode');
 const transitions=options.includes('--transitions');
 if(transitions&&file!=='motion')throw Error('Transitions require an action test');
 const capped=options.includes('--cuff-control');
