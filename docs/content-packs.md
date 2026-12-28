@@ -216,13 +216,21 @@ v3 `portrait.sourceSHA256` 必须匹配变体 GLB，头像资源的许可证也�
 ### 交付验证与宿主责任
 
 [script/asset-pack.mjs](../script/asset-pack.mjs) 接收清单和列明的成品，拒绝未知合同、任意目标路径、
-软链接、遗漏文件、错误哈希、外部 GLB 引用和不允许的制作 metadata。内置清单最多 64 个文件，
-单文件 ≤16 MiB、总量 ≤64 MiB；SVG 和头像另有上述限制。公开交付目录不能包含整个制作仓库。
+软链接、遗漏文件、错误哈希、外部 GLB 引用和不允许的制作 metadata。内置清单最多 64 项，
+每份原始成品及还原后的单件上限均为 16 MiB。完整 GLB 的路径和 SHA-256 仍是交付合同。
+SVG 和头像另有上述限制。公开交付目录不能包含整个制作仓库。
 
-内置预算按 `files` 列出的原始成品统计，四套完整 GLB 逐件计入。
-构建生成的共享文件和四份增量不参与这项校验，节省的分发字节不增加清单余量。
-macOS 和 Windows 构建先执行 `asset-pack.mjs verify`。单独运行 `npm run build`
-不会执行完整预算校验。外部包按上方 v1 导入合同独立限额。
+内置角色包的**分发预算为 64 件、64 MiB**。按同一个构建编码器输出的未压缩字节计量。
+共享文件只计一次，每份增量连同 CW01 头、摘要及分段索引计一件。新增服装可能改变共享部分，
+须重新计量全组。未共享的模型、头像、声明和清单内的品牌资源按完整文件计入。
+未启用共享时每份模型按完整 GLB 计。预算仅覆盖角色包，不含应用代码等清单外资源。
+原始成品合计可以超过 64 MiB，运行时仅按请求还原，最多同时处理两份。外部
+`.caelispack` 的归档、解压总量、数量及单件限制仍按上方 v1 合同独立执行。
+
+`npm run build`（含桌面及 headless 前端）在输出时校验清单、路径、单件大小、哈希和分发预算。
+`node script/asset-pack.mjs verify` 和 smoke 使用相同编码器，并验证 GLB、头像等内容。
+`node script/asset-pack.mjs verify-dist` 逐件比对已有输出，拒绝多余的模型或画像；
+managed headless 复用前端时也执行此检查。
 
 ```sh
 node script/asset-pack.mjs verify /absolute/path/to/finished-release --strict

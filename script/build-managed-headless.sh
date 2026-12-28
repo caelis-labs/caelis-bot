@@ -23,7 +23,11 @@ esac
 BOT_UPDATE_OUTPUT="${BOT_UPDATE_OUTPUT:-$BOT_ROOT/dist/managed/$BOT_UPDATE_VERSION-linux-$BOT_UPDATE_ARCH}"
 test ! -e "$BOT_UPDATE_OUTPUT"
 mkdir -p "$BOT_UPDATE_OUTPUT/package"
-if [[ "${BOT_UPDATE_REUSE_FRONTEND:-0}" != 1 ]]; then npm run build; fi
+if [[ "${BOT_UPDATE_REUSE_FRONTEND:-0}" == 1 ]]; then
+  node script/asset-pack.mjs verify-dist
+else
+  npm run build
+fi
 test -f frontend/dist/web.html
 cmp ASSET-LICENSE.md frontend/dist/ASSET-LICENSE.md
 python3 script/caelis-runtime.py stage-headless "$BOT_UPDATE_OUTPUT/package" "linux-$BOT_UPDATE_ARCH"

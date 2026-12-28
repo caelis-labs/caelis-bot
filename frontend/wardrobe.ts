@@ -1,16 +1,17 @@
 // Build-time only. Preserve the complete GLB byte stream, including JSON order,
 // sparse morphs, duplicate views and padding. No glTF parser in the HTTP path.
 import {createHash} from 'node:crypto';
-import {readFileSync,writeFileSync} from 'node:fs';
-import {resolve} from 'node:path';
+import {readFileSync} from 'node:fs';
 import pack from '../resources/character-pack.json' with {type:'json'};
 
 const digest=(data:Buffer)=>createHash('sha256').update(data).digest();
-const candidates=pack.characters.filter(c=>c.id==='caelis')
-  .flatMap(c=>c.variants.filter(v=>v.capabilities.includes('body-v1')).map(v=>v.model));
-
-export const costumes=new Set(candidates);
-if(costumes.size<2)costumes.clear();
+export function costumePaths(manifest:typeof pack){
+  const paths=new Set(manifest.characters.filter(c=>c.id==='caelis')
+    .flatMap(c=>c.variants.filter(v=>v.capabilities.includes('body-v1')).map(v=>v.model)));
+  if(paths.size<2)paths.clear();
+  return paths;
+}
+const costumes=costumePaths(pack);
 
 // Static development servers have no Go handler. Keep their allowlist and
 // SHA check identical to the build and never write whole GLBs into dist.
@@ -27,8 +28,7 @@ function pinnedBytes(path:string){
   return bytes;
 }
 
-function model(path:string){
-  const bytes=pinnedBytes(path);
+function model(path:string,bytes:Buffer){
   if(bytes.toString('ascii',0,4)!=='glTF'||bytes.readUInt32LE(4)!==2||bytes.readUInt32LE(8)!==bytes.length)
     throw Error('Invalid GLB: '+path);
   const end=20+bytes.readUInt32LE(12);
@@ -53,8 +53,8 @@ function pair(offset:number,length:number){
   return header;
 }
 
-export function buildWardrobe(output:string){
-  const models=Array.from(costumes,model);
+export function buildWardrobe(inputs:Map<string,Buffer>,emit:(path:string,bytes:Buffer)=>void){
+  const models=Array.from(inputs,([path,bytes])=>model(path,bytes));
   if(!models.length)return;
   const others=models.slice(1).map(m=>new Set(m.ranges.map(r=>r.id)));
   const offsets=new Map<string,number>();
@@ -69,11 +69,11 @@ export function buildWardrobe(output:string){
   if(!size)throw Error('Missing shared Caelis data');
   const common=Buffer.concat(chunks);
   const hash=digest(common);
-  writeFileSync(resolve(output,'models/caelis.base'),common);
+  emit('frontend/public/models/caelis.base',common);
   for(const {path,bytes,ranges} of models){
     const header=pair(0,bytes.length);
     header.write('CW01');
-    const parts=[header,hash];
+    const parts:Buffer[]=[header,hash];
     let cursor=0;
     function literal(end:number){
       if(end>cursor)parts.push(pair(0xffffffff,end-cursor),bytes.subarray(cursor,end));
@@ -86,6 +86,6 @@ export function buildWardrobe(output:string){
       cursor=stop;
     }
     literal(bytes.length);
-    writeFileSync(resolve(output,path.slice('frontend/public/'.length)+'.delta'),Buffer.concat(parts));
+    emit(path+'.delta',Buffer.concat(parts));
   }
 }

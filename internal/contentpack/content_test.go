@@ -506,3 +506,25 @@ func TestBuiltinDefaultFollowsManifest(t *testing.T) {
 		t.Fatal("existing default selection must still load")
 	}
 }
+
+func TestImportedManifestKeepsIndependentLimits(t *testing.T) {
+	if MaxFile != 16<<20 || MaxPack != 64<<20 || MaxFiles != 128 {
+		t.Fatal("import limits changed")
+	}
+	m := testPack(t).Manifest
+	m.Files[1].Size = MaxFile + 1
+	if err := validateManifest(m); err == nil || !strings.Contains(err.Error(), "invalid file") {
+		t.Fatalf("oversized model: %v", err)
+	}
+	m.Files[1].Size = MaxFile
+	for _, path := range []string{"second.glb", "third.glb", "fourth.glb"} {
+		m.Files = append(m.Files, File{path, m.Files[1].SHA256, MaxFile})
+	}
+	if err := validateManifest(m); err == nil || !strings.Contains(err.Error(), "unpacked content exceeds") {
+		t.Fatalf("oversized pack: %v", err)
+	}
+	m.Files = make([]File, MaxFiles+1)
+	if err := validateManifest(m); err == nil || !strings.Contains(err.Error(), "content count limit") {
+		t.Fatalf("too many resources: %v", err)
+	}
+}
