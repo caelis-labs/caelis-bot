@@ -4,16 +4,24 @@ import { CharacterAnimation } from './animation';
 import type { CharacterSource, Presentation } from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'actor'|'portrait'='actor'){
+export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'portrait'|'costume'='actor'){
  const loader=new GLTFLoader();
- if(mode==='portrait')loader.register(parser=>({
-  name:'portrait-pose-only',
+ if(mode!=='actor')loader.register(parser=>({
+  name:'caelis-rig',
   beforeRoot(){
-   // Portraits pose the bind skeleton directly. Avoid allocating whole
-   // arrays for the exporter's zero-filled morph padding. A sparse accessor
-   // can carry real deltas even when its base bufferView is absent.
-   const {meshes,accessors}=parser.json;
-   parser.json.animations=[];
+   const {nodes,scenes,meshes,accessors}=parser.json;
+   if(mode==='costume'){
+    // exchangeCostume keeps the live face and body. Keep the hair
+    // as bind-pose anchor and all garment, accessory and joint nodes.
+    for(const scene of scenes){
+     scene.nodes=scene.nodes.filter((i:number)=>!['Caelis_body','Caelis_face'].includes(nodes[i].name));
+    }
+   }
+   if(mode!=='rig')parser.json.animations=[];
+   // Skip exporter padding before Three allocates dense zero arrays.
+   // Preserve sparse deltas and any weight tracks on the full actor.
+   if(parser.json.animations?.some((clip:{channels:{target:{path:string}}[]})=>
+    clip.channels.some(channel=>channel.target.path==='weights')))return Promise.resolve();
    type Primitive={targets?:Record<string,number>[]};
    const empty=(index:number)=>accessors[index].bufferView===undefined&&!accessors[index].sparse;
    for(const mesh of meshes){
@@ -22,7 +30,7 @@ export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'ac
     delete mesh.weights;
    }
    return Promise.resolve();
-  }
+  },
  }));
  // The web surface permits local blob images under img-src. Three's
  // ImageBitmapLoader fetches the blob again under connect-src instead.
@@ -113,8 +121,9 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
  return {root,player,presentation,referenceLighting,dispose(){player.dispose();releaseModel(root);}};
 }
 
-export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'portrait'='actor'):Promise<LoadedCharacter> {
- const gltf=await loadCharacterModel(source.url,signal,mode);
- try{signal?.throwIfAborted();return prepareCharacter(gltf,mode==='portrait'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);}
+export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'portrait'|'costume'='actor'):Promise<LoadedCharacter> {
+ const rig=source.bundled&&source.presentation.rig==='desktop-pet-v1';
+ const gltf=await loadCharacterModel(source.url,signal,rig&&mode==='actor'?'rig':mode);
+ try{signal?.throwIfAborted();return prepareCharacter(gltf,mode!=='actor'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);}
  catch(error){releaseModel(gltf.scene);throw error;}
 }

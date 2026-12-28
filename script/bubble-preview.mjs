@@ -1,5 +1,6 @@
 // Disposable UI fixture: serves the built React surfaces with synthetic facts.
 // No application data, native backend connection or model requests.
+import {previewCostume} from '../frontend/wardrobe.ts';
 import {createServer} from 'node:http';
 import {createHash} from 'node:crypto';
 import {readFileSync,writeFileSync} from 'node:fs';
@@ -1067,10 +1068,10 @@ const server=createServer((req,res)=>{
   res.setHeader('Content-Type','application/json');res.end(readFileSync(process.env.BOT_READER_SAMPLES));return;
  }
  if(mediaCase && path==='/companion-landscape.svg'){res.setHeader('Content-Type','image/svg+xml');res.end(companionImage);return;}
- if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v3/poster.png').toString('base64')).replaceAll('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?mediaSetup+a2uiFixture:'')+localFiles+toolReplay+longWorker+(process.env.BOT_PREVIEW_FIXTURE==='ambient-placeholder'?ambientPlaceholderFixture:''));return;}
+ if(path==='/wails/runtime.js'){res.setHeader('Content-Type','text/javascript');res.end(runtime.replaceAll('__MEDIA_ONE__','data:image/png;base64,'+readFileSync('frontend/public/portraits/caelis-sage-v4/poster.png').toString('base64')).replaceAll('__MEDIA_TWO__','data:image/png;base64,'+readFileSync('frontend/public/icons/caelis-avatar.png').toString('base64'))+(process.env.BOT_PREVIEW_FIXTURE==='a2ui'?mediaSetup+a2uiFixture:'')+localFiles+toolReplay+longWorker+(process.env.BOT_PREVIEW_FIXTURE==='ambient-placeholder'?ambientPlaceholderFixture:''));return;}
  const file=resolve(root,'.'+(path==='/'?'/index.html':path));
  if(!file.startsWith(root+sep)){res.writeHead(403);res.end();return;}
- try {const data=readFileSync(file);res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}
+ try {const data=previewCostume(path)??readFileSync(file);res.setHeader('Content-Type',({'.mjs':'text/javascript','.js':'text/javascript','.css':'text/css','.html':'text/html','.png':'image/png'})[extname(file)]??'application/octet-stream');res.end(data);}
  catch{res.writeHead(404);res.end();}
 });
 server.listen(0,'127.0.0.1',()=>{const url='http://127.0.0.1:'+server.address().port+'/?surface='+(process.env.BOT_PREVIEW_SURFACE||'bubble')+'&lang='+(process.env.BOT_PREVIEW_LANG||'zh-CN')+'&fixture='+(process.env.BOT_PREVIEW_FIXTURE||'')+(process.env.BOT_PREVIEW_OPEN_QUOTE?'&openQuote=1':'')+(process.env.BOT_PREVIEW_OPEN_NOTICES?'&openNotices='+encodeURIComponent(process.env.BOT_PREVIEW_OPEN_NOTICES):'')+'&questionCase='+(process.env.BOT_PREVIEW_QUESTION_CASE||'')+'&width='+(process.env.BOT_PREVIEW_WIDTH||760)+'&height='+(process.env.BOT_PREVIEW_HEIGHT||672)+(process.env.BOT_PREVIEW_MEDIA_VIEWER?'&viewer=1':'')+(process.env.BOT_PREVIEW_COMBINED_SUBMITTED?'&submitted=1':'')+(process.env.BOT_PREVIEW_LOCAL_PROJECT?'&project=1':'')+(process.env.BOT_PREVIEW_DRAWER_LAYOUT?'&drawerLayout='+encodeURIComponent(process.env.BOT_PREVIEW_DRAWER_LAYOUT)+'&drawerState='+encodeURIComponent(process.env.BOT_PREVIEW_DRAWER_STATE||'open'):'');writeFileSync(process.argv[2],url);console.log(url);});

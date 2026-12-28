@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync,readFileSync,readdirSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync,readFileSync,readdirSync,statSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join,dirname} from 'node:path';
-import {readManifest,validateManifest,verifyPack,importPack,manifestPath,sha256} from './asset-pack.mjs';
+import {readManifest,validateManifest,verifyPack,distribution,importPack,manifestPath,sha256} from './asset-pack.mjs';
 
 test('chat rendering notices match the locked packages and their full license texts', () => {
  const text = file => readFileSync(file, 'utf8').replaceAll('\r\n', '\n').trimEnd();
@@ -181,6 +181,74 @@ test('timed motion requires dedicated clips and valid quiet intervals; v6 stays 
  for(const v of pack.characters[0].variants)delete v.portrait;
  pack.contractVersion=6;assert.throws(()=>validateManifest(pack));
  delete p.intervals;assert.equal(validateManifest(pack),pack);
+});
+
+test('built-in distribution charges actual emitted parts and preserves full-file checks',async t=>{
+ const root=mkdtempSync(join(tmpdir(),'caelis-budget-'));
+ t.after(()=>rmSync(root,{recursive:true,force:true}));
+ const output=join(root,'dist'),m=readManifest();
+ for(const p of [manifestPath,...m.files.map(f=>f.path)]){
+  mkdirSync(dirname(join(root,p)),{recursive:true});
+  copyFileSync(p,join(root,p));
+ }
+ const save=()=>writeFileSync(join(root,manifestPath),JSON.stringify(m));
+ const original=await distribution(root,{output});
+ // Independently inventory emitted files and the native/inline branding inputs.
+ const paths=readdirSync(output,{recursive:true}).map(p=>join(output,p)).filter(p=>statSync(p).isFile());
+ for(const f of m.files)if(!f.path.startsWith('frontend/public/'))paths.push(join(root,f.path));
+ assert.deepEqual(original,{count:paths.length,total:paths.reduce((n,p)=>n+statSync(p).size,0)});
+ assert.deepEqual(await distribution('.',{output:'frontend/dist',reuse:true}),original);
+ const c=m.characters.find(c=>c.id==='caelis'),v=c.variants[0];
+ const extra='frontend/public/models/caelis-extra.glb';
+ copyFileSync(v.model,join(root,extra));
+ m.files.push({...m.files.find(f=>f.path===v.model),path:extra});
+ c.variants.push({...v,id:'extra',model:extra});
+ // v8 removed the atlases. Cross the raw limit by one byte even with smaller outfits.
+ const padding=Math.max(0,64*1024*1024+1-m.files.reduce((n,f)=>n+statSync(join(root,f.path)).size,0));
+ if(padding)addNotice(padding);
+ save();
+ assert.ok(m.files.reduce((n,f)=>n+statSync(join(root,f.path)).size,0)>64*1024*1024);
+ await verifyPack(root);
+ const actual=await distribution(root,{output});
+ const delta=join(output,'models/caelis-extra.glb.delta');
+ assert.deepEqual(actual,{count:original.count+1+Number(padding>0),total:original.total+padding+statSync(delta).size});
+ assert.deepEqual(await distribution(root,{output,reuse:true}),actual);
+ const stale=join(output,'models/caelis-extra.glb');
+ copyFileSync(v.model,stale);
+ await assert.rejects(distribution(root,{output,reuse:true}),/unexpected distribution asset/);
+ rmSync(stale);
+ writeFileSync(delta,'bad');
+ await assert.rejects(distribution(root,{output,reuse:true}),/stale distribution asset/);
+
+ // No eligible group: every complete GLB counts.
+ const previous=m.defaultCharacter;
+ m.defaultCharacter=c.id='ordinary';save();
+ await assert.rejects(distribution(root),/distribution byte budget/);
+ c.id='caelis';m.defaultCharacter=previous;
+ function addNotice(size){
+  const path='frontend/public/models/extra-'+m.files.length+'-SOURCES.md';
+  const bytes=Buffer.alloc(size,65);
+  writeFileSync(join(root,path),bytes);
+  m.files.push({path,sha256:sha256(bytes),license:m.files[0].license});
+  save();
+ }
+ const beforePadding=m.files.length;
+ for(let remaining=64*1024*1024-actual.total;remaining>0;remaining-=16*1024*1024){
+  addNotice(Math.min(remaining,16*1024*1024));
+ }
+ assert.equal((await distribution(root)).total,64*1024*1024);
+ addNotice(1);
+ await assert.rejects(distribution(root),/distribution byte budget/);
+ m.files.splice(beforePadding);
+ while(m.files.length<63)addNotice(1);
+ assert.equal((await distribution(root)).count,64);
+ addNotice(1);
+ await assert.rejects(distribution(root),/distribution file count/);
+ m.files.pop();save();
+ writeFileSync(join(root,extra),Buffer.alloc(16*1024*1024+1));
+ await assert.rejects(distribution(root),/asset size/);
+ writeFileSync(join(root,extra),'bad');
+ await assert.rejects(distribution(root),/hash mismatch/);
 });
 
 test('v8 ships checked model posters without sheets',()=>{

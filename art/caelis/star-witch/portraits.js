@@ -10,8 +10,8 @@ const clips=['companion','think','scan','focus','waiting','listen','delight','dr
 
 import {expression} from '../../../frontend/src/character/portrait-pose';
 
-export async function render(buffer,preview=false,{outfit}={}){
- const {centerX,centerY,radius}=outfit?.portrait??{centerX:.062,centerY:1.585,radius:.75};
+export async function render(buffer,preview=false,{outfit,sage}={}){
+ const {centerX,centerY,radius}=sage?{centerX:0,centerY:1.4475,radius:.675}:outfit?.portrait??{centerX:.062,centerY:1.585,radius:.75};
  const {scene:root}=await new GLTFLoader().parseAsync(buffer,'');
  pruneEmptyViewTargets(root);
  const views=new ViewCorrectives(root),scene=new Scene();
@@ -43,7 +43,7 @@ export async function render(buffer,preview=false,{outfit}={}){
  for(const name of clips){
   let maxRadius=0;
   for(let i=0;i<frames;i++){
-   const {weights,turn}=expression(name,i/(frames-1));
+   const {weights,turn}=expression(name,i/(frames-1),sage);
    head.quaternion.copy(bind).multiply(q.setFromEuler(turn));
    for(const m of morphs)for(const target of facialTargets){
     const j=m.morphTargetDictionary[target];

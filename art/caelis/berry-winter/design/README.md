@@ -5,7 +5,7 @@
 These three illustrated studies were made with OpenAI ImageGen before modeling.
 The visual references were the **rightmost, fourth** outfit on the supplied
 four-look sheet (SHA-256 `2e58727cafa4b87b4b28c541317314e42a7e23a5b91abe0443ae71046e6af506`)
-and views rendered from the released [Sage Dress v3](../../../../frontend/public/models/caelis-garden-outfit-v3.glb).
+and views rendered from the released [Sage Dress v3](https://github.com/caelis-labs/caelis-bot/blob/v0.40.0/frontend/public/models/caelis-garden-outfit-v3.glb).
 The original illustration remains with its owner.
 
 - Keep the fitted head, amber star pupils, pink curls, forelock and stance of

@@ -1,6 +1,6 @@
 # Caelis · 樱粉茶会 / Sakura Tea
 
-[Design studies](design/README.md) · [Editable scene](sakura-tea.blend) · [Finished GLB](../../../frontend/public/models/caelis-sakura-tea-v1.glb) · [Portraits](../../../frontend/public/portraits/caelis-sakura-tea-v1) · [Source and license](../../../frontend/public/models/caelis-SOURCES.md)
+[Design studies](design/README.md) · [Editable scene](sakura-tea.blend) · [Finished GLB](../../../frontend/public/models/caelis-sakura-tea-v2.glb) · [Portraits](../../../frontend/public/portraits/caelis-sakura-tea-v2) · [Source and license](../../../frontend/public/models/caelis-SOURCES.md)
 
 Choose **樱粉茶会** or **Sakura Tea** in Settings → Appearance → Character and outfit.
 The selection persists. Caelis starts in the sage dress on a new profile.
@@ -14,7 +14,7 @@ The selection persists. Caelis starts in the sage dress on a new profile.
 The source for every cut is [shipped-sage-dress.blend](../shipped-sage-dress.blend).
 [The shared hand fit](../fit_hands.py) runs once on a temporary copy before
 cutting. The result uses the same body and hand poses as the [bundled sage
-dress](../../../frontend/public/models/caelis-garden-outfit-v3.glb), Star
+dress](../../../frontend/public/models/caelis-garden-outfit-v4.glb), Star
 Witch and Berry Winter. The four outfits share the 61-joint armature, face,
 amber eyes, curl, hair, five clips and view corrections.
 
@@ -56,11 +56,11 @@ A product build only consumes the finished assets.
 source script/env.sh
 d=art/caelis/sakura-tea
 out=.cache/art/sakura
-# Re-export the saved scene, which already has the fitted hands.
+# Compose the saved garment with the fitted stock and export.
 bash "$d/export.sh"
 # To regenerate the two prints and replace the scene from stock, run
 # bash "$d/export.sh" --cut
-cmp "$out/caelis-sakura-tea-v1.glb" frontend/public/models/caelis-sakura-tea-v1.glb
+cmp "$out/caelis-sakura-tea-v2.glb" frontend/public/models/caelis-sakura-tea-v2.glb
 node script/asset-pack.mjs verify
 node --test script/night-rest.test.mjs script/content-pack.test.mjs
 go test ./internal/contentpack
@@ -90,8 +90,8 @@ for suite in standard transitions; do
   node "$review" motion "$run" "${flags[@]}"
   node "$review" sleeves "$run" "${flags[@]}"
   blender -b --factory-startup --disable-autoexec --python-exit-code 1 \
-    --python art/caelis/check-hands.py -- "$out/caelis-sakura-tea-v1.glb" "$run/frames.json"
-  blender -b --factory-startup --disable-autoexec "$d/sakura-tea.blend" \
+    --python art/caelis/check-hands.py -- "$out/caelis-sakura-tea-v2.glb" "$run/frames.json"
+  blender -b --factory-startup --disable-autoexec "$out/sakura-tea.blend" \
     --python-exit-code 1 --python "$d/measure-fit.py" -- "$run/frames.json" "$run/contact.json"
 done
 node "$d/sheets.mjs" "$out"

@@ -1,6 +1,6 @@
 # Caelis · Star Witch
 
-[Editable Blender scene](star-witch.blend) · [Finished model](../../../frontend/public/models/caelis-star-witch-v1.glb) · [Portraits](../../../frontend/public/portraits/caelis-star-witch-v1) · [Source and license](../../../frontend/public/models/caelis-SOURCES.md)
+[Editable Blender scene](star-witch.blend) · [Finished model](../../../frontend/public/models/caelis-star-witch-v2.glb) · [Portraits](../../../frontend/public/portraits/caelis-star-witch-v2) · [Source and license](../../../frontend/public/models/caelis-SOURCES.md)
 
 Compare the [concept sheets](design/README.md) with these **renders of the shipped-format GLB**.
 The obliques include one construction view with the lower locks temporarily hidden.
@@ -42,22 +42,9 @@ flares, lace and boot profiles are geometry. [Skirt](night-sky.svg) and
 The scene packs both raster maps. The artist can open it directly without
 external libraries or scripts.
 
-To regenerate the editable scene from the sage model, start at the repository
-root. **This overwrites star-witch.blend**, including any direct edits.
-Skip this step when exporting a manually edited scene. These commands use
-Blender 5.2.1 and librsvg 2.60.0.
-
-```sh
-d=art/caelis/star-witch
-for print in night-sky sleeve; do
-  rsvg-convert "$d/$print.svg" -o "$d/$print.png"
-done
-master="$(mktemp -d)/shipped-sage-dress.blend"
-blender -b --factory-startup --disable-autoexec art/caelis/shipped-sage-dress.blend \
-  --python-exit-code 1 --python art/caelis/fit_hands.py -- "$master"
-blender -b --factory-startup --disable-autoexec "$master" \
-  --python-exit-code 1 --python "$d/make-outfit.py"
-```
+To regenerate the outfit from fitted Sage panels, run
+`bash art/caelis/cut.sh star-witch` with Blender 5.2.1 and librsvg 2.60.0.
+Review the temporary garment. Adding `--replace` overwrites direct edits.
 
 ## Re-export and verify
 
@@ -69,13 +56,9 @@ reference face. The second pass recovers expression and view targets.
 source script/env.sh
 d=art/caelis/star-witch
 out=.cache/art/witch
-mkdir -p "$out"
-scene="$d/star-witch.blend"
-blender -b --factory-startup --disable-autoexec "$scene" --python-exit-code 1 --python art/caelis/check-body.py
-blender -b --factory-startup --disable-autoexec "$scene" --python-exit-code 1 --python art/tools/export_glb.py -- "$out/base.glb" --caelis-base --costume-uv
-blender -b --factory-startup --disable-autoexec "$scene" --python-exit-code 1 --python art/tools/export_face.py -- "$out/base.glb" "$out/face.glb"
-node art/tools/finish-glb.mjs "$out/face.glb" "$out/finished.glb"
-cmp "$out/finished.glb" frontend/public/models/caelis-star-witch-v1.glb
+bash art/caelis/export.sh star-witch "$out"
+scene="$out/star-witch.blend"
+cmp "$out/caelis-star-witch-v2.glb" frontend/public/models/caelis-star-witch-v2.glb
 node --test script/night-rest.test.mjs
 node script/asset-pack.mjs verify
 ```
@@ -91,19 +74,18 @@ and `witch-transitions/motion.png`.
 ```sh
 node "$d/render.mjs" plates "$out/plates"
 node "$d/render.mjs" portraits "$out/portraits"
-master="$(mktemp -d)/shipped-sage-dress.blend"
-blender -b --factory-startup --disable-autoexec art/caelis/shipped-sage-dress.blend \
-  --python-exit-code 1 --python art/caelis/fit_hands.py -- "$master"
+bash art/caelis/export.sh sage
+master=.cache/art/sage/sage.blend
 for suite in standard transitions; do
   for variant in witch sage; do
     file="$scene"
-    model=frontend/public/models/caelis-star-witch-v1.glb
+    model=frontend/public/models/caelis-star-witch-v2.glb
     flags=()
     run="$out/$variant-$suite"
     if [ "$suite" = transitions ]; then flags+=(--transitions); fi
     if [ "$variant" = sage ]; then
       file="$master"
-      model=frontend/public/models/caelis-garden-outfit-v3.glb
+      model=frontend/public/models/caelis-garden-outfit-v4.glb
       flags+=(--sage)
     fi
     node "$d/render.mjs" motion "$run" "${flags[@]}"

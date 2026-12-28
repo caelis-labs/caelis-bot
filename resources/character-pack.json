@@ -10,7 +10,7 @@
       "variants": [
         {
           "id": "sage-dress",
-          "model": "frontend/public/models/caelis-garden-outfit-v3.glb",
+          "model": "frontend/public/models/caelis-garden-outfit-v4.glb",
           "capabilities": [
             "body-v1",
             "face-v1",
@@ -20,21 +20,36 @@
           ],
           "presentation": {
             "rig": "desktop-pet-v1",
-            "run": {"yaw": 1.15, "strideHz": [1.35, 2.5]},
-            "idle": ["idle"],
-            "activities": {"working": "working"},
-            "feedback": {"waiting": "attention", "attention": "attention", "nod": "nod", "celebrate": "celebrate"}
+            "run": {
+              "yaw": 1.15,
+              "strideHz": [
+                1.35,
+                2.5
+              ]
+            },
+            "idle": [
+              "idle"
+            ],
+            "activities": {
+              "working": "working"
+            },
+            "feedback": {
+              "waiting": "attention",
+              "attention": "attention",
+              "nod": "nod",
+              "celebrate": "celebrate"
+            }
           },
           "portrait": {
             "version": 2,
-            "sourceSHA256": "47ddb2509c19aba2ed507e540c540ec8fccf55fa07128cddfd2b13fd22695495",
+            "sourceSHA256": "f2150d78001b668931b6781c88ef667212cf076659b98d753cfd3421972ea26d",
             "frameSize": 128,
-            "poster": "frontend/public/portraits/caelis-sage-v3/poster.png"
+            "poster": "frontend/public/portraits/caelis-sage-v4/poster.png"
           }
         },
         {
           "id": "star-witch",
-          "model": "frontend/public/models/caelis-star-witch-v1.glb",
+          "model": "frontend/public/models/caelis-star-witch-v2.glb",
           "capabilities": [
             "body-v1",
             "face-v1",
@@ -44,21 +59,36 @@
           ],
           "presentation": {
             "rig": "desktop-pet-v1",
-            "run": {"yaw": 1.15, "strideHz": [1.35, 2.5]},
-            "idle": ["idle"],
-            "activities": {"working": "working"},
-            "feedback": {"waiting": "attention", "attention": "attention", "nod": "nod", "celebrate": "celebrate"}
+            "run": {
+              "yaw": 1.15,
+              "strideHz": [
+                1.35,
+                2.5
+              ]
+            },
+            "idle": [
+              "idle"
+            ],
+            "activities": {
+              "working": "working"
+            },
+            "feedback": {
+              "waiting": "attention",
+              "attention": "attention",
+              "nod": "nod",
+              "celebrate": "celebrate"
+            }
           },
           "portrait": {
             "version": 2,
-            "sourceSHA256": "d4d74ebf89df64276fdd4e4e027aa46e2d08d92c3ca6c5f3fe2fc7a9cef73911",
+            "sourceSHA256": "a8dca24b6455ff6a3e57d9e76f7861463f7880e5885f72d6c7a0aeef1391d464",
             "frameSize": 128,
-            "poster": "frontend/public/portraits/caelis-star-witch-v1/poster.png"
+            "poster": "frontend/public/portraits/caelis-star-witch-v2/poster.png"
           }
         },
         {
           "id": "berry-winter",
-          "model": "frontend/public/models/caelis-berry-winter-v1.glb",
+          "model": "frontend/public/models/caelis-berry-winter-v2.glb",
           "capabilities": [
             "body-v1",
             "face-v1",
@@ -68,21 +98,36 @@
           ],
           "presentation": {
             "rig": "desktop-pet-v1",
-            "run": {"yaw": 1.15, "strideHz": [1.35, 2.5]},
-            "idle": ["idle"],
-            "activities": {"working": "working"},
-            "feedback": {"waiting": "attention", "attention": "attention", "nod": "nod", "celebrate": "celebrate"}
+            "run": {
+              "yaw": 1.15,
+              "strideHz": [
+                1.35,
+                2.5
+              ]
+            },
+            "idle": [
+              "idle"
+            ],
+            "activities": {
+              "working": "working"
+            },
+            "feedback": {
+              "waiting": "attention",
+              "attention": "attention",
+              "nod": "nod",
+              "celebrate": "celebrate"
+            }
           },
           "portrait": {
             "version": 2,
-            "sourceSHA256": "c74d1baef6f6473fa6720488e105e7e15996323dce7ccf4d1d28d955d314d5ea",
+            "sourceSHA256": "dcc7b5dc0262e614f58b95626323b39332cfa9f6c8f4e7b36bd382415edec953",
             "frameSize": 128,
-            "poster": "frontend/public/portraits/caelis-berry-winter-v1/poster.png"
+            "poster": "frontend/public/portraits/caelis-berry-winter-v2/poster.png"
           }
         },
         {
           "id": "sakura-tea",
-          "model": "frontend/public/models/caelis-sakura-tea-v1.glb",
+          "model": "frontend/public/models/caelis-sakura-tea-v2.glb",
           "capabilities": [
             "body-v1",
             "face-v1",
@@ -92,16 +137,31 @@
           ],
           "presentation": {
             "rig": "desktop-pet-v1",
-            "run": {"yaw": 1.15, "strideHz": [1.35, 2.5]},
-            "idle": ["idle"],
-            "activities": {"working": "working"},
-            "feedback": {"waiting": "attention", "attention": "attention", "nod": "nod", "celebrate": "celebrate"}
+            "run": {
+              "yaw": 1.15,
+              "strideHz": [
+                1.35,
+                2.5
+              ]
+            },
+            "idle": [
+              "idle"
+            ],
+            "activities": {
+              "working": "working"
+            },
+            "feedback": {
+              "waiting": "attention",
+              "attention": "attention",
+              "nod": "nod",
+              "celebrate": "celebrate"
+            }
           },
           "portrait": {
             "version": 2,
-            "sourceSHA256": "1a6ac5428d691c073d14ecb612aca3468d8d6ae8796ac659346706a96a1b4863",
+            "sourceSHA256": "e54488357ef09d560d5fa37c6de4961b859ff5d86e25ddc6510a96ea210fa141",
             "frameSize": 128,
-            "poster": "frontend/public/portraits/caelis-sakura-tea-v1/poster.png"
+            "poster": "frontend/public/portraits/caelis-sakura-tea-v2/poster.png"
           }
         }
       ],
@@ -118,18 +178,73 @@
             "basic-3d-v1"
           ],
           "presentation": {
-            "idle": ["idle", "peek", "sway", "fluke", "rice", "nap"],
-            "intervals": {"peek": [32, 58], "sway": [95, 150], "fluke": [48, 85],
-                          "rice": [125, 210], "nap": [200, 330], "working": [12, 20]},
+            "idle": [
+              "idle",
+              "peek",
+              "sway",
+              "fluke",
+              "rice",
+              "nap"
+            ],
+            "intervals": {
+              "peek": [
+                32,
+                58
+              ],
+              "sway": [
+                95,
+                150
+              ],
+              "fluke": [
+                48,
+                85
+              ],
+              "rice": [
+                125,
+                210
+              ],
+              "nap": [
+                200,
+                330
+              ],
+              "working": [
+                12,
+                20
+              ]
+            },
             "lift": "lift",
-            "activities": {"working": "working", "dreaming": "dream"},
-            "feedback": {"touch": "nod", "greet": "greet", "waiting": "ask", "attention": "attention", "nod": "nod", "celebrate": "celebrate"},
+            "activities": {
+              "working": "working",
+              "dreaming": "dream"
+            },
+            "feedback": {
+              "touch": "nod",
+              "greet": "greet",
+              "waiting": "ask",
+              "attention": "attention",
+              "nod": "nod",
+              "celebrate": "celebrate"
+            },
             "turn": 0.4,
             "pointer": {
-              "origin": [0.5, 0.66], "inertia": 0.60,
-              "head": "head", "chest": "chest", "eyes": "acting_iris",
-              "hair": ["hair.L", "hair.R", "hair.back"],
-              "tail": ["tail.base", "tail.flukes", "tail.fan"]
+              "origin": [
+                0.5,
+                0.66
+              ],
+              "inertia": 0.6,
+              "head": "head",
+              "chest": "chest",
+              "eyes": "acting_iris",
+              "hair": [
+                "hair.L",
+                "hair.R",
+                "hair.back"
+              ],
+              "tail": [
+                "tail.base",
+                "tail.flukes",
+                "tail.fan"
+              ]
             }
           },
           "avatar": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
@@ -152,27 +267,27 @@
   },
   "files": [
     {
-      "path": "frontend/public/models/caelis-garden-outfit-v3.glb",
+      "path": "frontend/public/models/caelis-garden-outfit-v4.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "47ddb2509c19aba2ed507e540c540ec8fccf55fa07128cddfd2b13fd22695495"
+      "sha256": "f2150d78001b668931b6781c88ef667212cf076659b98d753cfd3421972ea26d"
     },
     {
-      "path": "frontend/public/models/caelis-star-witch-v1.glb",
+      "path": "frontend/public/models/caelis-star-witch-v2.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "d4d74ebf89df64276fdd4e4e027aa46e2d08d92c3ca6c5f3fe2fc7a9cef73911"
+      "sha256": "a8dca24b6455ff6a3e57d9e76f7861463f7880e5885f72d6c7a0aeef1391d464"
     },
     {
-      "path": "frontend/public/portraits/caelis-star-witch-v1/poster.png",
+      "path": "frontend/public/portraits/caelis-star-witch-v2/poster.png",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "47d7e5d9115adf562b0c14baf985d2b88394afd7a48c4d27d796ecbce35c9720"
     },
     {
-      "path": "frontend/public/models/caelis-berry-winter-v1.glb",
+      "path": "frontend/public/models/caelis-berry-winter-v2.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "c74d1baef6f6473fa6720488e105e7e15996323dce7ccf4d1d28d955d314d5ea"
+      "sha256": "dcc7b5dc0262e614f58b95626323b39332cfa9f6c8f4e7b36bd382415edec953"
     },
     {
-      "path": "frontend/public/portraits/caelis-berry-winter-v1/poster.png",
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/poster.png",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "9cec21f9cf737e97f3e8725938aeb868887a90b1138eb5e6a638be4933708d28"
     },
@@ -189,7 +304,7 @@
     {
       "path": "frontend/public/models/caelis-SOURCES.md",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "77b22d2f25cdf3a26fe860559228b88c291fbfdf7cfa9eb9c8bd1f034deda40b"
+      "sha256": "390937560e3f78cd47220fc3b370b30316136a90a6688a2531308ae04c53a4ba"
     },
     {
       "path": "frontend/public/icons/caelis-avatar.png",
@@ -217,9 +332,9 @@
       "sha256": "212f7cf89ba7afd64aab50519d5fe1d4b20be67c43336e3a72946340808c215c"
     },
     {
-      "path": "frontend/public/portraits/caelis-sage-v3/poster.png",
+      "path": "frontend/public/portraits/caelis-sage-v4/poster.png",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "cc20430dff7a8078570560bccab4e30ca6d1079faf937d9bfba9a6111668e236"
+      "sha256": "f0bd886204f69bd660c96ba2da32616312a008196368608d6fc815c6c45de013"
     },
     {
       "path": "frontend/public/models/whale-girl-maid-v1.glb",
@@ -237,12 +352,12 @@
       "sha256": "12b37305e9ffc2e66526b8a727f416bc58a43e670ed699bcd3ac75544eae00d7"
     },
     {
-      "path": "frontend/public/models/caelis-sakura-tea-v1.glb",
+      "path": "frontend/public/models/caelis-sakura-tea-v2.glb",
       "license": "LicenseRef-MITNC-1.0",
-      "sha256": "1a6ac5428d691c073d14ecb612aca3468d8d6ae8796ac659346706a96a1b4863"
+      "sha256": "e54488357ef09d560d5fa37c6de4961b859ff5d86e25ddc6510a96ea210fa141"
     },
     {
-      "path": "frontend/public/portraits/caelis-sakura-tea-v1/poster.png",
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/poster.png",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "b61eeea0183cb60de7feb13aa3162aa3583fa1a6d6da320028528385b044567a"
     }

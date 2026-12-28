@@ -1,4 +1,4 @@
-"""Run in Blender with shipped-sage-dress.blend to review the fitted body."""
+"""Run in Blender on the composed wardrobe scene to review the fitted body."""
 import bpy
 import bmesh
 import numpy as np
@@ -48,6 +48,14 @@ for vertex in body.data.vertices:
 # Track edges across shoulders and hips over the entire authored motion.
 # Very short tessellation edges amplify floating-point noise.
 rest = positions(body.data)
+# The approved fit rounds both palms without lengthening the fingers.
+# Measure a 4 mm bind-space band through the palm, clear of the thumb tip.
+assert body.get("caelisHandFit") == 1 and body.get("caelisRoundHands") == 1
+for side in (-1, 1):
+    palm = rest[(np.abs(side*rest[:, 0] - .480) < .002) &
+                (rest[:, 2] > .620) & (rest[:, 2] < .800)]
+    depth, width = np.ptp(palm[:, 1:], axis=0) * 1000
+    assert 50 < depth < 53 and 60 < width < 63, (side, depth, width)
 edges = np.array([edge.vertices[:] for edge in body.data.edges])
 starts, ends = edges.T
 centers = (rest[starts] + rest[ends]) / 2
