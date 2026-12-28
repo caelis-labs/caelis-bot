@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.41.0](https://github.com/caelis-labs/caelis-bot/compare/v0.40.0...v0.41.0) (2026-12-28)
+
+
+### Features
+
+* **chat:** render built-in portraits from local character models ([#678](https://github.com/caelis-labs/caelis-bot/issues/678)) ([60edcfe](https://github.com/caelis-labs/caelis-bot/commit/60edcfe56313af3453dfa83863310752b30a8745))
+* **settings:** 将外观改为可混搭试穿的极简衣橱 ([#683](https://github.com/caelis-labs/caelis-bot/issues/683)) ([386120e](https://github.com/caelis-labs/caelis-bot/commit/386120ec0b6b832f9377673671034e8c9bbeac2a))
+* share Caelis authoring stock and deduplicate bundled outfits ([#679](https://github.com/caelis-labs/caelis-bot/issues/679)) ([f8a6dda](https://github.com/caelis-labs/caelis-bot/commit/f8a6dda3a482df9f4119fcb4b8d92b53b83d1e68))
+
 ## [0.40.0](https://github.com/caelis-labs/caelis-bot/compare/v0.39.3...v0.40.0) (2026-12-27)
 
 
