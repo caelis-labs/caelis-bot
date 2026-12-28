@@ -28,6 +28,7 @@ async function runCase(surface, scenario, count) {
 const path = surface === 'desktop' ? '/?surface=context' : '/web.html#/chat';
 const profile = mkdtempSync(join(tmpdir(),'caelis-scroll-'));
 const browser = spawn(chrome,['--headless=new','--disable-background-networking','--no-first-run','--no-default-browser-check',
+ ...(process.platform === 'darwin' ? ['--use-mock-keychain','--password-store=basic'] : []),
  '--disable-component-update','--remote-debugging-port=0',`--user-data-dir=${profile}`,'about:blank'],{stdio:['ignore','ignore','pipe']});
 let stderr = '', socket;
 browser.stderr.on('data', bytes => stderr += bytes);
