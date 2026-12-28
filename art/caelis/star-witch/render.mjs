@@ -18,13 +18,13 @@ const preview=options.includes('--preview');
 const outfit=berry?(await import('../berry-winter/proof.mjs')).default:
  tea?(await import('../sakura-tea/proof.mjs')).default:undefined;
 if(mode==='boots'&&!outfit?.sockHeight)throw Error('Boot audit requires --berry');
-if(sage&&mode!=='motion'&&mode!=='sleeves')throw Error('Sage is the motion reference');
+if(sage&&mode!=='portraits'&&mode!=='motion'&&mode!=='sleeves')throw Error('Unsupported Sage proof mode');
 const transitions=options.includes('--transitions');
 if(transitions&&file!=='motion')throw Error('Transitions require an action test');
 const capped=options.includes('--cuff-control');
 if(capped&&(!sage||mode!=='sleeves'))throw Error('The control applies only to the original open sleeves');
 const rings=capped?JSON.parse(readFileSync(join(output,'cuff-rims.json'),'utf8')):undefined;
-const glb=readFileSync('frontend/public/models/'+(outfit?.model??(sage?'caelis-garden-outfit-v3':'caelis-star-witch-v1'))+'.glb');
+const glb=readFileSync('frontend/public/models/'+(outfit?.model??(sage?'caelis-garden-outfit-v4':'caelis-star-witch-v2'))+'.glb');
 const plane=readFileSync('frontend/public/models/xiaoai-paper-plane.glb');
 mkdirSync(output,{recursive:true});
 const browser=await chromium.launch({headless:true,channel:process.env.CHROME_CHANNEL});

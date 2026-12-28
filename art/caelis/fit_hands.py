@@ -1,7 +1,7 @@
 """Apply the Caelis hand fit once to a copy of a stock Sage v3 scene.
 
-Blender 5.2.1. Run this on the stock scene before cutting a new garment,
-or on an existing v3 garment before export. Never apply a second time.
+Blender 5.2.1. Wardrobe composition fits the shared stock once before
+attaching the garment. Never run the fit on a composed preview.
 """
 from math import cos, exp, radians, sin, tan
 from pathlib import Path
@@ -201,6 +201,38 @@ def pose(scene, bones):
             row[key] = [round(v, 6) if abs(v) > .0000005 else 0. for v in (q.x, q.y, q.z, q.w)]
 
 
+def round_offset(x, y, z):
+    """Return depth and width displacements in mm. X is unsigned reach."""
+    if not (445 < x < 575 and 620 < z < 800):
+        return 0., 0.
+    heel = ramp(x, 445, 484)
+    fingers = ramp(x, 502, 535)
+    thumb = ramp(y, -19, -3) * ramp(z, 711, 684)
+    # Follow the curved centre through the knuckles. Cancel part of the
+    # stock distal taper without scaling finger length or changing the pose.
+    centre = -26 + 10*ramp(x, 445, 486) - 28*ramp(x, 503, 553)
+    depth = (y-centre) * (.20 - .045*fingers)
+    thenar = exp(-((x-494)/20)**2)
+    depth += thumb * (.18*(y-1) + 2.4*thenar - depth)
+    width = .044*(z-714)*(1-.47*fingers) - 1.25*thumb*thenar
+    return heel*depth, heel*width
+
+
+def round_hands(body, strength=1.0):
+    if body.get("caelisHandFit") != 1 or body.get("caelisHandStudy") or body.get("caelisRoundHands"):
+        raise ValueError("Expected once-fitted, unrounded Caelis body")
+    if len(body.data.vertices) != 15522 or body.data.shape_keys or not 0 < strength <= 1:
+        raise ValueError("Expected v3 author mesh before shape keys and strength in (0,1]")
+    for vertex in body.data.vertices:
+        x, y, z = vertex.co
+        dy, dz = round_offset(abs(x)*1000, y*1000, z*1000)
+        if dy or dz:
+            vertex.co.y += strength*dy*.001
+            vertex.co.z += strength*dz*.001
+    body.data.update()
+    body["caelisRoundHands"] = strength
+
+
 def fit(scene):
     body = scene.objects["Caelis / continuous fitted body"]
     assert len(body.data.vertices) == 15522 and not body.data.shape_keys
@@ -214,6 +246,7 @@ def fit(scene):
     body.data.update()
     pose(scene, body.find_armature().data.bones)
     body["caelisHandFit"] = 1
+    round_hands(body)
 
 
 if __name__ == "__main__":

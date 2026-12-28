@@ -116,8 +116,8 @@ func TestBuiltWardrobe(t *testing.T) {
 
 func TestWardrobeFailureIsolation(t *testing.T) {
 	assets := builtWardrobe(t)
-	const path = "/models/caelis-sakura-tea-v1.glb"
-	const delta = "models/caelis-sakura-tea-v1.glb.delta"
+	const path = "/models/caelis-sakura-tea-v2.glb"
+	const delta = "models/caelis-sakura-tea-v2.glb.delta"
 	files := fstest.MapFS{}
 	for _, name := range []string{"models/caelis.base", delta} {
 		data, err := fs.ReadFile(assets, name)
@@ -170,7 +170,7 @@ func (w heldModel) Write(p []byte) (int, error) {
 func TestWardrobeCanceledWaiterReleasesCapacity(t *testing.T) {
 	assets := builtWardrobe(t)
 	handler := WardrobeHandler(assets, http.NotFoundHandler())
-	const path = "/models/caelis-garden-outfit-v3.glb"
+	const path = "/models/caelis-garden-outfit-v4.glb"
 	started, release := make(chan struct{}, 2), make(chan struct{})
 	var wg sync.WaitGroup
 	for range 2 {

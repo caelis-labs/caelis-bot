@@ -8,11 +8,16 @@ import {ease, envelope, facialTargets, neutralFace} from '../../../frontend/src/
 const size=128, frames=120, columns=12;
 const clips=['companion','think','scan','focus','waiting','listen','delight','dreaming'];
 
-function expression(name,p){
- const fade=envelope(p,0,1,.19),beat=Math.sin(2*Math.PI*p),look=Math.sin(4*Math.PI*p);
- const blink=1-ease(Math.abs(p-.29)*40);
+// Sage v3 calibration from #678 (238c3127), offline authoring only.
+function expression(name,p,sage=false){
+ const frame=p*(frames-1);
+ // The archived Sage atlases return to neutral earlier than they enter.
+ const fade=sage?ease(frame/14)*ease((116-frame)/16):envelope(p,0,1,.19);
+ const beat=Math.sin(2*Math.PI*p),look=Math.sin(4*Math.PI*p);
+ // Sage v3 closes twice, around atlas frames 18 and 92.
+ const blink=sage?1-ease(Math.min(Math.abs(frame-18),Math.abs(frame-92))/3):1-ease(Math.abs(p-.29)*40);
  const pose={pitch:0,yaw:0,roll:0,smile:0,raise:0,closed:blink,focus:0,joy:0,round:0};
- switch(name){
+ if(!sage) switch(name){
   case 'companion': Object.assign(pose,{yaw:.08*beat,roll:.044*beat,smile:.38});break;
   case 'scan': Object.assign(pose,{pitch:.037,yaw:.19*beat,raise:.51,round:.38});break;
   case 'think': Object.assign(pose,{pitch:.068,yaw:-.085,roll:.082,focus:.59});break;
@@ -22,11 +27,27 @@ function expression(name,p){
   case 'delight': Object.assign(pose,{pitch:-.04,roll:.05*look,joy:.97,raise:.31});break;
   case 'dreaming': Object.assign(pose,{pitch:.133+.012*look,roll:-.094,closed:1});break;
  }
+ // The original sage bust has a closer crop and much broader acting.
+ else{
+  const nod=.15*Math.exp(-(((frame-25)/5)**2));
+  const pitch=.035*beat-.01*look;
+  switch(name){
+   case 'companion': Object.assign(pose,{pitch,yaw:.11*beat,roll:.12,smile:.1});break;
+   case 'think': Object.assign(pose,{pitch:pitch-.09,yaw:.10*beat-.03,roll:.25,focus:.57,round:.45});break;
+   case 'scan': Object.assign(pose,{pitch:pitch+.005,yaw:.33*(1-ease((frame-38)/12))-.29*ease((frame-57)/12),roll:.065,raise:.54,focus:.52});break;
+   case 'focus': Object.assign(pose,{pitch:pitch+.22+.04*beat,yaw:.1*beat,roll:-.05,focus:.85,round:.49});break;
+   case 'waiting': Object.assign(pose,{pitch:pitch-.075,yaw:.08*beat-.02,roll:.22,raise:.84,smile:.12});break;
+   case 'listen': Object.assign(pose,{pitch:pitch+nod-.015,yaw:.08*beat,roll:.09,focus:.36,smile:.3});break;
+   case 'delight': Object.assign(pose,{pitch:pitch+nod-.075,yaw:.09*beat,roll:.13*Math.sin(3*Math.PI*p),joy:1});break;
+   case 'dreaming': Object.assign(pose,{pitch:pitch+.1,yaw:.03*beat,roll:.065,closed:Math.max(blink,ease((frame-18)/5))*ease((110-frame)/5)});break;
+  }
+ }
  const weights=neutralFace();
  weights.mouthSmile=pose.smile*fade;
  weights.mouthRound=pose.round*fade;
- weights.mouthFlat=pose.focus*fade;
+ weights.mouthFlat=sage&&pose.round?0:pose.focus*fade;
  weights.mouthClosed=1-weights.mouthSmile-weights.mouthRound-weights.mouthFlat-.92*pose.joy*fade;
+ if(sage&&name==='delight')weights.mouthClosed=1;
  weights.eyeSmile=pose.joy*fade;
  weights.browRaised=pose.raise*fade;
  weights.browFocused=pose.focus*.48*fade;
@@ -36,8 +57,8 @@ function expression(name,p){
  return {weights,turn};
 }
 
-export async function render(buffer,preview=false,{outfit}={}){
- const {centerX,centerY,radius}=outfit?.portrait??{centerX:.062,centerY:1.585,radius:.75};
+export async function render(buffer,preview=false,{outfit,sage}={}){
+ const {centerX,centerY,radius}=sage?{centerX:0,centerY:1.4475,radius:.675}:outfit?.portrait??{centerX:.062,centerY:1.585,radius:.75};
  const {scene:root}=await new GLTFLoader().parseAsync(buffer,'');
  pruneEmptyViewTargets(root);
  const views=new ViewCorrectives(root),scene=new Scene();
@@ -71,7 +92,7 @@ export async function render(buffer,preview=false,{outfit}={}){
   let maxRadius=0;
   ctx.clearRect(0,0,sheet.width,sheet.height);
   for(let i=0;i<frames;i++){
-   const {weights,turn}=expression(name,i/(frames-1));
+   const {weights,turn}=expression(name,i/(frames-1),sage);
    head.quaternion.copy(bind).multiply(q.setFromEuler(turn));
    for(const m of morphs)for(const target of facialTargets){
     const j=m.morphTargetDictionary[target];

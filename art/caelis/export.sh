@@ -3,8 +3,8 @@
 set -euo pipefail
 source "$(dirname "$0")/../../script/env.sh"
 case "${1:-}" in
-  sage) model=caelis-garden-outfit-v3 ;;
-  star-witch|berry-winter|sakura-tea) model=caelis-$1-v1 ;;
+  sage) model=caelis-garden-outfit-v4 ;;
+  star-witch|berry-winter|sakura-tea) model=caelis-$1-v2 ;;
   *) echo 'Expected sage, star-witch, berry-winter or sakura-tea' >&2; exit 2 ;;
 esac
 out=${2:-.cache/art/$1}
