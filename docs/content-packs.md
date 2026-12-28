@@ -126,6 +126,14 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 当前模型与品牌成品由清单决定，不依赖独立纹理下载。发布后的包版本及变体版本标识不可用
 不同字节覆盖；修订需新版本，回滚使用已审核的旧成品与清单。
 
+构建时 [Vite 插件](../frontend/wardrobe.ts) 取四套 Caelis 成品中逐字节相同的
+bufferView 交集，只打包一份 `models/caelis.base` 和每套的 `.glb.delta`。
+CW01 记录原始长度、共享数据 SHA-256 和按原序排列的引用或字面数据。
+[资源处理器](../internal/contentpack/wardrobe.go) 按原 GLB 地址还原，最多同时处理两个响应，
+仅保留共享数据摘要，按请求建立分段索引，校验后从只读资源发送。版本、范围或哈希不符时按模型不可用处理，沿用现有换装保留和冷启回退。
+成品预算、清单哈希和外部导入仍针对完整文件。开发预览使用仓库中的完整成品。
+修改格式时同步升级两端版本，并在构建后运行 `go test -count=1 ./internal/contentpack`。
+
 | 合同 | 内置交付能力 |
 | --- | --- |
 | v1 | 完整角色 GLB、回退模型、道具与 PNG/应用品牌成品；模型能力为 `body-v1`、`face-v1`、`hands-v1`、`view-v1`、`drag-run-v1` |
@@ -208,8 +216,21 @@ v3 `portrait.sourceSHA256` 必须匹配变体 GLB，头像资源的许可证也�
 ### 交付验证与宿主责任
 
 [script/asset-pack.mjs](../script/asset-pack.mjs) 接收清单和列明的成品，拒绝未知合同、任意目标路径、
-软链接、遗漏文件、错误哈希、外部 GLB 引用和不允许的制作 metadata。内置清单最多 64 个文件，
-单文件 ≤16 MiB、总量 ≤64 MiB；SVG 和头像另有上述限制。公开交付目录不能包含整个制作仓库。
+软链接、遗漏文件、错误哈希、外部 GLB 引用和不允许的制作 metadata。内置清单最多 64 项，
+每份原始成品及还原后的单件上限均为 16 MiB。完整 GLB 的路径和 SHA-256 仍是交付合同。
+SVG 和头像另有上述限制。公开交付目录不能包含整个制作仓库。
+
+内置角色包的**分发预算为 64 件、64 MiB**。按同一个构建编码器输出的未压缩字节计量。
+共享文件只计一次，每份增量连同 CW01 头、摘要及分段索引计一件。新增服装可能改变共享部分，
+须重新计量全组。未共享的模型、头像、声明和清单内的品牌资源按完整文件计入。
+未启用共享时每份模型按完整 GLB 计。预算仅覆盖角色包，不含应用代码等清单外资源。
+原始成品合计可以超过 64 MiB，运行时仅按请求还原，最多同时处理两份。外部
+`.caelispack` 的归档、解压总量、数量及单件限制仍按上方 v1 合同独立执行。
+
+`npm run build`（含桌面及 headless 前端）在输出时校验清单、路径、单件大小、哈希和分发预算。
+`node script/asset-pack.mjs verify` 和 smoke 使用相同编码器，并验证 GLB、头像等内容。
+`node script/asset-pack.mjs verify-dist` 逐件比对已有输出，拒绝多余的模型或画像；
+managed headless 复用前端时也执行此检查。
 
 ```sh
 node script/asset-pack.mjs verify /absolute/path/to/finished-release --strict

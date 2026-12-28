@@ -1,25 +1,31 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
-import { cpSync, mkdirSync } from 'node:fs';
+import { cpSync } from 'node:fs';
 import { resolve } from 'node:path';
 
-import pack from './resources/character-pack.json' with { type: 'json' };
-const runtimeFiles = pack.files.filter(f => f.path.startsWith('frontend/public/models/')||f.path.startsWith('frontend/public/portraits/')).map(f => f.path.replace('frontend/public/',''));
+import { previewCostume } from './frontend/wardrobe.ts';
+import { distribution } from './script/asset-pack.mjs';
 
 export default defineConfig({
   root: 'frontend',
   plugins: [react(), {
+    name: 'preview-character-resources',
+    configurePreviewServer(server) {
+      server.middlewares.use((req,res,next)=>{
+        const data=previewCostume(req.url??'');
+        if(!data)return next();
+        res.setHeader('Content-Type','model/gltf-binary');
+        res.end(data);
+      });
+    },
+  }, {
     name: 'current-character-resources',
     apply: 'build',
-    closeBundle() {
+    async closeBundle() {
       const output = resolve('frontend/dist');
-      mkdirSync(resolve(output, 'models'), { recursive: true });
-      cpSync(resolve('frontend/public/icons'), resolve(output, 'icons'), { recursive: true });
+      await distribution('.', {output});
+      cpSync(resolve('frontend/public/icons/provider-logos'), resolve(output, 'icons/provider-logos'), { recursive: true });
       cpSync('ASSET-LICENSE.md', resolve(output, 'ASSET-LICENSE.md'));
-      for (const file of runtimeFiles) {
-        mkdirSync(resolve(output,file,'..'),{recursive:true});
-        cpSync(resolve('frontend/public', file), resolve(output, file));
-      }
     },
   }],
   base: './',

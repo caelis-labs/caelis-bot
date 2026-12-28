@@ -104,7 +104,7 @@ func Run(assets fs.FS) error {
 			}()
 		}
 	}
-	assetHandler := application.AssetFileServerFS(assets)
+	assetHandler := contentpack.WardrobeHandler(productAssets, application.AssetFileServerFS(assets))
 	if s.content != nil {
 		assetHandler = s.content.Handler(assetHandler)
 	}
