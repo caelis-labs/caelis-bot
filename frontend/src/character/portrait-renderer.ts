@@ -4,13 +4,14 @@ import {loadCharacter} from './load';
 import {ViewCorrectives} from './view-correctives';
 import {facialTargets} from './expression-profile';
 import {expression} from './portrait-pose';
-import {characterSource,defaultCharacterKey,berryWinterKey,sakuraTeaKey} from './assets';
+import {wardrobe,characterSource,defaultCharacterKey,berryWinterKey,sakuraTeaKey} from './assets';
 import type {PortraitClip} from '../avatar-presentation';
 
 export async function openPortrait(key:string,signal:AbortSignal){
  const actor=await loadCharacter(characterSource(key,''),signal,'portrait');
  const root=actor.root,scene=new Scene();
- const [x,y,r]=key===defaultCharacterKey?[0,1.445,.665]:key===berryWinterKey?[.036,1.543,.657]:key===sakuraTeaKey?[.009,1.492,.644]:[.062,1.585,.75];
+ const headKey=wardrobe.get(key)?.head??key;
+ const [x,y,r]=headKey===defaultCharacterKey?[0,1.445,.665]:headKey===berryWinterKey?[.036,1.543,.657]:headKey===sakuraTeaKey?[.009,1.492,.644]:[.062,1.585,.75];
  const camera=new OrthographicCamera(x-r,x+r,y+r,y-r,.1,20);
  camera.position.z=5;camera.updateMatrixWorld();
  let renderer:WebGLRenderer|undefined,profile:ReturnType<typeof characterProfile>|undefined;
@@ -33,7 +34,7 @@ export async function openPortrait(key:string,signal:AbortSignal){
   const ctx=image.getContext('2d',{willReadFrequently:true})!;
   return {dispose,render(clip:PortraitClip,frame:number){
    if(gl.getContext().isContextLost())throw Error('Portrait unavailable');
-   const {weights,turn}=expression(clip,frame/119,key===defaultCharacterKey);
+   const {weights,turn}=expression(clip,frame/119,headKey===defaultCharacterKey);
    head.quaternion.copy(bind).multiply(q.setFromEuler(turn));
    for(const m of morphs)for(const target of facialTargets){
     const j=m.morphTargetDictionary![target];

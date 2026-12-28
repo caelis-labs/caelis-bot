@@ -1,4 +1,4 @@
-import { SkinnedMesh, type BufferGeometry, type Object3D } from 'three';
+import { SkinnedMesh, type Skeleton, type BufferGeometry, type Object3D } from 'three';
 
 // Only the animated, original blouse needs extra room for the shared
 // raised-arm pose. The authored source, static previews and body stay
@@ -52,9 +52,7 @@ function wardrobe(root:Object3D){
 // meshes to the spare GLB also gives its disposer the correct ownership.
 export function exchangeCostume(live:Object3D,spare:Object3D){
  const a=wardrobe(live),b=wardrobe(spare);
- if(a.skeleton.bones.length!==b.skeleton.bones.length||a.skeleton.bones.some((bone,i)=>
-  bone.name!==b.skeleton.bones[i].name||!a.skeleton.boneInverses[i].equals(b.skeleton.boneInverses[i])
- ))throw new Error('Incompatible bind pose');
+ checkBindPose(a.skeleton,b.skeleton);
  for(const [from,to] of [[a,b],[b,a]]){
   for(const {layer,meshes} of from.layers){
    to.root.add(layer);
@@ -65,4 +63,10 @@ export function exchangeCostume(live:Object3D,spare:Object3D){
  }
  const old=live.userData;
  live.userData=spare.userData;spare.userData=old;
+}
+
+export function checkBindPose(a:Skeleton,b:Skeleton){
+ if(a.bones.length!==b.bones.length||a.bones.some((bone,i)=>
+  bone.name!==b.bones[i].name||!a.boneInverses[i].equals(b.boneInverses[i])
+ ))throw new Error('Incompatible bind pose');
 }

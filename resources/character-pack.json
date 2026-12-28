@@ -360,7 +360,132 @@
       "path": "frontend/public/portraits/caelis-sakura-tea-v2/poster.png",
       "license": "LicenseRef-MITNC-1.0",
       "sha256": "b61eeea0183cb60de7feb13aa3162aa3583fa1a6d6da320028528385b044567a"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sage-v4/set.png",
+      "sha256": "41d4e8000676c49702627fc5df30fce2ea157a1a1f673eda31689cf8167d108e",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sage-v4/clothing.png",
+      "sha256": "ad0d769578c9f6d8b30547e32c29f3a48cf873887faaec292e1fb90ae0844c88",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sage-v4/headwear.png",
+      "sha256": "7a61a776579108b6ab823b6f68edc2ae00326f15a0b8dc67f9fc08bb3f153e8e",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sage-v4/with-caelis-star-witch-v2.png",
+      "sha256": "55ccce8c514b23a7221310314749ae375952151a57934d7cf0702166b6a68b5f",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sage-v4/with-caelis-berry-winter-v2.png",
+      "sha256": "7179ae7a0f057a6c9b11574a66b9b76bdac50c0b13fff16aa821c6536a5343f5",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sage-v4/with-caelis-sakura-tea-v2.png",
+      "sha256": "ceb84d41a47e1ad4413a01f189466cec918a51fa0aa757ef3d2fb3702ded1148",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v2/set.png",
+      "sha256": "f4b56607120c8250859fcf5f76e75005e7f81ac38c4c1281cb08ccb278bb75f7",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v2/clothing.png",
+      "sha256": "6618ee48b4bf78ebad190bdaa4965cacb79ed544835c421baf332b757778c58e",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v2/headwear.png",
+      "sha256": "729ead334c75b527352175817103aded2f7239576435a5ba20919db32f519c51",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v2/with-caelis-sage-v4.png",
+      "sha256": "47e089461c0842537fac9a9e9cb307b498ac9f2b58e416afbe2a9310ccfee221",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v2/with-caelis-berry-winter-v2.png",
+      "sha256": "30fffa0942b4e176074222e6721932479a0c796607ea5cd891769eba835fa0e0",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-star-witch-v2/with-caelis-sakura-tea-v2.png",
+      "sha256": "e04f2e9ef8d0d34e1640e13ad01a7864598de67732451cf709fa6f279c50c734",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/set.png",
+      "sha256": "001c45b58f350d0d6fdc0cb33aa057a161da68976583f7054cf6f9801579ac2e",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/clothing.png",
+      "sha256": "c6cdaf670c2b3bfa4dd50ca11eba1a5b0ee500c894921ebb26ec208fe05fe834",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/headwear.png",
+      "sha256": "ea9b18aa86cf8697fd64b2c097a57ff151393b6a11b9af9f040bbbb42c02cc3f",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/with-caelis-sage-v4.png",
+      "sha256": "a51f28a407a43e2789ef1757de73639720fe43aad40037a84abf3c9f34b9407d",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/with-caelis-star-witch-v2.png",
+      "sha256": "0c4ad45e99bafa33eb5963a4186a8606c3c7f9b0da183aa1363f1b88716d2e2b",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-berry-winter-v2/with-caelis-sakura-tea-v2.png",
+      "sha256": "5aeb853db62d25979f7887f5586d2f3fd9ed2eb38c326d997a8d8585e2bca31e",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/set.png",
+      "sha256": "e18380cd725163ecd0ccdae26b51a6ffec5bd5e83092ba30830f018903bb6d38",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/clothing.png",
+      "sha256": "1173d3db9d4e45fe24b2c582e4de6c6125d70fb38a723fe6fad8301674eb1972",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/headwear.png",
+      "sha256": "c87ec480a618a84001f8a543101703b8a8cf93acd0db495eb4c1f76053386e99",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/with-caelis-sage-v4.png",
+      "sha256": "dbf08f66b8d7819897fc17301fe1982dd3016233eb68dda8c219afb9f56179ed",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/with-caelis-star-witch-v2.png",
+      "sha256": "0ee46be7cef8c7f78edfe6c0d1cf6dbea7218b089377463220738f747934d85d",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/caelis-sakura-tea-v2/with-caelis-berry-winter-v2.png",
+      "sha256": "6a718eeff66ba850047aacba57b6c79073737332bce5037922395eaa376f58c3",
+      "license": "LicenseRef-MITNC-1.0"
+    },
+    {
+      "path": "frontend/public/portraits/whale-girl-maid-v1/set.png",
+      "sha256": "d686bcc56c7d07fabca984ce86fb81f7937c758783396a65284e57783ec22525",
+      "license": "CC-BY-NC-SA-4.0"
     }
   ],
-  "version": "0.8.0"
+  "version": "0.9.0"
 }

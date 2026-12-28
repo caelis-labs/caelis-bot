@@ -180,6 +180,13 @@ func TestRegistryLifecycleAndFences(t *testing.T) {
 	if e != nil || s.Appearance.Model == "" || s.Appearance.Avatar == "" {
 		t.Fatal(e)
 	}
+	choice := s.Characters[len(s.Characters)-1]
+	if choice.ID != sel.Character || choice.Model != s.Appearance.Model || choice.Poster != s.Appearance.Avatar {
+		t.Fatal("missing pack preview", choice)
+	}
+	if _, err := r.Select(Selection{sel.Character + "+" + defaultCharacter, "follow"}); err == nil {
+		t.Fatal("accepted mixed external pack")
+	}
 	old := s.Appearance.Revision
 	s, e = r.Select(Selection{defaultSelection().Character, avatarKey(key, "portrait")})
 	if e != nil {
@@ -526,5 +533,66 @@ func TestImportedManifestKeepsIndependentLimits(t *testing.T) {
 	m.Files = make([]File, MaxFiles+1)
 	if err := validateManifest(m); err == nil || !strings.Contains(err.Error(), "content count limit") {
 		t.Fatalf("too many resources: %v", err)
+	}
+}
+
+func TestWardrobeSelectionRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	r, err := NewRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	choices := r.BotState().Characters
+	if len(choices) != 5 {
+		t.Fatalf("unexpected catalog %v", choices)
+	}
+	for _, body := range wardrobeIDs {
+		for _, head := range wardrobeIDs {
+			key := body
+			if body != head {
+				key += "+" + head
+			}
+			before := r.BotState().Appearance
+			s, err := r.Select(Selection{key, "follow"})
+			if err != nil || s.Appearance.Key != key || s.Appearance.Revision != before.Revision+1 || s.Appearance.Avatar != "" {
+				t.Fatalf("%s: %v %v", key, s.Appearance, err)
+			}
+			data, err := os.ReadFile(filepath.Join(root, "selection.json"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			reopened, err := NewRegistry(root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			next := reopened.BotState()
+			if next.Appearance.Key != key || next.Appearance.Model != s.Appearance.Model || !slices.Equal(next.Characters, choices) {
+				t.Fatal(next)
+			}
+			after, err := os.ReadFile(filepath.Join(root, "selection.json"))
+			if err != nil || !bytes.Equal(data, after) {
+				t.Fatal("startup rewrote selection")
+			}
+		}
+	}
+	whale := "builtin:whale-girl/maid"
+	good, err := r.Select(Selection{whale, "follow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, invalid := range []string{whale + "+" + defaultCharacter, defaultCharacter + "+" + whale, defaultCharacter + "+" + defaultCharacter, defaultCharacter + "+example.pack/hat"} {
+		if got, err := r.Select(Selection{invalid, "follow"}); err == nil || got.Appearance != good.Appearance {
+			t.Fatal(invalid, err)
+		}
+	}
+	// Force an atomic replace failure independently of running as root.
+	if err := os.Remove(filepath.Join(root, "selection.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "selection.json"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := r.Select(defaultSelection()); err == nil || got.Appearance != good.Appearance || r.BotState().Appearance != good.Appearance {
+		t.Fatal("failed write changed live selection")
 	}
 }

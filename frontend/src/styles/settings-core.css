@@ -174,37 +174,37 @@
 }
 
 /* --- Appearance Settings --- */
-.settings-window .appearance-settings .character-preview {
+.settings-window .appearance-settings {
+  container-type: inline-size;
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.web-settings-panel .character-preview { height: clamp(190px, calc(100dvh - 432px), 468px); }
+.character-preview {
   position: relative;
-  height: 224px;
-  margin: 0 0 22px;
-  border: 1px solid var(--caelis-border-subtle);
-  border-radius: var(--radius-lg);
+  height: clamp(204px, calc(100dvh - 372px), 520px);
+  margin: 0;
+  border-radius: 22px;
   overflow: hidden;
-  background:
-    radial-gradient(ellipse 68% 42% at 50% 84%, color-mix(in oklab, var(--accent) 11%, transparent), transparent 72%),
-    linear-gradient(180deg, color-mix(in oklab, var(--caelis-hover) 52%, var(--caelis-content)), var(--caelis-raised));
+  background: radial-gradient(ellipse 21% 3% at 50% 96%, #70509725, transparent),
+    radial-gradient(circle closest-side, #ffffff40 98%, transparent),
+    linear-gradient(145deg, #a68afa33, #ffbbd52a 60%, #86ceef30), var(--caelis-raised);
 }
 
-.character-preview-surface {
-  width: 100%;
-  height: 100%;
-}
-
-.character-preview img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-  padding: 8px;
-  box-sizing: border-box;
-}
-
-.character-preview canvas {
+.character-preview-surface, .character-preview canvas {
   display: block;
   width: 100%;
   height: 100%;
+  cursor: grab;
+  touch-action: pan-y;
 }
-
+.character-preview > img { width: 100%; height: 100%; object-fit: contain; padding: 12px; }
+.character-preview-surface[hidden] { display: none; }
+.character-preview-surface:active { cursor: grabbing; }
+.character-preview-surface:focus-visible { outline-offset: -4px; }
 .character-preview figcaption {
   position: absolute;
   inset: 0;
@@ -212,29 +212,112 @@
   place-items: center;
   color: var(--muted);
   font-size: 12px;
+  pointer-events: none;
 }
-
-.settings-window .appearance-settings .setting-section {
-  margin: 0 0 24px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-}
-
-.character-preview-surface:has(canvas):not([hidden]) + figcaption {
+.character-preview-surface:has(canvas) + figcaption {
   place-items: end start;
   padding: 12px;
 }
 
-/* Align all 4 Appearance rows strictly to the 240px control column */
-.settings-window .appearance-settings .settings-select,
-.settings-window .appearance-settings .runtime-segments,
-.settings-window .appearance-settings .size-control {
+.wardrobe-slots, .wardrobe-actions, .wardrobe-items {
+  display: flex;
+  justify-content: safe center;
+  gap: 10px;
+}
+.settings-window .wardrobe-slots button {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  border-radius: 0;
+  box-shadow: none;
+  padding: 7px 12px;
+  border-bottom: 2px solid transparent;
+}
+.settings-window .wardrobe-slots button[aria-pressed=true] {
+  color: var(--accent);
+  font-weight: 600;
+  border-color: currentColor;
+}
+.wardrobe-items {
+  position: relative;
+  overflow-x: auto;
+  padding: 4px;
+  scroll-padding: 4px;
+}
+.settings-window .wardrobe-items button {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  flex: 0 0 clamp(78px, calc(20% - 8px), 112px);
+  min-width: 0;
+  height: 115px;
+  border-radius: 16px;
+  padding: 6px;
+  gap: 3px;
+  background: color-mix(in srgb, var(--tint, #93d8ae) 17%, var(--caelis-raised));
+  border: 2px solid transparent;
+  box-shadow: none;
+  font-size: 12px;
+}
+.wardrobe-items button:nth-child(2) { --tint: #a796fd; }
+.wardrobe-items button:nth-child(3) { --tint: #f89b9b; }
+.wardrobe-items button:nth-child(4) { --tint: #f3aaca; }
+.wardrobe-items button:nth-child(5) { --tint: #91d1fe; }
+.wardrobe-items img { width: 100%; height: 78px; object-fit: contain; }
+.wardrobe-items span { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.settings-window .appearance-settings .wardrobe-items button[aria-pressed=true] {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.wardrobe-items button[aria-pressed=true]::after {
+  content: '✓' / '';
+  position: absolute;
+  right: 4px;
+  top: 4px;
+  width: 18px;
+  line-height: 18px;
+  border-radius: 50%;
+  color: var(--caelis-content);
+  background: var(--accent);
+}
+.settings-window .wardrobe-actions button { width: min(120px, 40%); min-height: 34px; }
+.content-packs summary {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  cursor: pointer;
+  color: var(--ink);
+  font-size: 13px;
+  margin-bottom: 12px;
+  min-height: 32px;
+}
+.content-packs summary::-webkit-details-marker { display: none; }
+.content-packs summary::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-right: 1.5px solid currentColor;
+  border-bottom: 1.5px solid currentColor;
+  transform: rotate(-45deg);
+}
+.content-packs[open] summary::before { transform: rotate(45deg); }
+@container (max-width: 440px) {
+  .wardrobe-items { gap: 6px; }
+  .settings-window .wardrobe-items button { flex-basis: 75px; height: 97px; padding: 3px; }
+  .wardrobe-items img { height: 66px; }
+  .settings-window .character-preview { height: clamp(190px, calc(100dvh - 390px), 460px); }
+}
+
+.settings-window .general-settings .settings-select,
+.settings-window .general-settings .runtime-segments,
+.settings-window .general-settings .size-control {
   width: 100%;
   max-width: var(--settings-control-w);
 }
 
-.settings-window .appearance-settings .runtime-segments button {
+.settings-window .general-settings .runtime-segments button {
   padding: 5px 10px;
 }
 
@@ -1321,9 +1404,9 @@ dialog.runtime-model-compact.runtime-popover-dialog[open]::backdrop {
   }
 
   .settings-window .connections-page .runtime-model-summary,
-  .settings-window .appearance-settings .settings-select,
-  .settings-window .appearance-settings .runtime-segments,
-  .settings-window .appearance-settings .size-control,
+  .settings-window .general-settings .settings-select,
+  .settings-window .general-settings .runtime-segments,
+  .settings-window .general-settings .size-control,
   .settings-window .settings-select:has(#interface-language),
   .settings-window .terminal-choice {
     max-width: none;

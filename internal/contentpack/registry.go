@@ -29,10 +29,12 @@ type Appearance struct {
 	Key       string    `json:"key"`
 }
 type Choice struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Pack  string `json:"pack"`
-	Group string `json:"group"`
+	Model  string `json:"model,omitempty"`
+	Poster string `json:"poster,omitempty"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Pack   string `json:"pack"`
+	Group  string `json:"group"`
 }
 type Installed struct {
 	ID      string `json:"id"`
@@ -138,6 +140,19 @@ func (r *Registry) choices() (map[string]figure, map[string]string) {
 			chars[builtin.choice.ID] = builtin.figure
 		}
 	}
+	// Only reviewed built-in layers can be paired. Keep the public catalog
+	// and original selection IDs unchanged for complete outfits.
+	for _, body := range wardrobeIDs {
+		base, ok := chars[body]
+		if !ok {
+			continue
+		}
+		for _, head := range wardrobeIDs {
+			if _, ok := chars[head]; ok && body != head {
+				chars[body+"+"+head] = base
+			}
+		}
+	}
 	avatars := map[string]string{"follow": "", "builtin:avatar": ""}
 	for key, e := range r.entries {
 		local := map[string]string{}
@@ -170,7 +185,7 @@ func (r *Registry) snapshotWithSelection(selection Selection) State {
 		avatar = avatars[selection.Avatar]
 	}
 
-	s := State{Appearance: Appearance{r.revision, selection, selected.model, avatar, selection.Character}, Avatars: []Choice{{"follow", "跟随角色", "", ""}, {"builtin:avatar", "Caelis Bot", "", "内置"}}, Packs: []Installed{}, Notice: r.notice}
+	s := State{Appearance: Appearance{r.revision, selection, selected.model, avatar, selection.Character}, Avatars: []Choice{{ID: "follow", Name: "跟随角色"}, {ID: "builtin:avatar", Name: "Caelis Bot", Group: "内置"}}, Packs: []Installed{}, Notice: r.notice}
 	for _, builtin := range builtinFigures {
 		if !builtin.hidden {
 			s.Characters = append(s.Characters, builtin.choice)
@@ -188,11 +203,15 @@ func (r *Registry) snapshotWithSelection(selection Selection) State {
 		s.Packs = append(s.Packs, Installed{key, m.Name, m.Author, m.Version, m.License, active})
 		for _, c := range m.Characters {
 			for _, v := range c.Variants {
-				s.Characters = append(s.Characters, Choice{characterKey(key, c.ID, v.ID), c.Name + " · " + v.Name, key, m.Name + " · " + m.Version})
+				id := characterKey(key, c.ID, v.ID)
+				s.Characters = append(s.Characters, Choice{
+					ID: id, Name: c.Name + " · " + v.Name, Pack: key, Group: m.Name + " · " + m.Version,
+					Model: chars[id].model, Poster: chars[id].avatar,
+				})
 			}
 		}
 		for _, a := range m.Avatars {
-			s.Avatars = append(s.Avatars, Choice{avatarKey(key, a.ID), a.Name, key, m.Name + " · " + m.Version})
+			s.Avatars = append(s.Avatars, Choice{ID: avatarKey(key, a.ID), Name: a.Name, Pack: key, Group: m.Name + " · " + m.Version})
 		}
 	}
 	return s
@@ -236,21 +255,30 @@ func (r *Registry) read(e entry) (*Pack, error) {
 	}
 	return p, err
 }
+
+// ErrSelectionRejected certifies that the saved selection was not replaced.
+// A timeout during replacement must remain unconfirmed.
+var ErrSelectionRejected = errors.New("selection rejected")
+
 func (r *Registry) Select(s Selection) (State, error) {
 	s = resolveBuiltinSelection(s)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if !r.validSelection(s) {
-		return r.snapshot(), errors.New("外观不存在，请重新选择")
+		return r.snapshot(), errors.Join(ErrSelectionRejected, errors.New("外观不存在，请重新选择"))
 	}
 	for key, e := range r.entries {
 		if strings.HasPrefix(s.Character, key+"/") || strings.HasPrefix(s.Avatar, key+"/") {
 			if _, err := r.read(e); err != nil {
-				return r.snapshot(), errors.New("内容包已损坏，请重新导入")
+				return r.snapshot(), errors.Join(ErrSelectionRejected, errors.New("内容包已损坏，请重新导入"))
 			}
 		}
 	}
-	if err := localstate.Write(filepath.Join(r.root, "selection.json"), s); err != nil {
+	if err := localstate.WriteAdmission(filepath.Join(r.root, "selection.json"), s); err != nil {
+		var failure *localstate.WriteError
+		if errors.As(err, &failure) && !failure.MayHavePublished {
+			return r.snapshot(), errors.Join(ErrSelectionRejected, err)
+		}
 		return r.snapshot(), err
 	}
 	r.selection = s

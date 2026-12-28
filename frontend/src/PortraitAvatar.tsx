@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import {defaultCharacterKey} from './character/assets';
+import {defaultCharacterKey,wardrobe,characterSource} from './character/assets';
 import pack from '../../resources/character-pack.json';
 import {subscribePortrait} from './portrait-stream';
 import type { PortraitClip } from './avatar-presentation';
@@ -15,9 +15,16 @@ for(const variant of character?.variants??[]){
  const key=variant.id===pack.defaultVariant?defaultCharacterKey:`${defaultCharacterKey}/${variant.id}`;
  portraits.set(key,{hash:portrait.sourceSHA256,poster:portrait.poster,frameSize:portrait.frameSize,key});
 }
+for(const [key,{body,head}] of wardrobe){
+ if(body===head)continue;
+ const base=portraits.get(body),donor=portraits.get(head);
+ if(!base||!donor)continue;
+ const poster=characterSource(key,'').poster!;
+ portraits.set(key,{...base,key,poster,hash:base.hash+'+'+donor.hash});
+}
 export const portraitFor=(key:string)=>portraits.get(key);
 export const builtinPortrait=portraitFor(defaultCharacterKey);
-const url=(path:string)=>`/${path.replace(/^frontend\/public\//,'')}`;
+const url=(path:string)=>path.replace(/^frontend\/public\//,'/');
 export function PortraitAvatar({portrait,clip,animate}:{portrait:Portrait;clip:PortraitClip;animate:boolean}){
  const canvas=useRef<HTMLCanvasElement>(null);
 

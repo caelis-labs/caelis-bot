@@ -9,7 +9,7 @@ import validator from 'gltf-validator';
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
 after(()=>server.close());
 const {CharacterAnimation}=await server.ssrLoadModule('/src/character/animation.ts');
-const {characterSource,defaultCharacterKey,fallbackCharacter}=await server.ssrLoadModule('/src/character/assets.ts');
+const {characterSource,defaultCharacterKey,fallbackCharacter,wardrobe,outfits,lookKey,isCostume}=await server.ssrLoadModule('/src/character/assets.ts');
 const {prepareCharacter,loadCharacter}=await server.ssrLoadModule('/src/character/load.ts');
 const {modelQueue}=await server.ssrLoadModule('/src/character/model-queue.ts');
 const {exchangeCostume}=await server.ssrLoadModule('/src/character/costume.ts');
@@ -704,7 +704,7 @@ test('shipped quiet clips yield the held meal to activity, drag and lifecycle re
  assert.ok(clear(),'releasing the model clears the prop');
 });
 
-test('Web preview posters follow each shipped variant and never replace imported models',()=>{
+test('Wardrobe posters follow each shipped variant and never replace imported models',()=>{
  for(const [key,folder] of [
   [defaultCharacterKey,'caelis-sage-v4'],
   ['builtin:caelis/star-witch','caelis-star-witch-v2'],
@@ -786,11 +786,35 @@ test('shipped costume decodes exchange all layers without decoding a second body
  assert.ok(shapes(actor.root).length);
  assert.deepEqual(shapes(actor.root),shapes(live.root));
  assert.equal(actor.player.animates,live.player.animates);
- for(const key of ['builtin:caelis/star-witch','builtin:caelis/berry-winter','builtin:caelis/sakura-tea',defaultCharacterKey]){
+ const signature=layer=>{
+  const meshes=[];
+  layer.traverse(m=>{if(m.isSkinnedMesh)meshes.push([m.material.name,m.geometry.attributes.position.count]);});
+  return JSON.stringify(meshes);
+ };
+ const expected=new Map();
+ assert.equal(wardrobe.size,16);
+ assert.equal(isCostume('builtin:whale-girl/maid'),false);
+ for(const id of outfits){
+  const source=characterSource(id,'');
+  const model=await loadCharacter(source,new AbortController().signal,'costume');
+  expected.set(id,['Caelis_clothing','Caelis_accessories'].map(name=>signature(model.root.getObjectByName(name))));
+  model.dispose();
+  for(const slot of ['set','clothing','headwear'])assert.equal(readFileSync('frontend/public'+source.poster.replace('poster.png',slot+'.png')).toString('ascii',1,4),'PNG');
+ }
+ for(const bodyID of outfits)for(const headID of outfits){
+  const key=lookKey(bodyID,headID);
+  assert.ok(isCostume(key));
+  if(bodyID!==headID){
+   const {poster,headURL}=characterSource(key,'');
+   assert.equal(headURL,characterSource(headID,'').url);
+   const png=readFileSync('frontend/public'+poster);
+   assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[128,128]);
+  }
   const spare=await loadCharacter(characterSource(key,''),new AbortController().signal,'costume');
   try{
    for(const name of ['Caelis_body','Caelis_face'])assert.equal(spare.root.getObjectByName(name),undefined);
    const layers=['Caelis_clothing','Caelis_accessories'].map(name=>spare.root.getObjectByName(name));
+   assert.deepEqual(layers.map(signature),[expected.get(bodyID)[0],expected.get(headID)[1]]);
    exchangeCostume(live.root,spare.root);
    for(const layer of layers)assert.equal(layer.parent,live.root);
    assert.equal(live.root.getObjectByName('Caelis_body'),body);

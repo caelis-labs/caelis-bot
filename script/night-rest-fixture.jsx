@@ -45,8 +45,7 @@ const bridge=async(service,method,args)=>{
   default:throw Error('Unexpected '+method);
  }
 };
-// Installing the Web transport selects the static poster. The desktop
-// settings case exercises the native model preview and its GPU lifecycle.
+// The settings case uses the desktop bridge and its real preview lifecycle.
 if(config.has('settings'))window.fixtureCall=(name,...args)=>bridge('desktop',name.split('.').at(-1),args);
 else installTransport(bridge);
 // Real-time samples use a late-night browser time zone. Deterministic
