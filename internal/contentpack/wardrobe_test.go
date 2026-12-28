@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/binary"
+	"io"
 	"io/fs"
 	"net/http"
 	"net/http/httptest"
@@ -18,14 +19,23 @@ import (
 
 func TestWardrobeRejectsDamagedRecords(t *testing.T) {
 	common := []byte("BODY")
-	b := sharedBody{common, sha256.Sum256(common)}
+	b := sharedBody{bytes.NewReader(common), sha256.Sum256(common)}
 	delta := append([]byte("CW01\x08\x00\x00\x00"), b.hash[:]...)
 	for _, word := range []uint32{0, 4, 0xffffffff, 4} {
 		delta = binary.LittleEndian.AppendUint32(delta, word)
 	}
 	delta = append(delta, "COAT"...)
 	want := Hash([]byte("BODYCOAT"))
-	if !bytes.Equal(b.restore(bytes.NewReader(delta), want), []byte("BODYCOAT")) {
+	model := b.restore(bytes.NewReader(delta), want)
+	if model == nil {
+		t.Fatal("invalid model")
+	}
+	part := make([]byte, 4)
+	if _, err := model.ReadAt(part, 2); err != nil || string(part) != "DYCO" {
+		t.Fatal("cross-span range", err)
+	}
+	result, err := io.ReadAll(model)
+	if err != nil || !bytes.Equal(result, []byte("BODYCOAT")) {
 		t.Fatal("round trip")
 	}
 	if b.restore(bytes.NewReader(append(bytes.Clone(delta), 0)), want) != nil {
@@ -133,6 +143,9 @@ func TestWardrobeFailureIsolation(t *testing.T) {
 	files[delta].Data[0] ^= 1
 	check(path, 200)
 	files["models/caelis.base"].Data[0] ^= 1
+	// Even after the digest has been initialized, the handler reads from
+	// the backing file and checks the reconstructed GLB before serving it.
+	check(path, 404)
 	handler = WardrobeHandler(files, http.NotFoundHandler())
 	check(path, 404)
 	delete(files, "models/caelis.base")

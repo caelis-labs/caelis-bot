@@ -26,8 +26,10 @@ Run from the repository root with Blender 5.2.1. The four editable outfit
 files contain garment and accessory geometry, weights, binding metadata and
 materials. Edit the shared body, rig, hair, face and actions once in
 `caelis/shipped-sage-dress.blend`. Keep that stock unfitted for Whale Girl.
-[Composition](caelis/wardrobe.py) applies [hand fitting](caelis/fit_hands.py)
-once, reconnects the skin and checks weighted joint names. Keep the
+For these four outfits, only `compose()` in [wardrobe.py](caelis/wardrobe.py)
+calls [hand fitting](caelis/fit_hands.py). Both export and recut go through
+it once per fresh stock copy. Never save a fitted preview over the stock or
+run the fit a second time. Composition also checks weighted joint names. Keep the
 `caelisLayer` tag (clothing or accessories) and armature modifier when
 editing a piece. For edits against a live body use the generated preview,
 then run the same Blender script with `-- detach /tmp/edited-outfit.blend`
@@ -49,6 +51,15 @@ star reflections share a small displacement along the face. Keep these layer
 names and relative morphs intact. Neither adjustment needs new joints or
 changes the distributed GLBs. Check the result with
 [check-hands.py](caelis/check-hands.py) and the [eye and pose tests](../script/night-rest.test.mjs).
+
+Use the loop below for unchanged-source round trips. For an intentional
+revision, review all affected exports before replacing finished assets.
+Give changed GLBs new versioned filenames and bump the pack version in
+[character-pack.json](../resources/character-pack.json). Update each
+variant’s `model`, the corresponding `files[].path` and full-file SHA-256.
+Regenerate affected portraits from that GLB and update their entries and
+`portrait.sourceSHA256`. Verify with `node script/asset-pack.mjs verify`
+and `make build`. The build regenerates the shared data and deltas.
 
 Running the Whale Girl generator replaces its editable scene.
 

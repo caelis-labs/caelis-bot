@@ -130,7 +130,7 @@ GOWORK=off go build -o .cache/content-pack ./cmd/content-pack
 bufferView 交集，只打包一份 `models/caelis.base` 和每套的 `.glb.delta`。
 CW01 记录原始长度、共享数据 SHA-256 和按原序排列的引用或字面数据。
 [资源处理器](../internal/contentpack/wardrobe.go) 按原 GLB 地址还原，最多同时处理两个响应，
-仅共享数据常驻。版本、范围或哈希不符时按模型不可用处理，沿用现有换装保留和冷启回退。
+仅保留共享数据摘要，按请求建立分段索引，校验后从只读资源发送。版本、范围或哈希不符时按模型不可用处理，沿用现有换装保留和冷启回退。
 成品预算、清单哈希和外部导入仍针对完整文件。开发预览使用仓库中的完整成品。
 修改格式时同步升级两端版本，并在构建后运行 `go test -count=1 ./internal/contentpack`。
 
@@ -218,6 +218,11 @@ v3 `portrait.sourceSHA256` 必须匹配变体 GLB，头像资源的许可证也�
 [script/asset-pack.mjs](../script/asset-pack.mjs) 接收清单和列明的成品，拒绝未知合同、任意目标路径、
 软链接、遗漏文件、错误哈希、外部 GLB 引用和不允许的制作 metadata。内置清单最多 64 个文件，
 单文件 ≤16 MiB、总量 ≤64 MiB；SVG 和头像另有上述限制。公开交付目录不能包含整个制作仓库。
+
+内置预算按 `files` 列出的原始成品统计，四套完整 GLB 逐件计入。
+构建生成的共享文件和四份增量不参与这项校验，节省的分发字节不增加清单余量。
+macOS 和 Windows 构建先执行 `asset-pack.mjs verify`。单独运行 `npm run build`
+不会执行完整预算校验。外部包按上方 v1 导入合同独立限额。
 
 ```sh
 node script/asset-pack.mjs verify /absolute/path/to/finished-release --strict
