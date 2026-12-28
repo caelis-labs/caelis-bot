@@ -776,6 +776,16 @@ test('shipped costume decodes exchange all layers without decoding a second body
  const original=globalThis.fetch;
  t.mock.method(globalThis,'fetch',(url,options)=>typeof url==='string'&&url.startsWith('/models/')?
   Promise.resolve(new Response(readFileSync('frontend/public'+url))):original(url,options));
+ const actor=await loadCharacter(characterSource(defaultCharacterKey,''),new AbortController().signal);
+ t.after(()=>actor.dispose());
+ const shapes=root=>{
+  const names=[];
+  root.traverse(node=>{if(node.morphTargetInfluences?.length)names.push(node.morphTargetDictionary);});
+  return names;
+ };
+ assert.ok(shapes(actor.root).length);
+ assert.deepEqual(shapes(actor.root),shapes(live.root));
+ assert.equal(actor.player.animates,live.player.animates);
  for(const key of ['builtin:caelis/star-witch','builtin:caelis/berry-winter','builtin:caelis/sakura-tea',defaultCharacterKey]){
   const spare=await loadCharacter(characterSource(key,''),new AbortController().signal,'costume');
   try{

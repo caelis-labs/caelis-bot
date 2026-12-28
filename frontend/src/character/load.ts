@@ -4,19 +4,31 @@ import { CharacterAnimation } from './animation';
 import type { CharacterSource, Presentation } from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'actor'|'costume'='actor'){
+export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'costume'='actor'){
  const loader=new GLTFLoader();
- if(mode==='costume')loader.register(parser=>({
-  name:'caelis-costume',
+ if(mode!=='actor')loader.register(parser=>({
+  name:'caelis-rig',
   beforeRoot(){
-   // Only exchangeCostume consumes this spare scene. Keep the hair as
-   // skeleton anchor and every garment, accessory and joint. The live
-   // actor keeps its own body, facial targets and animation mixer.
-   const {nodes,scenes}=parser.json;
-   for(const scene of scenes){
-    scene.nodes=scene.nodes.filter((i:number)=>!['Caelis_body','Caelis_face'].includes(nodes[i].name));
+   const {nodes,scenes,meshes,accessors}=parser.json;
+   if(mode==='costume'){
+    // exchangeCostume keeps the live face and body. Keep the hair
+    // as bind-pose anchor and all garment, accessory and joint nodes.
+    for(const scene of scenes){
+     scene.nodes=scene.nodes.filter((i:number)=>!['Caelis_body','Caelis_face'].includes(nodes[i].name));
+    }
    }
-   parser.json.animations=[];
+   if(mode!=='rig')parser.json.animations=[];
+   // Skip exporter padding before Three allocates dense zero arrays.
+   // Preserve sparse deltas and any weight tracks on the full actor.
+   if(parser.json.animations?.some((clip:{channels:{target:{path:string}}[]})=>
+    clip.channels.some(channel=>channel.target.path==='weights')))return Promise.resolve();
+   type Primitive={targets?:Record<string,number>[]};
+   const empty=(index:number)=>accessors[index].bufferView===undefined&&!accessors[index].sparse;
+   for(const mesh of meshes){
+    if(!mesh.primitives.every((p:Primitive)=>p.targets?.every(target=>Object.values(target).every(empty))))continue;
+    for(const primitive of mesh.primitives)delete primitive.targets;
+    delete mesh.weights;
+   }
    return Promise.resolve();
   },
  }));
@@ -94,7 +106,8 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
 }
 
 export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'costume'='actor'):Promise<LoadedCharacter> {
- const gltf=await loadCharacterModel(source.url,signal,mode);
+ const rig=source.bundled&&source.presentation.rig==='desktop-pet-v1';
+ const gltf=await loadCharacterModel(source.url,signal,rig&&mode==='actor'?'rig':mode);
  try{signal?.throwIfAborted();return prepareCharacter(gltf,mode==='costume'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);}
  catch(error){releaseModel(gltf.scene);throw error;}
 }
