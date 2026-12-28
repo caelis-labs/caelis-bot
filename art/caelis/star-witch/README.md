@@ -130,7 +130,7 @@ done
 
 For revised assets, review the new GLB and portraits together, then refresh the
 [official manifest](../../../resources/character-pack.json) and hashes as a unit.
-Atlas encoding and type on review sheets can vary by browser and platform.
+Type on review sheets can vary by browser and platform.
 
 ## Interpreting the probes
 
@@ -173,7 +173,7 @@ Atlas encoding and type on review sheets can vary by browser and platform.
   exported by the Blender fit check. It uses the same skin marker and
   requires zero exposed pixels. Those disks are never added to the product.
   Sampling cannot prove clearance under every possible combination of poses.
-- Eight 128 px portrait atlases cover 960 frames. Each frame checks every
+- Eight portrait expressions cover 960 poses. Only poster.png ships. Each frame checks every
   posed accessory vertex against the circular chat mask. The tightest v1
   margin is about 1.85 px on the waiting clip.
 - The browser cases isolate local wall time, visible time, network responses

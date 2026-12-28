@@ -17,7 +17,7 @@ import (
 )
 
 func TestRetainedWebPUsesOpaqueReadAfterSourceRemoval(t *testing.T) {
-	original, err := os.ReadFile("../../frontend/public/portraits/caelis-sage-v3/focus.webp")
+	original, err := os.ReadFile("../testsupport/testdata/sticker.webp")
 	if err != nil {
 		t.Fatal(err)
 	}

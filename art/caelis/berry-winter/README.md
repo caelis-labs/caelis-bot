@@ -1,6 +1,6 @@
 # Caelis · Berry Winter
 
-[Blender scene](berry-winter.blend) · [Runtime GLB](../../../frontend/public/models/caelis-berry-winter-v1.glb) · [Poster and atlases](../../../frontend/public/portraits/caelis-berry-winter-v1) · [Concept art](design/README.md) · [Asset notice](../../../frontend/public/models/caelis-SOURCES.md)
+[Blender scene](berry-winter.blend) · [Runtime GLB](../../../frontend/public/models/caelis-berry-winter-v1.glb) · [Poster](../../../frontend/public/portraits/caelis-berry-winter-v1) · [Concept art](design/README.md) · [Asset notice](../../../frontend/public/models/caelis-SOURCES.md)
 
 Select **莓果冬日** or **Berry Winter** under Appearance. A change of hour or
 time zone leaves the selection alone. The camera rotates around the actual
@@ -142,7 +142,7 @@ node script/asset-pack.mjs verify
   per episode. Each tests six views on every frame, 44,730 projections
   per run. An exposed pixel fails the run. These samples cannot cover
   arbitrary user input or every camera angle.
-- The eight atlas clips contain 960 poses. The tightest measured clearance
+- The eight expressions contain 960 poses. Only poster.png ships. The tightest measured clearance
   from the circular portrait edge to the holly accessory is 6.75 px at
   128 px, in `scan`. The contact sheet also decodes actual tiles at 40 and
   32 px against both backgrounds.

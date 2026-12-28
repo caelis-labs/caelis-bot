@@ -3,10 +3,10 @@ import {resolve} from 'node:path';
 import assert from 'node:assert/strict';
 import {mkdirSync,readFileSync,writeFileSync} from 'node:fs';
 const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-const [engine,mode='review',dest='output/playwright/portraits']=process.argv.slice(2);
-assert.ok(['chrome','webkit'].includes(engine)&&['review','base','probe'].includes(mode));
+const [engine,dest='output/playwright/portraits']=process.argv.slice(2);
+assert.ok(['chrome','webkit'].includes(engine));
 mkdirSync(dest,{recursive:true});
-const bundle=await build({configFile:false,resolve:{alias:mode==='base'?[]:[{find:/^\.\/PortraitAvatar$/,replacement:resolve('frontend/src/ModelPortraitAvatar.tsx')}]},publicDir:false,logLevel:'error',define:{'process.env.NODE_ENV':'"production"'},oxc:{jsx:{runtime:'automatic'}},build:{write:false,lib:{entry:'script/portrait-fixture.jsx',name:'Portrait',formats:['es']}}});
+const bundle=await build({configFile:false,publicDir:false,logLevel:'error',define:{'process.env.NODE_ENV':'"production"'},oxc:{jsx:{runtime:'automatic'}},build:{write:false,lib:{entry:'script/portrait-fixture.jsx',name:'Portrait',formats:['es']}}});
 
 const js=bundle[0].output.find(f=>f.isEntry).code,css=bundle[0].output.find(f=>f.fileName.endsWith('.css')).source;
 const browser=engine==='chrome'?await chromium.launch({channel:'chrome'}):await webkit.launch();
@@ -20,7 +20,6 @@ await page.route('**/*',r=>{
  if(path==='/')return r.fulfill({contentType:'text/html',headers:{'Content-Security-Policy':"default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'"},body:'<!doctype html><meta charset=utf-8><style>'+css+'</style><body><script type=module src="/app.js"></script>'});
  const asset=bundle[0].output.find(f=>'/'+f.fileName===path);
  if(asset)return r.fulfill({contentType:'text/javascript',body:asset.source??asset.code});
- if(/^\/old\/portraits\/[a-z0-9/-]+\.webp$/.test(path))return r.fulfill({body:readFileSync('frontend/public'+path.slice(4))});
  if(path==='/app.js')return r.fulfill({contentType:'text/javascript',body:js});
  if(/^\/(models|portraits)\/[\w./-]+$/.test(path)&&!path.includes('..'))return r.fulfill({body:readFileSync('frontend/public'+path)});
  console.log('abort',path);return r.abort();
@@ -54,8 +53,8 @@ const metrics=await page.evaluate(async()=>{
 console.log(browser.version(),metrics);
 assert.equal(metrics.history,0);
 assert.ok(metrics.poster&&metrics.frames>1);
-if(mode!=='base')assert.equal(metrics.workers+metrics.contexts,1);
-if(mode==='review'){
+assert.equal(metrics.workers+metrics.contexts,1);
+{
  assert.equal(metrics.reads,1,'A new clip should stop looking up missing poses after its first miss');
  const keys=['builtin:caelis','builtin:caelis/star-witch','builtin:caelis/berry-winter','builtin:caelis/sakura-tea'];
  const names=['companion','think','scan','focus','waiting','listen','delight','dreaming'];
@@ -77,13 +76,13 @@ if(mode==='review'){
     if(quiet?frame!==60:frame<12)continue;
     if(!quiet&&seen.size<2)throw Error('No moving frames');
     const poster=document.querySelector('img').getAttribute('src');
-    const old=new Image();old.src='/old'+poster.replace('poster.png',clip+'.webp');
+    const old=new Image();old.src=poster;
     const shot=document.createElement('canvas');shot.width=shot.height=128;shot.getContext('2d').drawImage(c,0,0);
     await old.decode();
     const x=col*136+4,y=row*288+25;
     ctx.fillStyle='#353545';ctx.fillText((col===0?key.split('/').pop():clip),x,y-6);
     const a=document.createElement('canvas');a.width=a.height=128;
-    const b=a.getContext('2d');b.drawImage(old,frame%12*128,Math.floor(frame/12)*128,128,128,0,0,128,128);
+    const b=a.getContext('2d');b.drawImage(old,0,0);
     for(const [i,image] of [a,shot].entries()){
      ctx.save();ctx.translate(x,y+i*130);ctx.beginPath();ctx.arc(64,64,64,0,Math.PI*2);ctx.clip();
      ctx.fillStyle=row%2?'#292931':'#ededf2';ctx.fillRect(0,0,128,128);ctx.drawImage(image,0,0);ctx.restore();
@@ -131,13 +130,13 @@ if(mode==='review'){
   const img=document.querySelector('img');await img.decode();
   if(!img.src.includes('whale')||document.querySelector('canvas'))throw Error('Whale behavior');
   const ctx=board.getContext('2d');ctx.drawImage(img,10,1158,80,80);
-  ctx.fillStyle='#333';ctx.fillText('Whale Girl    ·    static PNG        /        top: shipped WebP        bottom: live GLB        /        reduced motion',106,1204);
+  ctx.fillStyle='#333';ctx.fillText('Whale Girl    ·    static PNG        /        top: poster PNG        bottom: live GLB        /        reduced motion',106,1204);
  });
  await save('quiet');
  await page.waitForFunction(()=>window.activeWorkers===0);
  await page.emulateMedia({reducedMotion:'no-preference'});
  await page.evaluate(async()=>{
-  const old=new Image();old.src='/old/portraits/caelis-sage-v3/dreaming.webp';await old.decode();
+  const old=new Image();show('builtin:caelis','dreaming');await tick();await tick();old.src=document.querySelector('img').src;await old.decode();
   const sheet=window.board=document.createElement('canvas');sheet.width=1360;sheet.height=302;
   const ctx=sheet.getContext('2d');ctx.fillStyle='#ededf2';ctx.fillRect(0,0,sheet.width,sheet.height);
   ctx.font='15px system-ui';ctx.fillStyle='#333';
@@ -156,7 +155,7 @@ if(mode==='review'){
    if(f<targets[index]||index===targets.length)continue;
    const x=4+136*index++;
    ctx.fillText(String(f),x,21);
-   ctx.drawImage(old,f%12*128,Math.floor(f/12)*128,128,128,x,28,128,128);
+   ctx.drawImage(old,x,28);
    ctx.drawImage(c,x,162);
   }
  });
@@ -260,7 +259,8 @@ if(mode==='review'){
  await page.reload();
  await page.evaluate(()=>{
   Object.defineProperty(window,'indexedDB',{value:undefined});
-  window.Worker=undefined;
+  window.denied=0;
+  window.Worker=class {constructor(){window.denied++;throw Error('denied')}};
   const original=HTMLCanvasElement.prototype.getContext;
   HTMLCanvasElement.prototype.getContext=function(type,...args){
    if(type.startsWith('webgl')){window.noGL=true;return null;}
@@ -268,8 +268,9 @@ if(mode==='review'){
   };
   show("builtin:caelis","companion");
  });
- await page.waitForFunction(()=>window.noGL&&document.querySelector('img').naturalWidth>0);
+ await page.waitForFunction(()=>window.denied>=2&&document.querySelector('img').naturalWidth>0);
  assert.equal(await page.locator('canvas[data-ready]').count(),0);
- console.log('Offscreen teardown, rapid switch, quiet breath, Whale PNG and WebGL fallback checked');
+ assert.deepEqual(await page.evaluate(()=>[window.denied,!!window.noGL]),[2,false]);
+ console.log('Offscreen teardown, rapid switch, quiet breath, Whale PNG and worker denial fallback checked');
 }
 }finally{await browser.close()}

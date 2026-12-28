@@ -26,9 +26,10 @@ function session(key:string,hash:string){
   pending++;
   try{
    const attempt=renderer;
-   const draw=await attempt;
-   if(!active())return;
-   try{return await draw(clip,frame);}
+   try{
+    const draw=await attempt;
+    if(active())return await draw(clip,frame);
+   }
    catch{
     // A lost worker rejects every pending pose. Share a single replacement
     // across visible clips and never restart a superseded outfit.
@@ -94,7 +95,7 @@ function session(key:string,hash:string){
     for(const listener of listeners)listener.paint(canvas,frame,time);
    },scheduler,quiet?20:Infinity);
    group={listeners,clock};groups.set(id,group);
-   void fill(next);
+   // Coalesce observer callbacks before attempting worker creation.
    clock.setRunning(true);
   }
   group.listeners.add(subscriber);

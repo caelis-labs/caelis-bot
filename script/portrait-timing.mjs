@@ -5,9 +5,9 @@ import {resolve} from 'node:path';
 import {createServer} from 'node:http';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
-const [mode,engine,query='',runs='1']=process.argv.slice(2);
-if(!['base','probe'].includes(mode)||!['native','chrome','webkit'].includes(engine))throw Error('Expected base|probe and native|chrome|webkit');
-const bundle=await build({configFile:false,resolve:{alias:mode==='base'?[]:[{find:/^\.\/PortraitAvatar$/,replacement:resolve('frontend/src/ModelPortraitAvatar.tsx')}]},publicDir:false,logLevel:'error',define:{'process.env.NODE_ENV':'"production"'},oxc:{jsx:{runtime:'automatic'}},build:{write:false,lib:{entry:'script/portrait-fixture.jsx',name:'Portrait',formats:['es']}}});
+const [engine,query='',runs='1']=process.argv.slice(2);
+if(!['native','chrome','webkit'].includes(engine))throw Error('Expected and native|chrome|webkit');
+const bundle=await build({configFile:false,publicDir:false,logLevel:'error',define:{'process.env.NODE_ENV':'"production"'},oxc:{jsx:{runtime:'automatic'}},build:{write:false,lib:{entry:'script/portrait-fixture.jsx',name:'Portrait',formats:['es']}}});
 const files=bundle[0].output;
 const js=files.find(f=>f.isEntry).code,css=files.find(f=>f.fileName.endsWith('.css')).source;
 const server=createServer((req,res)=>{
@@ -21,7 +21,7 @@ const server=createServer((req,res)=>{
  if(path==='/wails/runtime.js')return send('text/javascript','export const Call={ByName:async()=>{throw Error()}}');
  const asset=files.find(f=>'/'+f.fileName===path);
  if(asset)return send('text/javascript',asset.source??asset.code);
- if(/^\/(models|portraits)\/[a-z0-9/-]+\.(glb|png|webp)$/.test(path)){
+ if(/^\/(models|portraits)\/[a-z0-9/-]+\.(glb|png)$/.test(path)){
   if(path.endsWith('glb'))console.log('model',path);
   return send(path.endsWith('glb')?'model/gltf-binary':'image/'+path.split('.').pop(),readFileSync('frontend/public'+path));
  }

@@ -4,13 +4,9 @@ import { cpSync, mkdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 
 import pack from './resources/character-pack.json' with { type: 'json' };
-// Measurement only. The normal build and official manifest remain on v7.
-const portraitProbe=process.env.BOT_MODEL_PORTRAIT_PROBE==='1';
-if(portraitProbe&&process.env.BOT_RELEASE_TAG)throw Error('Portrait probe is not a release configuration');
 const runtimeFiles = pack.files.filter(f => f.path.startsWith('frontend/public/models/')||f.path.startsWith('frontend/public/portraits/')).map(f => f.path.replace('frontend/public/',''));
 
 export default defineConfig({
-  resolve:{alias:portraitProbe?[{find:/^\.\/PortraitAvatar$/,replacement:resolve('frontend/src/ModelPortraitAvatar.tsx')}]:[]},
   root: 'frontend',
   plugins: [react(), {
     name: 'current-character-resources',
@@ -21,7 +17,6 @@ export default defineConfig({
       cpSync(resolve('frontend/public/icons'), resolve(output, 'icons'), { recursive: true });
       cpSync('ASSET-LICENSE.md', resolve(output, 'ASSET-LICENSE.md'));
       for (const file of runtimeFiles) {
-        if(portraitProbe&&file.startsWith('portraits/')&&file.endsWith('.webp'))continue;
         mkdirSync(resolve(output,file,'..'),{recursive:true});
         cpSync(resolve('frontend/public', file), resolve(output, file));
       }

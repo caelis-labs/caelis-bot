@@ -1,13 +1,12 @@
-// Inspect the finished WebPs and the peak poses saved by the shared motion probe.
+// Inspect the portrait PNGs and the peak poses saved by the shared motion probe.
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const folder=process.argv[2];
 if(!folder)throw Error('Pass the folder containing standard/ and transitions/');
-const manifest=JSON.parse(readFileSync('resources/character-pack.json'));
-const portrait=manifest.characters.find(c=>c.id==='caelis').variants.find(v=>v.id==='sakura-tea').portrait;
-const inputs={portraits:portrait.clips};
+const clips=['companion','think','scan','focus','waiting','listen','delight','dreaming'];
+const inputs={portraits:Object.fromEntries(clips.map(name=>[name,join(folder,'portraits',name+'.png')]))};
 for(const suite of ['standard','transitions']){
  const dir=join(folder,suite),poses=JSON.parse(readFileSync(join(dir,'bounds.json')));
  inputs[suite]=Object.fromEntries(Object.keys(poses).map(key=>[key,join(dir,key+'.png')]));
@@ -40,7 +39,7 @@ try{
    const pixels=tile.getContext('2d',{willReadFrequently:true});
    for(const [i,[key,data]] of entries.entries()){
     const img=new Image();
-    img.src='data:image/'+(portrait?'webp':'png')+';base64,'+data;
+    img.src='data:image/'+'png'+';base64,'+data;
     await img.decode();
     const x=20+(i%cols+.5)*width;
     if(!portrait){
@@ -49,22 +48,19 @@ try{
      label(key,x,y+244,ink);
      continue;
     }
-    if(img.width!==1536||img.height!==1280)throw Error('Incorrect atlas '+key);
-    for(let n=0;n<120;n++){
-     pixels.clearRect(0,0,128,128);
-     pixels.drawImage(img,n%12*128,Math.floor(n/12)*128,128,128,0,0,128,128);
-     const alpha=pixels.getImageData(0,0,128,128).data;
-     if(alpha[4*(64*128+64)+3]===0)throw Error('Empty portrait '+key+' '+n);
-     if(n!==30&&n!==60)continue;
-     const y=n===30?182:467;
+    if(img.width!==128||img.height!==128)throw Error('Incorrect portrait '+key);
+    pixels.clearRect(0,0,128,128);
+    pixels.drawImage(img,0,0);
+    if(!pixels.getImageData(64,64,1,1).data[3])throw Error('Empty portrait '+key);
+    for(const y of [182,467]){
      for(const [offset,down,size] of [[0,0,128],[-22,102,40],[26,102,26]]){
       ctx.save();ctx.beginPath();
       ctx.arc(x+offset,y+down,size/2,0,Math.PI*2);ctx.clip();
-      ctx.fillStyle=n===30?'#efe9ea':'#403b48';ctx.fill();
+      ctx.fillStyle=y===182?'#efe9ea':'#403b48';ctx.fill();
       ctx.drawImage(tile,x+offset-size/2,y+down-size/2,size,size);
       ctx.restore();
      }
-     label(key,x,y+161,n===30?ink:'#ffe4df');
+     label(key,x,y+161,y===182?ink:'#ffe4df');
     }
    }
    return board.toDataURL();

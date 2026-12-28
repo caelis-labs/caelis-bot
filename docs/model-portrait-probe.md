@@ -1,16 +1,14 @@
-# Model-backed chat portrait probe
+# Model-backed chat portraits
 
-This is a local experiment against v0.40.0 (86df0f77). Keep the v7 pack and
-the normal build until the WebKit stalls and Sage expression differences are
-resolved. Do not distribute a probe build. Its original manifest still lists
-the 32 WebPs intentionally omitted from its embedded frontend.
+The built-in 0.8.0 pack uses contract v8. Only four neutral PNGs and the
+existing models supply the Caelis chat portraits. The normal renderer now
+owns this path. No build flag, second model payload or installation job.
 
 ## Paths and lifetime
 
 Desktop History and WebApp → ContextWindow → History both use Panel,
 WorkingMessage and BotAvatar. Only live rows, pending prompts and the brief
-completion edge request motion. The Vite probe selects ModelPortraitAvatar
-at that import boundary. Native appearance selection, explicit PNG overrides,
+completion edge request motion. PortraitAvatar owns the canvas. Native appearance selection, explicit PNG overrides,
 Whale Girl's static PNG, community v1 and the existing SVG path stay intact.
 The neutral poster remains below the canvas. The existing 40 px round mask
 uses the theme hover fill (#ededf2 or #292931).
@@ -29,9 +27,9 @@ An empty group immediately stops its clock and drops its working set.
 A 150 ms handoff allows a new row to reuse the same worker. After 750 ms
 without render requests the renderer retires even during visible replay.
 A different outfit cancels the old session. Late replies cannot publish
-to a replacement group. Worker setup failure still tries one document
-renderer, which can block the UI. A draw failure permits one shared
-replacement per outfit session, then leaves the poster.
+to a replacement group. Worker setup or draw failure permits one shared
+replacement per outfit session, then leaves the poster. Never create a
+document WebGL renderer. The worker deadline is five seconds per attempt.
 
 The worker returns raw ImageData. IndexedDB stores only generated frames,
 keyed by the built-in appearance, portrait source SHA-256, clip, frame
@@ -58,37 +56,68 @@ Use an isolated checkout, the pinned Node version, installed project dependencie
 Chrome and Playwright with its WebKit browser. PLAYWRIGHT_MODULE can point to
 an external Playwright index.mjs. The browser script intercepts requests and
 uses synthetic appearance events, two simultaneous live avatars and 500 still
-rows. It loads the original sheets only for comparison in review mode.
+rows. It compares rendered samples with the neutral posters.
 
 ```sh
 node script/asset-pack.mjs verify
 for engine in chrome webkit; do
-  node script/portrait-browser.mjs "$engine" base
-  node script/portrait-browser.mjs "$engine" review
+  node script/portrait-browser.mjs "$engine"
 done
 export PORTRAIT_NATIVE="$(mktemp -d)/native"
 clang -fobjc-arc -framework Cocoa -framework WebKit script/portrait-native.m -o "$PORTRAIT_NATIVE"
 for engine in native webkit chrome; do
-  node script/portrait-timing.mjs base "$engine" 'ms=1350&order=01230' 2
-  node script/portrait-timing.mjs probe "$engine" 'ms=1350&order=01230' 2
-  node script/portrait-timing.mjs probe "$engine" 'ms=7400&order=00' 2
+  node script/portrait-timing.mjs "$engine" 'ms=1350&order=01230' 2
+  node script/portrait-timing.mjs "$engine" 'ms=7400&order=00' 2
 done
 make build
-BOT_MODEL_PORTRAIT_PROBE=1 make build
 ```
 
-Record each build before the next one replaces it. Vite copies the listed
+Vite copies the listed
 resources into frontend/dist. main.go embeds that directory in the executable.
 The local macOS build also copies the pack manifest into Resources.
 
 The browser writes motion, quiet and Sage sleep comparison sheets to
-`output/playwright/portraits/`. Each pair shows the shipped frame above the
-live result at the same sample index. Columns follow companion, think, scan,
+`output/playwright/portraits/`. Each pair shows the neutral PNG above the
+live result. Columns follow companion, think, scan,
 focus, waiting, listen, delight and dreaming. The script reports mean absolute
 premultiplied RGB difference on a 0–255 scale. These are sampled pixels, not
 a perceptual score or a full-loop equivalence test.
 
-## Wails availability investigation
+## Native cutover evidence
+
+A standalone Wails v3 nonactivating panel served the real BotAvatar with
+synthetic appearance events, two animated rows and 500 still rows. The
+original helper called AppKit orderFront after ordering out. Even unlocked,
+on the active Space with a screen, the panel stayed occluded. Switching to
+the panel's Wails Hide and Show methods restored native exposure and page
+visibility. The worker retired while hidden. After return, first and next
+changed poses took 165/215 ms at b4407174 and 161/211 ms on the v8 path.
+No activation or keyboard focus was observed. The intentional hidden
+interval is excluded from visible playback comparisons.
+
+| Eight cache-disabled switches, ms | v7 sheets | v8 model |
+| --- | ---: | ---: |
+| Poster ready median | 21.5 | 22 |
+| First changed sample median | 56 | 256.5 |
+| Worst interval during playback | 101 | 67 |
+| Maximum synthetic input timer gap | 23 | 29 |
+| WebContent peak MiB | 196 | 209.6 |
+
+The sheet canvas may retain an outgoing frame during crossfade. A v8
+switch always remounts the canvas. The v8 poses arrived in 149–249 ms.
+These are RAF samples before composition, not physical display or keyboard
+measurements. This is a fixture, not a paired product session.
+
+At b4407174, a 120-frame loop took 200/250 ms for first pose/change and
+50/100 ms on process restart with 120 hits and zero workers. A 31-frame
+prefix regenerated the missing 89. Rapid changes settled in 151/167 ms.
+A malformed reply recovered in 250 ms. Dropping a draw request delayed
+motion to 5283 ms, with a poster and 22 ms input gaps. Denying worker
+creation blocked input for 83–100 ms in the document fallback. Removed
+that fallback. In the final denial test the two visible rows shared two
+attempts total and retained the poster with a 22 ms input gap.
+
+## Earlier failures and controls
 
 The original three 1450 ms failures remain unresolved. All had a loaded
 poster, a live worker and a ready message. None recorded an image reply,
@@ -138,11 +167,7 @@ WebContent reduction. Neither GPU memory nor cold driver state was controlled.
 The subsequent hide/restore trial recorded visible at 71 ms and hidden
 at 733 ms. After the panel was ordered back, 478 samples reported visible
 but occluded. No document-visible event followed before the 50 s watchdog.
-Testing stopped there. No forced focus or desktop change. Final native
-acceptance still needs an unlocked, awake desktop with the nonactivating
-panel unobscured before and after restoration. Confirm visibility, RAF and
-changed pixels after return, rapid replacement, persistent cold/restart,
-worker failure recovery and the shipped sheet control on the same setup.
+This was the original failed restore before correcting the test panel above.
 
 Browser review now truncates a real sleep loop to 43 frames, withholds the
 44th read callback until regeneration, waits for the last transaction to
@@ -223,118 +248,33 @@ had no worker on restart and reached a first frame in 308/211 ms cold/warm.
 Repeat with these optional diagnostics.
 
 ```sh
-node script/portrait-timing.mjs probe chrome 'order=012300&ms=6900&memory'
-node script/portrait-timing.mjs probe webkit 'order=01230123&ms=1200&nocache'
+node script/portrait-timing.mjs chrome 'order=012300&ms=6900&memory'
+node script/portrait-timing.mjs webkit 'order=01230123&ms=1200&nocache'
 ```
 
-## Earlier 238c3127 cache results and remaining blockers
+The first concurrent WebKit restart gap and the 214 ms trimmed Wails
+interval remain outliers with no established cause. Keep the raw timings
+when repeating these checks. Compare visible playback separately from
+the first changed sample, intentional hiding and injected failures.
 
-Keep this draft. A completed loop reopens without decoding a GLB. A new
-outfit still pays for model loading and the first draw, and a partial
-loop may hit that cost during playback.
+## Distribution and subsequent model changes
 
-The timing fixture serves the production BotAvatar bundle on loopback.
-Two visible avatars share scan while a 500-row history scrolls. Repeated
-digits unmount and remount the React tree. Browser runs restart the process
-using the same temporary profile and origin. Each native run uses a new
-nonpersistent WKWebView in an independent nonactivating panel. Its test-only
-WebContent PID probe samples RSS every 20 ms. This excludes the host, GPU
-and networking processes. It does not exercise the Wails scheme or a paired
-phone. A synthetic input timer and native JS round trip approximate event
-loop responsiveness. They do not measure physical keyboard latency.
+On the v8 checkout the ad-hoc app measured 259,492,560 bytes (regular
+files, excluding symlinks) against 274,835,180. The frontend measured
+59,245,375 against 74,532,050. The embedded executable contained all
+five posters and none of the 32 old sheet payloads. The copied manifest
+matched the source. The v8 pack has 19 files totaling 49,493,379 bytes.
 
-The following 7.4 s samples are milliseconds from show to first canvas
-frame / next changed image. The fixture checks a 40 px copy on animation
-frames when the pose changes. It measures submitted pixels before display
-composition. Poster decode in the cold rows took 19–42 ms. Interval
-columns give the largest per-run p95 and worst observed changed-image
-interval across all four samples, including the second remount.
+An isolated encoder check used the distribution function and wardrobe
+encoder from #679 at 88418957 with this branch's manifest validation.
+Emission and reuse both counted 20 pieces at 33,741,145 bytes. Repeating
+with #680 c3f96518 models, posters, notice and source hashes projected into
+v8 gave 33,741,316 bytes. These are encoder checks, not combined app builds.
 
-| Engine | Cold | Remount | Restart | p95 | Worst |
-| --- | --- | --- | --- | ---: | ---: |
-| WKWebView | 402/460, 284/334 | 48/99, 50/100 | ephemeral | 67 | 138 |
-| WebKit | 307/357 | 50/116 | 142/192 | 67 | 101 |
-| Chrome | 365/432 | 50/117 | 65/131 | 67 | 117 |
-
-Both browser restarts had zero workers and zero model requests. Each
-native run requested one model and retired its worker before the remount.
-The native first pass peaked at 193.7 MiB. Some runs overlapped other
-checks. These local ranges are diagnostic, not acceptance thresholds.
-
-In a final sequential run with other checks stopped, repeat the native
-01230 command twice per path with ms=1600. Cold Sage reached a first
-frame in 67–83 ms on sheets and 183 ms on the probe. The next changed
-image took 117–133 versus 233–234 ms from mount. For the three new
-costumes the first changed image took 49–66 versus 232–249 ms. The
-sheet canvas can still carry the previous costume during a switch.
-Returning to the partially cached Sage took 33 ms to a frame but
-loaded the model again near the end of the sample. Peak WebContent RSS
-increased from 195.1 to 256.5 MiB. Worst changed-image gaps after the
-first frame were 100 and 68 ms respectively. Probe page timer gaps
-stayed within 21 ms and native round trips within 5.3 ms. Earlier 1350 ms
-runs under load reached 714 ms to a frame and 256.8 MiB on the probe.
-
-Before caching, two native traces placed 107 and 180 ms inside the
-worker's first render, with page timer intervals at most 22 ms. The first
-render includes WebGL initialization work. Its cost cannot be equated
-with a 125 ms UI freeze. A separate Playwright WebKit cold trace showed a
-105 ms RAF gap and 89 ms timer gap before worker readiness. A native warm
-99 ms RAF gap coincided with a maximum 21 ms timer interval and 3 ms
-bridge round trip. The cause of the original 125 ms outlier is unresolved.
-
-The first native timing attempts included an obscured panel, zero-frame
-samples and a 2.5 s first frame. An early test also scrolled before the
-section mounted. One early loop stopped at 119. An intermediate WebKit
-post-restart remount recorded only one change. The revised clock wraps,
-unsubscription is idempotent, reads have a deadline and the fixture records
-tail time. The later WebKit restart and remount produced 144 and 146 changes.
-The isolated stall has no proven single cause. Cache tests initially counted
-all costumes as Sage and a forced WebGL failure reused an open database.
-The new tests check the exact appearance and use fresh documents for denial.
-
-Chrome and WebKit each sampled all eight poses for all four variants in
-motion and quiet mode, plus a Sage sleep loop. The largest sampled Sage
-error fell from 25.46 to 9.74. Other costumes remained within 2.67.
-The databases held 474 and 470 frames respectively, including all 120
-Sage sleep frames. Both exercised offscreen retirement, rapid replacement,
-quiet breathing, Whale Girl's PNG, denied storage and forced WebGL failure.
-
-## Initial probe before persistence
-
-One paired run on macOS with Playwright 1.57.0 measured milliseconds from
-mount through the first decoded poster and first canvas frame. The 3.5 s
-window starts after script load. The last two columns measure page RAF gaps.
-
-| Engine and path | Poster | First animated frame | Distinct frames | p95 ms | Max ms |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Chrome 159 sheets | 19 | 77 | 68 | 17.4 | 24 |
-| Chrome 159 worker | 19 | 235 | 67 | 17.5 | 18 |
-| WebKit 26 sheets | 41 | 124 | 68 | 17 | 41 |
-| WebKit 26 worker | 29 | 397 | 62 | 17 | 90 |
-
-The initial main-thread implementation reached 86 ms gaps in Chrome and
-169 ms in WebKit. An early worker transfer also produced a 260 ms Chrome
-gap. The revised 2D transfer requests frequent readback. Cold loads vary
-with concurrent work. WebKit outfit changes reached 96–125 ms gaps and a
-950 ms first frame for Sakura Tea during local checks. Both engines used
-one worker for the simultaneous portraits and zero history canvases.
-These fixtures do not establish Wails worker support, native window latency,
-resident GPU memory, typing performance or cross-machine reliability.
-
-## Build sizes
-
-| Local payload after cache changes | Baseline bytes | Probe bytes |
-| --- | ---: | ---: |
-| Listed asset files, excluding manifest | 65,433,707 | 49,493,477 |
-| Built frontend | 74,532,050 | 59,264,635 |
-| Ad-hoc macOS app, regular files excluding symlinks | 274,835,180 | 259,535,404 |
-
-The second asset column counts retained files. It is not a new validated
-pack version. The 32 WebPs total 15,940,230 bytes. Worker code adds about
-665 KB. No DMG, release signing or native GUI acceptance was attempted.
-
-Before cutover, validate real desktop and paired Web starts and switches,
-resolve the WebKit spikes, recover or approve Sage's motion, then replace
-the built-in pack contract and retire its sheet generation and assertions.
-The Telegram and message-image tests need an independent WebP fixture.
-Preserve the historical import validators and community PNG path.
+When integrating, retain the newer outfit URLs, model hashes, poster paths
+and attribution. Apply the v8 shape to each portrait. Keep the shared
+encoder's distribution and verify-dist checks, drop its obsolete probe
+option and use the same loader URLs. Never reinstate the removed sheet
+files. Refresh the recipe key if rendering changes independently of the
+GLB. Repeat the browser tests and native pet/chat switches together after
+integration.

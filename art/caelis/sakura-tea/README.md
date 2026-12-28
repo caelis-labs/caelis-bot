@@ -97,13 +97,9 @@ done
 node "$d/sheets.mjs" "$out"
 ```
 
-For an accepted revision, update the GLB and the corresponding eight WebPs
-and `poster.png` together. Refresh their entries and the portrait's
-`sourceSHA256` in the [manifest](../../../resources/character-pack.json).
-Update the source notice hash if that notice changed. Run `sheets.mjs`
-again on the registered portraits. It reads the finished WebPs directly.
-Check `node script/asset-pack.mjs verify` before packaging. WebP encoding
-and the typefaces on contact sheets can vary between browser builds.
+Update the GLB, poster.png and manifest sourceSHA256 together. Only the
+poster ships. Review the individual proof PNGs with sheets.mjs and run
+`node script/asset-pack.mjs verify` before packaging.
 
 ## How to read the checks
 

@@ -44,7 +44,7 @@ try{
  await page.goto('https://review.invalid/');
  page.on('console',msg=>{if(msg.type()==='log'||msg.type()==='error')console.log(msg.text());});
  await page.exposeFunction('save',(name,value)=>{
-  if(!/^[a-z0-9_-]+\.(png|webp|json)$/.test(name))throw Error('Unexpected output name');
+  if(!/^[a-z0-9_-]+\.(png|json)$/.test(name))throw Error('Unexpected output name');
   writeFileSync(join(output,name),name.endsWith('.json')?value:Buffer.from(value.split(',')[1],'base64'));
  });
  await page.addScriptTag({content:bundle[0].output.find(file=>file.isEntry).code});

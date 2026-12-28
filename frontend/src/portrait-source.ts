@@ -1,16 +1,11 @@
 import type {PortraitClip} from './avatar-presentation';
 type Frame=ImageData;
 
-export async function source(key:string,signal:AbortSignal){
- if(typeof OffscreenCanvas!=='undefined'&&typeof Worker!=='undefined'){
-  try{return await workerSource(key,signal);}catch{signal.throwIfAborted();}
- }
- const module=await import('./character/portrait-renderer');
- signal.throwIfAborted();
- const renderer=await module.openPortrait(key,signal);
- if(signal.aborted){renderer.dispose();signal.throwIfAborted();}
- signal.addEventListener('abort',renderer.dispose,{once:true});
- return async(clip:PortraitClip,frame:number)=>renderer.render(clip,frame);
+// Rendering on the document thread stalls input on worker failure.
+// A failed session leaves its poster and can retry on the next visibility edge.
+export function source(key:string,signal:AbortSignal){
+ if(typeof OffscreenCanvas==='undefined'||typeof Worker==='undefined')return Promise.reject();
+ return workerSource(key,signal);
 }
 
 function workerSource(key:string,signal:AbortSignal){
