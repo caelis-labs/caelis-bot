@@ -40,7 +40,9 @@ function workerSource(key:string,signal:AbortSignal){
     return;
    }
    const request=pending.get(data.id);
-   request?.resolve(data.image);
+   if(!request)return;
+   if(!(data.image instanceof ImageData)||data.image.width!==128||data.image.height!==128){close();return;}
+   request.resolve(data.image);
    pending.delete(data.id);
    if(!pending.size)clearTimeout(timer);
   };

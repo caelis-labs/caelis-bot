@@ -15,18 +15,31 @@ function session(key:string,hash:string){
  let retire:ReturnType<typeof setTimeout>|undefined;
  let handoff:ReturnType<typeof setTimeout>|undefined;
  let controller:AbortController|undefined,renderer:ReturnType<typeof source>|undefined;
- let pending=0;
+ let pending=0,retried=false;
  function release(){
   controller?.abort();controller=renderer=undefined;
  }
- async function generate(clip:PortraitClip,frame:number,active:()=>boolean){
+ async function generate(clip:PortraitClip,frame:number,active:()=>boolean):Promise<ImageData|undefined>{
   clearTimeout(retire);
   controller??=new AbortController();
   renderer??=source(key,controller.signal);
   pending++;
   try{
-   const draw=await renderer;
-   if(active())return await draw(clip,frame);
+   const attempt=renderer;
+   const draw=await attempt;
+   if(!active())return;
+   try{return await draw(clip,frame);}
+   catch{
+    // A lost worker rejects every pending pose. Share a single replacement
+    // across visible clips and never restart a superseded outfit.
+    if(!active())return;
+    if(renderer===attempt){
+     if(retried)throw Error('Portrait unavailable');
+     retried=true;
+     release();
+    }
+    return await generate(clip,frame,active);
+   }
   }finally{
    if(!--pending)retire=setTimeout(release,750);
   }

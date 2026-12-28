@@ -30,7 +30,8 @@ A 150 ms handoff allows a new row to reuse the same worker. After 750 ms
 without render requests the renderer retires even during visible replay.
 A different outfit cancels the old session. Late replies cannot publish
 to a replacement group. Worker setup failure still tries one document
-renderer, which can block the UI. Rendering failure leaves the poster.
+renderer, which can block the UI. A draw failure permits one shared
+replacement per outfit session, then leaves the poster.
 
 The worker returns raw ImageData. IndexedDB stores only generated frames,
 keyed by the built-in appearance, portrait source SHA-256, clip, frame
@@ -86,6 +87,70 @@ live result at the same sample index. Columns follow companion, think, scan,
 focus, waiting, listen, delight and dreaming. The script reports mean absolute
 premultiplied RGB difference on a 0–255 scale. These are sampled pixels, not
 a perceptual score or a full-loop equivalence test.
+
+## Wails availability investigation
+
+The original three 1450 ms failures remain unresolved. All had a loaded
+poster, a live worker and a ready message. None recorded an image reply,
+a worker failure, a trace after readback or a canvas frame.
+
+| Original outfit | Poster ms | Ready ms | Longest RAF gap ms | Input timer gap ms |
+| --- | ---: | ---: | ---: | ---: |
+| Sage | 23 | 142 | 76 | 23 |
+| Star Witch | 16 | 112 | 59 | 21 |
+| Berry Winter | 16 | 253 | 18 | 21 |
+
+The window continued scrolling. The old sampler checked visibility on RAF
+only. It lacked independent visibility events, storage counts and a draw
+receipt. A cache lookup had already yielded control to generation by ready.
+No evidence identifies which step between ready and receipt failed or
+whether switching cancelled an unfinished draw. Sakura Tea then reached
+ready at 395 ms, replied at 984 ms and displayed at 1016 ms. Its render
+and copy took 538 and 51 ms. That does not prove a shader stall on the
+first three. Later hidden samples have a different signature.
+
+A standalone, nonactivating Wails panel used the same instrumented bundle
+and worker in full / trimmed / trimmed / full order at f9b938cd before
+the recovery changes. Each process cycled 01230123 at 1450 ms per outfit.
+IndexedDB was disabled with zero gets and puts. All four documents
+transitioned to visible before sampling. The panel never became key or
+activated its app in 100 ms samples. All 32 windows recorded a first
+request, draw receipt, render return, readback, image reply and changed
+40 px sample. No run reproduced the three misses.
+
+| 16 samples per loader | Full | Trimmed |
+| --- | ---: | ---: |
+| Poster median / max ms | 17 / 40 | 18 / 96 |
+| First pose median / max ms | 214.5 / 566 | 198 / 328 |
+| First change median / max ms | 266 / 632 | 249.5 / 379 |
+| Longest changed-pixel interval ms | 68 | 214 |
+| Longest synthetic input timer gap ms | 42 | 25 |
+| WebContent peak per process MiB | 292.4, 292.1 | 225.9, 220.5 |
+
+Worker event times reflect message delivery. Ready to draw took 0–2 ms,
+draw to render return 67–183 ms and copy 2–54 ms. The full 566 ms case
+included a 253 ms RAF gap before ready at 431 ms. The trimmed 214 ms
+interval coincided with a 151 ms RAF gap and a maximum input timer gap
+of 21 ms in that window. The synthetic timer does not establish keyboard
+latency or visible composition. Keep the loader change for the repeated
+WebContent reduction. Neither GPU memory nor cold driver state was controlled.
+
+The subsequent hide/restore trial recorded visible at 71 ms and hidden
+at 733 ms. After the panel was ordered back, 478 samples reported visible
+but occluded. No document-visible event followed before the 50 s watchdog.
+Testing stopped there. No forced focus or desktop change. Final native
+acceptance still needs an unlocked, awake desktop with the nonactivating
+panel unobscured before and after restoration. Confirm visibility, RAF and
+changed pixels after return, rapid replacement, persistent cold/restart,
+worker failure recovery and the shipped sheet control on the same setup.
+
+Browser review now truncates a real sleep loop to 43 frames, withholds the
+44th read callback until regeneration, waits for the last transaction to
+commit and checks replay after reload. Previously the slow read disabled
+writes for the entire suffix. A timeout after opening now ends the read
+scan while permitting writes. A blocked open still falls back to memory.
+A malformed worker reply also exercises one replacement and repeated
+failure exercises poster fallback.
 
 ## Generation cost experiment
 

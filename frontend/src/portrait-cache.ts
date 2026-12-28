@@ -31,9 +31,13 @@ export function frameCache(identity:string){
    try{
     // A blocked storage process must not strand the visible pose.
     return await new Promise<ImageData|undefined>((resolve,reject)=>{
-     timer=setTimeout(reject,300);
+     // A slow get on an open database ends the prefix scan. Keep
+     // subsequent writes available to repair the missing suffix.
+     let opened=false;
+     timer=setTimeout(()=>opened?resolve(undefined):reject(),300);
      void open().then(db=>{
       if(disabled)return;
+      opened=true;
       const request=db.transaction('frames').objectStore('frames').get(prefix+frame);
       request.onerror=()=>reject();
       request.onsuccess=()=>{

@@ -177,6 +177,78 @@ if(mode==='review'){
  });
  await page.waitForFunction(()=>Number(document.querySelector('canvas')?.dataset.frame)>10);
  assert.equal(await page.evaluate(()=>window.activeWorkers),0);
+ // Reproduce a partial cold loop after a slow WebKit miss. Hold the real
+ // request's completion until regeneration starts, independent of host load.
+ await page.reload();
+ await page.evaluate(async()=>{
+  const db=await new Promise((resolve,reject)=>{
+   const request=indexedDB.open('caelis-model-portraits');
+   request.onsuccess=()=>resolve(request.result);request.onerror=reject;
+  });
+  const tx=db.transaction('frames','readwrite'),store=tx.objectStore('frames');
+  const keys=store.getAllKeys();
+  keys.onsuccess=()=>{
+   for(const key of keys.result)if(!key.includes('/dreaming/')||Number(key.split('/').pop())>=43)store.delete(key);
+  };
+  await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onabort=reject});
+  db.close();
+  const get=IDBObjectStore.prototype.get,put=IDBObjectStore.prototype.put;
+  window.readCount=0;window.committed=false;
+  let held;
+  IDBObjectStore.prototype.get=function(key){
+   const request=get.call(this,key);
+   if(this.name==='frames'&&++window.readCount===44){
+    if(!key.endsWith('/dreaming/43'))throw Error('Unexpected prefix');
+    held={};return held;
+   }
+   return request;
+  };
+  IDBObjectStore.prototype.put=function(value,key){
+   const request=put.call(this,value,key);
+   if(key.endsWith('/dreaming/43'))held.onsuccess();
+   if(key.endsWith('/dreaming/119'))this.transaction.addEventListener('complete',()=>{window.committed=true});
+   return request;
+  };
+  show('builtin:caelis','dreaming');
+ });
+ await page.waitForFunction(()=>window.committed);
+ assert.equal(await page.evaluate(()=>window.readCount),44);
+ await page.reload();
+ await page.evaluate(()=>{
+  window.producers=0;
+  window.Worker=class extends Worker{constructor(...args){super(...args);window.producers++}};
+  show('builtin:caelis','dreaming');
+ });
+ await page.waitForFunction(()=>Number(document.querySelector('canvas')?.dataset.frame)>=118);
+ assert.equal(await page.evaluate(()=>window.producers),0);
+ console.log('Repaired 43-frame prefix after stalled read and replayed after reload');
+ // Lose the first output after worker readiness. A single replacement
+ // should recover, repeated invalid replies must leave a stable poster.
+ for(const persistent of [false,true]){
+  await page.reload();
+  await page.evaluate(always=>{
+   Object.defineProperty(window,'indexedDB',{value:undefined});
+   window.started=window.stopped=0;
+   window.Worker=class extends Worker{
+    constructor(...args){super(...args);window.started++}
+    postMessage(data,...rest){
+     if(data.id===1&&(always||window.started===1)){
+      this.dispatchEvent(new MessageEvent('message',{data:{id:data.id}}));
+      return;
+     }
+     super.postMessage(data,...rest);
+    }
+    terminate(){window.stopped++;super.terminate()}
+   };
+   show();
+  },persistent);
+  if(persistent){
+   await page.waitForFunction(()=>window.stopped===2&&document.querySelector('img').naturalWidth>0);
+   assert.equal(await page.locator('canvas[data-ready]').count(),0);
+  }else await page.waitForFunction(()=>Number(document.querySelector('canvas')?.dataset.frame)>2);
+  assert.equal(await page.evaluate(()=>window.started),2);
+ }
+ console.log('Worker replacement and terminal poster checked');
  // A fresh document has no existing IDB handle. Force storage denial before
  // the first subscription, then verify both memory-only motion and fallback.
  await page.reload();
