@@ -129,8 +129,63 @@ export function validateManifest(m){
  return m;
 }
 export function readManifest(root='.'){return validateManifest(JSON.parse(readFileSync(file(root,manifestPath),'utf8')));}
+// The same encoder drives verification, Vite emission and reused headless builds.
+// Charge the entire CW01 record stream (including its index), never an estimate.
+export function distribution(root='.',options={}){
+ return distribute(root,readManifest(root),options);
+}
+async function distribute(root,m,{output,reuse=false,portraitProbe=false},validate){
+ assert.ok(!portraitProbe||(output&&!process.env.BOT_RELEASE_TAG),'portrait probe requires a non-release output');
+ const {costumePaths,buildWardrobe}=await import('../frontend/wardrobe.ts');
+ const costumes=costumePaths(m),inputs=new Map(),expected=new Set();
+ let count=0,total=0;
+ function emit(path,bytes){
+  count++;total+=bytes.length;
+  assert.ok(count<=64,'distribution file count exceeded');
+  assert.ok(total<=64*1024*1024,'distribution byte budget exceeded');
+  if(!output||!path.startsWith('frontend/public/'))return;
+  const name=path.slice('frontend/public/'.length);
+  expected.add(name);
+  if(reuse){
+   const target=file(output,name);
+   assert.ok(lstatSync(target).size===bytes.length&&readFileSync(target).equals(bytes),`stale distribution asset: ${name}`);
+  }else{
+   const target=resolve(output,name);
+   mkdirSync(dirname(target),{recursive:true});
+   writeFileSync(target,bytes);
+  }
+ }
+ for(const f of m.files){
+  const bytes=verifiedBytes(root,f);
+  if(validate)await validate(f,bytes);
+  if(costumes.has(f.path))inputs.set(f.path,bytes);
+  else if(!(portraitProbe&&portraitPath(f.path)&&f.path.endsWith('.webp')))emit(f.path,bytes);
+ }
+ buildWardrobe(inputs,emit);
+ if(output){
+  // Reject stale whole models, old atlases and unlisted storage on reuse.
+  for(const dir of ['models','portraits']){
+   const base=resolve(output,dir);
+   if(!existsSync(base))continue;
+   assert.ok(!lstatSync(base).isSymbolicLink());
+   for(const entry of readdirSync(base,{recursive:true,withFileTypes:true})){
+    if(entry.isDirectory())continue;
+    const name=relative(output,join(entry.parentPath,entry.name)).split(sep).join('/');
+    assert.ok(entry.isFile()&&expected.has(name),`unexpected distribution asset: ${name}`);
+   }
+  }
+ }
+ return {count,total};
+}
+function verifiedBytes(root,f){
+ const path=file(root,f.path),size=lstatSync(path).size;
+ assert.ok(size>0&&size<=16*1024*1024,`asset size: ${f.path}`);
+ const bytes=readFileSync(path);
+ assert.equal(sha256(bytes),f.sha256,`hash mismatch: ${f.path}`);
+ return bytes;
+}
 export async function verifyPack(root='.',{strict=false}={}){
- const m=readManifest(root);let total=0;
+ const m=readManifest(root);
  const dimensions=new Map(), mappedClips=new Map();
  for(const c of m.characters)for(const v of c.variants)if(v.presentation){
   mappedClips.set(v.model,[...(mappedClips.get(v.model)??[]),...presentationClips(v.presentation)]);
@@ -139,10 +194,7 @@ export async function verifyPack(root='.',{strict=false}={}){
   const p=v.portrait;dimensions.set(p.poster,[p.frameSize,p.frameSize]);
   for(const path of Object.values(p.clips))dimensions.set(path,[p.frameSize*p.columns,p.frameSize*p.frameCount/p.columns]);
  }
- for(const f of m.files){
-  const path=file(root,f.path),size=lstatSync(path).size;
-  assert.ok(size>0&&size<=16*1024*1024,`asset size: ${f.path}`);total+=size;
-  const bytes=readFileSync(path);assert.equal(sha256(bytes),f.sha256,`hash mismatch: ${f.path}`);
+ await distribute(root,m,{},async(f,bytes)=>{
   if(f.path.endsWith('.glb')){
    // Metadata/public-tree checks need no installed npm dependencies. Load the
    // validator only for the full binary asset verification path.
@@ -203,8 +255,7 @@ export async function verifyPack(root='.',{strict=false}={}){
    assert.deepEqual([bytes.readUIntLE(24,3)+1,bytes.readUIntLE(27,3)+1],dimensions.get(f.path),'portrait atlas dimensions');
   }
   else if(f.path.endsWith('.icns'))assert.equal(bytes.subarray(0,4).toString(),'icns');
- }
- assert.ok(total<=64*1024*1024,'pack budget exceeded');
+ });
  if(strict){
   const expected=new Set([manifestPath,...m.files.map(f=>f.path)]);
   function walk(dir){for(const entry of readdirSync(dir,{withFileTypes:true})){
@@ -232,7 +283,11 @@ export async function importPack(source,destination='.'){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const [command='verify',source='.',destination='.']=process.argv.slice(2);
- assert.ok(['verify','import'].includes(command),'usage: node script/asset-pack.mjs verify [root] | import <release-directory> [destination]');
- const pack=command==='import'?await importPack(source,destination):await verifyPack(source,{strict:process.argv.includes('--strict')});
- console.log(`${pack.packId}@${pack.version}: ${pack.files.length} finished assets verified (contract v${pack.contractVersion})`);
+ if(command==='verify-dist'){
+  console.log(await distribution('.',{output:'frontend/dist',reuse:true}));
+ }else{
+  assert.ok(['verify','import'].includes(command),'usage: node script/asset-pack.mjs verify [root] | import <release-directory> [destination] | verify-dist');
+  const pack=command==='import'?await importPack(source,destination):await verifyPack(source,{strict:process.argv.includes('--strict')});
+  console.log(`${pack.packId}@${pack.version}: ${pack.files.length} finished assets verified (contract v${pack.contractVersion})`);
+ }
 }

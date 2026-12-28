@@ -2,6 +2,7 @@ import { observeCharacterCanvas, petWidth as width, petHeight as height } from '
 import { characterSource, defaultCharacterKey, fallbackCharacter, isCostume } from './assets';
 import { observeAppearance, builtinAppearance, type Appearance } from '../appearance';
 import { MeshBasicMaterial, OrthographicCamera, Scene, WebGLRenderer, WebGLRenderTarget } from 'three';
+import { modelQueue } from './model-queue';
 import { loadCharacter, type LoadedCharacter } from './load';
 import { desktop, type Placement } from '../desktop';
 import { activities, gestures, type Activity, type Gesture } from './animation';
@@ -138,6 +139,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
   const {character,motion,profile}=current;current=undefined;
   motion.dispose();profile.dispose();scene.remove(character.root);character.dispose();
  }
+ const models=modelQueue<LoadedCharacter>();
  let generation=0,requested='',retry=0,latestAppearance=builtinAppearance;
  const selected=(value:Appearance)=>{
   if(disposed||value.revision<latestAppearance.revision)return;
@@ -147,7 +149,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
   if(selection===requested&&!(newer&&isCostume(value.key)&&current?.key!==value.key))return;
   requested=selection;
   clearTimeout(retry);
-  if(isCostume(value.key)&&current?.key===value.key){generation++;return;}
+  if(isCostume(value.key)&&current?.key===value.key){generation++;models.cancel();return;}
   void load(value);
  };
  async function load(value:Appearance,attempt=0) {
@@ -159,7 +161,10 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    if(!stale()&&delay)retry=window.setTimeout(()=>{if(!stale())void load(value,attempt+1);},delay);
   };
   try {
-   try{character=await loadCharacter(characterSource(value.key,value.model));}
+   const swap=current?.character.presentation.rig&&isCostume(current.key)&&isCostume(value.key);
+   try{
+    character=await models.run(signal=>loadCharacter(characterSource(value.key,value.model),signal,swap?'costume':'actor'),!!current&&attempt===0);
+   }
    catch(error){
     if(stale())return;
     if(!isCostume(key)||current)throw error;
@@ -167,9 +172,10 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
     // outfit (or recovery model) temporarily without changing selection.
     if(key!==defaultCharacterKey){
      key=defaultCharacterKey;
-     try{character=await loadCharacter(characterSource(key,''));}catch{/* Fall through to the recovery model. */}
+     try{character=await models.run(signal=>loadCharacter(characterSource(key,''),signal));}catch{/* Fall through to the recovery model. */}
     }
-    if(!character){key='';character=await loadCharacter(fallbackCharacter);}
+    if(stale())return;
+    if(!character){key='';character=await models.run(signal=>loadCharacter(fallbackCharacter,signal));}
    }
    if(stale())return;
    if(current?.character.presentation.rig&&character.presentation.rig&&isCostume(current.key)&&isCostume(key)){
@@ -219,7 +225,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
  }
  const stopAppearance=observeAppearance(selected);
  return()=>{
-  disposed=true;generation++;clearTimeout(retry);stopAppearance();stopFrames();pendingMask=null;releaseCurrent();
+  disposed=true;generation++;models.cancel();clearTimeout(retry);stopAppearance();stopFrames();pendingMask=null;releaseCurrent();
   for(const [name,listener]of Object.entries(events))window.removeEventListener(name,listener);
   stopSizing();document.removeEventListener('visibilitychange',lifecycleChanged);reduced.removeEventListener('change',lifecycleChanged);
   canvas.removeEventListener('webglcontextlost',lost);canvas.removeEventListener('webglcontextrestored',restored);

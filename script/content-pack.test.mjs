@@ -10,7 +10,9 @@ const server=await createServer({server:{middlewareMode:true,ws:false},appType:'
 after(()=>server.close());
 const {CharacterAnimation}=await server.ssrLoadModule('/src/character/animation.ts');
 const {characterSource,defaultCharacterKey,fallbackCharacter}=await server.ssrLoadModule('/src/character/assets.ts');
-const {prepareCharacter}=await server.ssrLoadModule('/src/character/load.ts');
+const {prepareCharacter,loadCharacter}=await server.ssrLoadModule('/src/character/load.ts');
+const {modelQueue}=await server.ssrLoadModule('/src/character/model-queue.ts');
+const {exchangeCostume}=await server.ssrLoadModule('/src/character/costume.ts');
 const {CharacterMotion}=await server.ssrLoadModule('/src/character/character-motion.ts');
 const {installTransport}=await server.ssrLoadModule('/src/transport.ts');
 
@@ -715,4 +717,84 @@ test('Web preview posters follow each shipped variant and never replace imported
   assert.equal(readFileSync('frontend/public'+poster).toString('ascii',1,4),'PNG');
  }
  assert.equal(characterSource('example.pack@1.0.0/character/old/static','/content/static.glb').poster,undefined);
+});
+
+
+test('pet keeps one decode slot through stale cleanup and only starts the latest selection',async()=>{
+ const queue=modelQueue(),gate=Promise.withResolvers(),events=[];
+ const first=queue.run(async signal=>{
+  events.push('parse');
+  await gate.promise;
+  try{signal.throwIfAborted();}finally{events.push('dispose');}
+ });
+ const stale=assert.rejects(first,{name:'AbortError'});
+ const skipped=assert.rejects(queue.run(async()=>events.push('skipped')),{name:'AbortError'});
+ const last=queue.run(async()=>events.push('last'));
+ await skipped;
+ assert.deepEqual(events,['parse']);
+ gate.resolve();
+ await Promise.all([stale,last]);
+ assert.deepEqual(events,['parse','dispose','last']);
+});
+
+test('wardrobe bursts settle once, cancellation drops timers and recovery takes a free slot',async t=>{
+ t.mock.timers.enable({apis:['setTimeout']});
+ const queue=modelQueue(),events=[];
+ const select=name=>queue.run(async()=>events.push(name),true);
+ const a=assert.rejects(select('a'),{name:'AbortError'});
+ t.mock.timers.tick(60);
+ const b=select('b');
+ t.mock.timers.tick(60);
+ assert.deepEqual(events,[]);
+ t.mock.timers.tick(20);
+ await Promise.all([a,b]);
+ const c=assert.rejects(select('c'),{name:'AbortError'});
+ queue.cancel();
+ t.mock.timers.tick(1000);
+ await c;
+ await assert.rejects(queue.run(async()=>{throw Error('unavailable');}),/unavailable/);
+ await queue.run(async()=>events.push('fallback'));
+ assert.deepEqual(events,['b','fallback']);
+});
+
+test('unmount aborts a private read and discards even a ready waiter',async()=>{
+ const queue=modelQueue(),gate=Promise.withResolvers();
+ let loading;
+ const active=queue.run(async signal=>{loading=signal;await gate.promise;signal.throwIfAborted();});
+ const pending=queue.run(async()=>assert.fail('unexpected decode'));
+ assert.ok(loading.aborted);
+ queue.cancel();
+ gate.resolve();
+ await Promise.all([active,pending].map(p=>assert.rejects(p,{name:'AbortError'})));
+});
+
+test('shipped costume decodes exchange all layers without decoding a second body or face',async t=>{
+ const live=await fromShipped(characterSource(defaultCharacterKey,''));
+ t.after(()=>live.dispose());
+ const body=live.root.getObjectByName('Caelis_body'),face=live.root.getObjectByName('Caelis_face');
+ assert.ok(body&&face);
+ const original=globalThis.fetch;
+ t.mock.method(globalThis,'fetch',(url,options)=>typeof url==='string'&&url.startsWith('/models/')?
+  Promise.resolve(new Response(readFileSync('frontend/public'+url))):original(url,options));
+ const actor=await loadCharacter(characterSource(defaultCharacterKey,''),new AbortController().signal);
+ t.after(()=>actor.dispose());
+ const shapes=root=>{
+  const names=[];
+  root.traverse(node=>{if(node.morphTargetInfluences?.length)names.push(node.morphTargetDictionary);});
+  return names;
+ };
+ assert.ok(shapes(actor.root).length);
+ assert.deepEqual(shapes(actor.root),shapes(live.root));
+ assert.equal(actor.player.animates,live.player.animates);
+ for(const key of ['builtin:caelis/star-witch','builtin:caelis/berry-winter','builtin:caelis/sakura-tea',defaultCharacterKey]){
+  const spare=await loadCharacter(characterSource(key,''),new AbortController().signal,'costume');
+  try{
+   for(const name of ['Caelis_body','Caelis_face'])assert.equal(spare.root.getObjectByName(name),undefined);
+   const layers=['Caelis_clothing','Caelis_accessories'].map(name=>spare.root.getObjectByName(name));
+   exchangeCostume(live.root,spare.root);
+   for(const layer of layers)assert.equal(layer.parent,live.root);
+   assert.equal(live.root.getObjectByName('Caelis_body'),body);
+   assert.equal(live.root.getObjectByName('Caelis_face'),face);
+  }finally{spare.dispose();}
+ }
 });
