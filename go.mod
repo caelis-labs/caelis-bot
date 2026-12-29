@@ -5,17 +5,17 @@ go 1.26.11
 require (
 	github.com/BurntSushi/toml v1.6.0
 	github.com/Microsoft/go-winio v0.6.4
-	github.com/caelis-labs/acp-go-sdk v1.13.0
+	github.com/caelis-labs/acp-go-sdk v1.13.1
 	github.com/caelis-labs/memory v0.6.1
 	github.com/coder/websocket v1.8.17
 	github.com/deploymenttheory/go-bindings-win32 v0.7.0
 	github.com/deploymenttheory/go-bindings-winrt v0.6.1
 	github.com/dop251/goja v0.0.0-20261103214539-f5d1d0025744
-	github.com/ebitengine/purego v0.11.1
+	github.com/ebitengine/purego v0.11.3
 	github.com/google/uuid v1.6.0
 	github.com/mymmrac/telego v1.14.0
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
-	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261216
+	github.com/wailsapp/wails/v3 v3.3.0-nightly.20261226
 	go.yaml.in/yaml/v3 v3.0.6
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0
