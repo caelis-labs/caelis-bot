@@ -1253,7 +1253,14 @@ schedules no background work.
 Chat/settings retain independent windows and drafts; closing a native sheet/window grants
 no action. Capture owns immutable bytes, opaque handles and independent receipts; only
 confirmed annotated selections send, with negotiated image support checked at dispatch.
-Permission reads never prompt; ordinary enable never resets TCC. Explicit permission
+On macOS, DTW checks Accessibility and Screen Recording in its own execution
+context. Bot cannot infer DTW access from its own permission snapshot. Bot uses
+ScreenCaptureKit for manual screenshots. A declined Settings request leaves
+navigation to the user. Automation opens System Settings only. Actual Apple
+Events target a local Worker terminal when opening or managing its window.
+Notification consent follows an explicit request or an eligible alert.
+Startup and permission reads never request access. Enabling a feature never resets TCC.
+Explicit permission
 repair targets one category/current bundle, without Full Disk Access or database edits.
 Streaming/reduced-motion/visibility policies affect presentation only. Final text stays
 exact; controls and approval/Stop facts never wait for animation. Safe Markdown disables

@@ -13,7 +13,6 @@ import (
 type SystemPermission struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
-	Target string `json:"target,omitempty"`
 }
 type SystemPermissionState struct {
 	Supported   bool               `json:"supported"`
@@ -78,7 +77,6 @@ func (s *Service) FinishFeatureGuide() error {
 	s.featureGuide.Seen = true
 	return nil
 }
-func (s *Service) OpenSystemPermissions() { s.showSettings("permissions") }
 func (s *Service) SystemPermissions() SystemPermissionState {
 	state := systemPermissionState()
 	if state.Supported {
@@ -87,11 +85,6 @@ func (s *Service) SystemPermissions() SystemPermissionState {
 	return state
 }
 
-// Legacy bridge entry delegates to the same request path.
-func (s *Service) ConfigureSystemPermission(ctx context.Context, id string) error {
-	_, err := s.RequestSystemPermission(ctx, id)
-	return err
-}
 func (s *Service) RequestSystemPermission(ctx context.Context, id string) (PermissionRequestResult, error) {
 	if err := ctx.Err(); err != nil {
 		return PermissionRequestResult{}, err
@@ -127,8 +120,6 @@ func (s *Service) ResetSystemPermission(ctx context.Context, id string) error {
 }
 func permissionResetService(id string) string {
 	switch id {
-	case "accessibility":
-		return "Accessibility"
 	case "screenCapture":
 		return "ScreenCapture"
 	case "automation":

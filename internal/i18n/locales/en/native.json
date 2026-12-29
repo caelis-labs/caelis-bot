@@ -119,7 +119,7 @@
   "capture.edit": "Annotate",
   "capture.hidePin": "Hide",
   "capture.closePin": "Close",
-  "capture.permission": "Enable Screen Recording in Settings → Permissions, then try again.",
+  "capture.permission": "Enable Screen Recording in Settings → Privacy & permissions, then try again.",
   "capture.ok": "OK",
   "capture.unsupported": "Screen capture requires macOS 14 or later.",
   "capture.failed": "Could not capture this display. Check screen access and try again.",

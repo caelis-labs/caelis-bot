@@ -16,7 +16,7 @@ static char *default_terminal(const char *path) {
  @autoreleasepool {
    NSString *filePath=[NSString stringWithUTF8String:path];
    NSURL *app=[NSWorkspace.sharedWorkspace URLForApplicationToOpenURL:[NSURL fileURLWithPath:filePath]];
-   // Permission reads use a nonexistent .command placeholder. The URL query
+   // The URL query
    // requires a real file, while a content-type query needs no file or launch.
    if(!app) {
      UTType *type=[UTType typeWithFilenameExtension:filePath.pathExtension];

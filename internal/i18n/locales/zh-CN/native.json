@@ -119,7 +119,7 @@
   "capture.edit": "标注",
   "capture.hidePin": "隐藏",
   "capture.closePin": "关闭",
-  "capture.permission": "请在设置 → 权限中启用屏幕录制权限后重试。",
+  "capture.permission": "请在设置 → 隐私与权限中启用屏幕录制后重试。",
   "capture.ok": "好",
   "capture.unsupported": "截图功能需要 macOS 14 或更高版本。",
   "capture.failed": "无法截取当前屏幕，请检查屏幕权限后重试。",

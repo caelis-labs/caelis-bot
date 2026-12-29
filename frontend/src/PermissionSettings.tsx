@@ -8,11 +8,11 @@ import {useI18n} from './i18n';
 import {changeSystemPermission,type PermissionID,type PermissionRequestResult} from './permission-actions';
 import type {MessageKey} from './i18n/catalogs';
 
-type Permission={id:PermissionID;status:string;target?:string};
+type Permission={id:PermissionID;status:string};
 type PermissionState={supported:boolean;appPath:string;development:boolean;permissions:Permission[]};
-const names:Record<PermissionID,MessageKey>={accessibility:'settings.permissionAccessibility',screenCapture:'settings.permissionScreen',automation:'settings.permissionAutomation',notifications:'settings.notifications'};
-const descriptions:Record<PermissionID,MessageKey>={accessibility:'settings.permissionAccessibilityHelp',screenCapture:'settings.permissionScreenHelp',automation:'settings.permissionAutomationHelp',notifications:'settings.permissionNotificationsHelp'};
-const statuses:Record<string,MessageKey>={authorized:'settings.permissionAuthorized',permissionRequired:'settings.permissionRequired',notDetermined:'settings.permissionRequired',denied:'settings.permissionDenied',notRunning:'settings.permissionNotRunning',unsupported:'settings.permissionUnsupported',unavailable:'settings.permissionUnknown'};
+const names:Record<PermissionID,MessageKey>={screenCapture:'settings.permissionScreen',automation:'settings.permissionAutomation',notifications:'settings.notifications'};
+const descriptions:Record<PermissionID,MessageKey>={screenCapture:'settings.permissionScreenHelp',automation:'settings.permissionAutomationHelp',notifications:'settings.permissionNotificationsHelp'};
+const statuses:Record<string,MessageKey>={authorized:'settings.permissionAuthorized',permissionRequired:'settings.permissionRequired',notDetermined:'settings.permissionRequired',denied:'settings.permissionDenied',unsupported:'settings.permissionUnsupported',unavailable:'settings.permissionUnknown'};
 const outcomes:Partial<Record<PermissionRequestResult['state'],MessageKey>>={requested:'settings.permissionRequested',authorized:'settings.permissionRefreshNeeded',settingsRequired:'settings.permissionNeedsSettings'};
 
 export function PermissionSettings({embedded=false,active=true,focusVersion=0,call=desktop}:{embedded?:boolean;active?:boolean;focusVersion?:number;call?:typeof desktop}) {
@@ -20,7 +20,7 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
  const [state,setState]=useState<PermissionState|null>(null),[busy,setBusy]=useState(''),[error,setError]=useState<MessageKey|''>(''),[notice,setNotice]=useState(false);
  const [feedback,setFeedback]=useState<{id:PermissionID;state:PermissionRequestResult['state']}|null>(null);
  const [repairOpen,setRepairOpen]=useState(false);
- const [repair,setRepair]=useState<PermissionID>('accessibility'),[confirmed,setConfirmed]=useState(false);
+ const [repair,setRepair]=useState<PermissionID>('screenCapture'),[confirmed,setConfirmed]=useState(false);
  const repairTriggerRef=useRef<HTMLButtonElement>(null);
  const alive=useRef(true),loading=useRef<Promise<void>|null>(null),acting=useRef(false),lastRead=useRef(0),wasActive=useRef(false);
  const refresh=useCallback(async()=>{
@@ -51,13 +51,15 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
  };
  const change=(p:Permission)=>perform(p.id,async()=>{
   setFeedback(null);
-  const result=await changeSystemPermission(call,p.id,p.status==='authorized');
+  if(p.status==='unavailable')return; // perform refreshes the snapshot without requesting access.
+  const result=await changeSystemPermission(call,p.id,p.status==='authorized'||p.status==='denied');
   if(alive.current)setFeedback({id:p.id,state:result.state});
  });
+ const repairable=state?.permissions.filter(p=>(p.id==='screenCapture'||p.id==='automation')&&p.status!=='unsupported')??[];
  const closeRepair=()=>{if(busy)return;setRepairOpen(false);setConfirmed(false);setNotice(false);};
  const permissionRow=(p:Permission)=>{
      const checked=p.status==='authorized';
-     const action=checked?'settings.managePermission':p.status==='notRunning'||p.status==='unavailable'?'settings.checkPermission':['denied','managed'].includes(p.status)?'settings.openSystemSettings':'settings.allowPermission';
+     const action=checked?'settings.managePermission':p.status==='unavailable'?'settings.checkPermission':['denied','managed'].includes(p.status)?'settings.openSystemSettings':'settings.allowPermission';
      const hint=feedback?.id===p.id&&!checked&&feedback.state!=='settingsOpened'?outcomes[feedback.state]??null:null;
      return <div className="permission-row" key={p.id}>
       <div className="permission-description">
@@ -83,9 +85,9 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
    <div className="permission-list">
     {state.permissions.filter(p=>p.id in names).map(permissionRow)}
    </div>
-   <div className="permission-footer">
-    <button ref={repairTriggerRef} type="button" className="permission-repair-trigger" onClick={()=>{setNotice(false);setConfirmed(false);setError('');setRepairOpen(true);}}>{t('settings.permissionRepairTitle')}</button>
-   </div>
+   {repairable.length>0&&<div className="permission-footer">
+    <button ref={repairTriggerRef} type="button" className="permission-repair-trigger" onClick={()=>{setRepair(repairable[0].id);setNotice(false);setConfirmed(false);setError('');setRepairOpen(true);}}>{t('settings.permissionRepairTitle')}</button>
+   </div>}
    {repairOpen&&<SettingsDialog className="permission-repair-dialog" title={t('settings.permissionRepairTitle')} busy={!!busy} returnFocus={repairTriggerRef.current} onClose={closeRepair}><div className="permission-repair">
     <div className="permission-repair-field">
      <div className="permission-repair-field-head">
@@ -97,8 +99,9 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
     <div className="permission-repair-field">
      <label className="permission-repair-label" htmlFor="permission-repair-category">{t('settings.permissionRepairCategory')}</label>
      <SettingsSelect id="permission-repair-category" centered={false} value={repair} disabled={!!busy} onChange={e=>{setRepair(e.target.value as PermissionID);setConfirmed(false);setNotice(false);}}>
-      {(['accessibility','screenCapture','automation'] as const).map(id=><option key={id} value={id}>{t(names[id])}</option>)}
+      {repairable.map(({id})=><option key={id} value={id}>{t(names[id])}</option>)}
      </SettingsSelect>
+     <p>{t('settings.permissionResetScope')}</p>
      <label className="permission-reset-consent"><input type="checkbox" checked={confirmed} disabled={!!busy} onChange={e=>setConfirmed(e.target.checked)}/><span>{t('settings.permissionResetConfirm')}</span></label>
     </div>
     {notice&&<p className="permission-repair-status" role="status">{t('settings.permissionResetDone')}</p>}

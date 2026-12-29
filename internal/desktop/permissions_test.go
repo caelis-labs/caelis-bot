@@ -79,7 +79,7 @@ func TestFeatureGuideFailedSaveKeepsStep(t *testing.T) {
 	}
 }
 func TestPermissionResetNeverAllowsBroadOrInjectedService(t *testing.T) {
-	for _, id := range []string{"", "All", "all", "notifications", "Accessibility", "automation; All", "../ScreenCapture"} {
+	for _, id := range []string{"", "All", "all", "accessibility", "notifications", "Accessibility", "automation; All", "../ScreenCapture"} {
 		if permissionResetService(id) != "" {
 			t.Fatal("unsafe permission", id)
 		}
@@ -87,7 +87,7 @@ func TestPermissionResetNeverAllowsBroadOrInjectedService(t *testing.T) {
 			t.Fatal("invalid reset accepted", id)
 		}
 	}
-	for id, want := range map[string]string{"accessibility": "Accessibility", "automation": "AppleEvents", "screenCapture": "ScreenCapture"} {
+	for id, want := range map[string]string{"automation": "AppleEvents", "screenCapture": "ScreenCapture"} {
 		if permissionResetService(id) != want {
 			t.Fatal(id)
 		}
