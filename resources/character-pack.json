@@ -363,12 +363,12 @@
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v4/set.png",
-      "sha256": "41d4e8000676c49702627fc5df30fce2ea157a1a1f673eda31689cf8167d108e",
+      "sha256": "4531d85d43b349d25f31d72565e21b38660d63dd2dce0388ac3ba78a5af3b575",
       "license": "LicenseRef-MITNC-1.0"
     },
     {
       "path": "frontend/public/portraits/caelis-sage-v4/clothing.png",
-      "sha256": "ad0d769578c9f6d8b30547e32c29f3a48cf873887faaec292e1fb90ae0844c88",
+      "sha256": "aa01950b99a50f19d0c1d95f3d9b42da72f5d0bd2b1f035d65aeb5cf828cd97e",
       "license": "LicenseRef-MITNC-1.0"
     },
     {
@@ -393,12 +393,12 @@
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v2/set.png",
-      "sha256": "f4b56607120c8250859fcf5f76e75005e7f81ac38c4c1281cb08ccb278bb75f7",
+      "sha256": "889d72bdd6b75304ac2a9364c2566114f0513af5836b938bdfd41dbf88947446",
       "license": "LicenseRef-MITNC-1.0"
     },
     {
       "path": "frontend/public/portraits/caelis-star-witch-v2/clothing.png",
-      "sha256": "6618ee48b4bf78ebad190bdaa4965cacb79ed544835c421baf332b757778c58e",
+      "sha256": "31f409516083a33f81649c9933fe05db268bdf06adcbf784de710ec4704c9d71",
       "license": "LicenseRef-MITNC-1.0"
     },
     {
@@ -423,12 +423,12 @@
     },
     {
       "path": "frontend/public/portraits/caelis-berry-winter-v2/set.png",
-      "sha256": "001c45b58f350d0d6fdc0cb33aa057a161da68976583f7054cf6f9801579ac2e",
+      "sha256": "b22e18d090c524a5bf9c1cb4e86fca6a46a37b331cb6d582563d6ebbf83849ca",
       "license": "LicenseRef-MITNC-1.0"
     },
     {
       "path": "frontend/public/portraits/caelis-berry-winter-v2/clothing.png",
-      "sha256": "c6cdaf670c2b3bfa4dd50ca11eba1a5b0ee500c894921ebb26ec208fe05fe834",
+      "sha256": "a2d18979ae787e42695e7aad115bcb3edc97d0241bb09c81415f27dc38968a4c",
       "license": "LicenseRef-MITNC-1.0"
     },
     {
@@ -453,12 +453,12 @@
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v2/set.png",
-      "sha256": "e18380cd725163ecd0ccdae26b51a6ffec5bd5e83092ba30830f018903bb6d38",
+      "sha256": "45cfd8912e4a20432b8e35255f3491a0d04219e6b2ba323487c954baef2c0394",
       "license": "LicenseRef-MITNC-1.0"
     },
     {
       "path": "frontend/public/portraits/caelis-sakura-tea-v2/clothing.png",
-      "sha256": "1173d3db9d4e45fe24b2c582e4de6c6125d70fb38a723fe6fad8301674eb1972",
+      "sha256": "948f4670b4463e2041cd78aa5c8941c2c1f5e3e438b788dd38673216bce52c26",
       "license": "LicenseRef-MITNC-1.0"
     },
     {

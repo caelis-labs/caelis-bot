@@ -5,6 +5,8 @@ const finiteTuple=(value:unknown,size:number):value is number[]=>Array.isArray(v
 export class HeldPlaneAnchor {
  private thumb:Object3D|undefined;private index:Object3D|undefined;
  private point=new Vector3();private offset=new Vector3();
+ // Show both wings in the frontal view while the plane hovers.
+ private bank=new Quaternion().setFromEuler(new Euler(.43,0,0));
  private tilt=new Quaternion().setFromEuler(new Euler(1.05,0,-.12));
  private hover:{handOffset:Vector3;rootOffset:Vector3;rotation:Quaternion;handRotation?:Quaternion}|undefined;
  private contact:{thumb:Vector3;index:Vector3;rotation:Quaternion}|undefined;
@@ -30,7 +32,7 @@ export class HeldPlaneAnchor {
    }
   }
  }
- place(plane:Object3D){
+ place(plane:Object3D,progress=1){
   this.root.updateMatrixWorld(true);
   if(this.hover){
    // A stylized prop may hover above the hand without requiring a contact grip.
@@ -42,7 +44,12 @@ export class HeldPlaneAnchor {
     const target=rootRotation.clone().multiply(this.hover.handRotation);
     // Materialize only after the palm is up. Never override the caller's
     // hidden state (release, interruption, reduced motion or native flight).
-    plane.visible=plane.visible&&this.hand.getWorldQuaternion(new Quaternion()).angleTo(target)<.25;
+    const angle=this.hand.getWorldQuaternion(new Quaternion()).normalize().angleTo(target);
+    const amount=Math.min(progress,Math.max(0,Math.min(1,(.36-angle)/.27)));
+    plane.scale.setScalar(.28*amount*amount*(3-2*amount));
+    plane.visible=plane.visible&&amount>0;
+    plane.position.add(this.offset.set(0,.026,0).applyQuaternion(rootRotation));
+    plane.quaternion.multiply(this.bank);
    }
    plane.quaternion.multiply(this.hover.rotation);
    plane.updateMatrixWorld(true);

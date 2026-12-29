@@ -80,6 +80,7 @@ export class PoseLayer {
  private toss=new Spring(); private care=new Spring(); private stretch=new Spring(); private lean=new Spring();
  private sleep=new Spring();
  private standing=new Spring();
+ private raise=new Spring();
  private near:NearGesturePose;
  private gestureBlend=new Spring(); private lastPerformance:PerformanceFrame|undefined;
  private hands:HandPoseLayer;
@@ -98,6 +99,7 @@ export class PoseLayer {
  private rotate(name:string,x=0,y=0,z=0){const b=this.bones.get(name);if(b)b.node.quaternion.multiply(this.delta.setFromEuler(this.euler.set(x,y,z)));}
  apply(dt:number,director:BehaviorDirector,context?:DesktopContext,oneShot=false,follow?:{x:number;y:number},performance?:PerformanceFrame,localSleep=0){
   this.capture();
+  this.fitShoulders();
   this.time+=dt;const t=this.time,b=director.behavior,envelope=director.envelope;
   const quiet=interactionBusy(context),hover=!!context?.pointer.hovering;
   let targetYaw=0,targetPitch=0;
@@ -131,7 +133,9 @@ export class PoseLayer {
   const gain=(b==='dreaming'?0:strength)/Math.max(1,Math.hypot(x,y));
   const ix=this.irisX.step(x*gain,dt,.115),iy=this.irisY.step(y*gain,dt,.115);
   const body=this.body.step(targetYaw*.45*strength,dt,.55);
-  const care=this.care.step((b==='plane_care'||b==='plane_play')&&!quiet&&!oneShot?envelope:0,dt,.38);
+  const holding=director.holdsPlane&&!quiet&&!oneShot;
+  const lift=ease(director.elapsed/1.25)*ease((director.duration-director.elapsed)/1.25);
+  const care=this.care.step(holding?lift:0,dt,holding ? .48 : 1.25);
   const toss=this.toss.step(b==='plane_play'&&!quiet&&!oneShot?ease((director.elapsed-1.35)/.6)*(1-ease((director.elapsed-2.4)/.8)):0,dt,.3);
   const stretch=this.stretch.step(b==='stretch'&&!quiet&&!oneShot?Math.sin(Math.PI*director.phase)*envelope:0,dt,.45);
   const lean=this.lean.step(b==='weight_shift'&&!quiet&&!oneShot?.047*envelope*Math.sin(director.phase*Math.PI*2):0,dt,.45);
@@ -142,7 +146,11 @@ export class PoseLayer {
   const standing=this.standing.step(passive&&!hover?strength:0,dt,.65);
   const chest=this.bones.get('chest');
   if(chest&&bell){
-   const breath=Math.sin(t*Math.PI/2),shift=Math.sin(t*Math.PI/4);
+   const phase=t*Math.PI/2+.23*Math.sin(.61*t);
+   const breath=Math.sin(phase)+.08*Math.sin(2*phase);
+   const shift=Math.sin(.74*t+.18*Math.sin(.4*t))*(1-.8*Math.min(1,Math.abs(lean)/.047));
+   const trail=.024*standing*Math.sin(.74*t-.52);
+   this.rotate('hair.L',0,0,trail);this.rotate('hair.R',0,0,trail);
    chest.node.position.y+=.012*standing*breath;
    chest.node.position.x+=.011*standing*shift;
    this.rotate('chest',.014*standing*breath,0,-.016*standing*shift);
@@ -196,12 +204,12 @@ export class PoseLayer {
   // Follow the same smoothed nod and release as the cheek, including when
   // a pointer leaves or feedback interrupts the thinking pose.
   const chinPitch=this.lastPerformance?.gesture==='think'?pitch*blend:0;
-  // During a one-shot the clip owns the arm. Its expression can still
-  // cue an authored wrist turn without starting another reach.
+  // Feedback may cue a palm turn without triggering a second gesture.
   const handFrame=!quiet&&(oneShot||nearEnabled&&b!=='stretch')?performance:undefined;
   // The plane takes over with the same eased weight as the palm. A
   // boolean handoff would expose the wide clip pose at both seams.
-  this.near.apply(dt,handFrame,nearEnabled||b==='plane_care'||b==='plane_play',undefined,bell?stretch:0,care,chinPitch);
+  const raise=this.raise.step(oneShot&&handFrame?.expression==='joy'?handFrame.expressionAmount:0,dt,.68);
+  this.near.apply(dt,handFrame,nearEnabled||b==='plane_care'||b==='plane_play',undefined,bell?stretch:0,care,chinPitch,raise);
   const gestureWeight=quiet?0:performance?.amount??0;
   if(!anatomical){
    if(performance?.gesture==='think')this.rotate('head',gestureWeight*.065,0,gestureWeight*-.035);
@@ -219,6 +227,15 @@ export class PoseLayer {
  }
  stillSleep(){this.sleepPose(1,0);}
  distributeRoll(dt:number){this.near.distributeRoll(dt);}
- settle(){this.near.reset();this.near.apply(0,undefined,true);this.hands.apply(0);this.distributeRoll(0);}
- rest(){this.near.reset();this.restore();this.hands.reset();this.irisX.reset();this.irisY.reset();this.yaw.reset();this.pitch.reset();this.body.reset();this.care.reset();this.toss.reset();this.stretch.reset();this.lean.reset();this.sleep.reset();this.standing.reset();this.gestureBlend.reset();this.lastPerformance=undefined;}
+ // Set the fitted shoulder sockets at the sleeve seams in chest space.
+ // Always start from the captured clip, including a static preview.
+ private fitShoulders(){
+  if(this.root.userData.desktopPetRelaxedArms?.version!==1)return;
+  for(const side of ['L','R']){
+   const arm=this.bones.get('upper_arm.'+side);
+   if(arm)arm.node.position.x=arm.position.x+(side==='L'?.016:-.016);
+  }
+ }
+ settle(){this.fitShoulders();this.near.reset();this.near.apply(0,undefined,true);this.hands.apply(0);this.distributeRoll(0);}
+ rest(){this.near.reset();this.restore();this.hands.reset();this.irisX.reset();this.irisY.reset();this.yaw.reset();this.pitch.reset();this.body.reset();this.care.reset();this.toss.reset();this.stretch.reset();this.lean.reset();this.sleep.reset();this.standing.reset();this.raise.reset();this.gestureBlend.reset();this.lastPerformance=undefined;}
 }

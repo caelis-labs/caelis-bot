@@ -23,8 +23,10 @@ export class HandPoseLayer {
    if(node&&Object.keys(poses).length===4&&(row.side==='L'||row.side==='R')){
     // Let the fingers curl progressively towards the little finger at
     // rest. Keep the metacarpal spread and the three active poses intact.
-    if(root.userData.desktopPetHandGestures?.space==='forearm'&&row.joint>0){
-     const amount=row.digit==='middle'?.055:row.digit==='ring'?.12:row.digit==='pinky'?.19:0;
+    if((this.relaxedArms||root.userData.desktopPetHandGestures?.space==='forearm')&&row.joint>0){
+     const amount=this.relaxedArms
+      ?({thumb:.06,index:.13,middle:.21,ring:.29,pinky:.37}[row.digit as string]??0)
+      :row.digit==='middle'?.055:row.digit==='ring'?.12:row.digit==='pinky'?.19:0;
      poses.relaxed.slerp(poses.softGrip,amount);
     }
     this.joints.push({node,side:row.side,base:node.quaternion.clone(),before:node.quaternion.clone(),current:poses.relaxed.clone(),poses});

@@ -125,7 +125,7 @@ export class DesktopPerformance {
   if(this.plane&&this.anchor){
    this.plane.visible=activity==='idle'&&!player.oneShot&&!(expression.gesture&&expression.amount>.001)
     &&!interactionBusy(context)&&!context?.pointer.hovering&&!this.flight&&this.director.holdsPlane;
-   this.anchor.place(this.plane);
+   this.anchor.place(this.plane,this.director.envelope);
    if(launch)this.launch();
   }
  }

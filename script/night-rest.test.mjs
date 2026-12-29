@@ -739,6 +739,8 @@ test('wardrobe and pet settle on the same close, soft arm chain',async t=>{
     const {bend,elbow}=handPose(actor.root,side);
     const wrist=at(actor.root,'hand'+side),shoulder=at(actor.root,'upper_arm'+side);
     const spread=Math.atan2(Math.abs(wrist.x-shoulder.x),shoulder.y-wrist.y);
+    assert.ok(Math.atan2(wrist.z-shoulder.z,shoulder.y-wrist.y)<.42,'side reach');
+    assert.ok(elbow>.21,'rest target stays inside the solver extension stop');
     assert.ok(spread<Math.PI/6&&elbow>.14&&elbow<.27);
     assert.ok(bend<.02,'middle knuckle continues the forearm');
     assert.ok(Math.abs(wrist.x)>.30&&wrist.z>.10,'stay forward and outside the skirt');
@@ -771,6 +773,13 @@ test('visible idle survives mixer wraps, weight shifts and both plane handoffs',
    const pose=sample(),progress=actor.player.progress;
    if(progress<phase)wraps++;
    const distance=Math.max(...pose.map((point,j)=>point.distanceTo(previous[j])));
+   if(i<=300){
+    assert.ok(distance<.15,`breath step at ${i}: ${distance}`);
+    for(const side of ['L','R'])for(const bone of ['upper_arm','forearm']){
+     const q=actor.root.getObjectByName(bone+side).quaternion;
+     assert.ok(Math.abs(q.lengthSq()-1)<1e-10,`non-unit ${bone} at ${i}`);
+    }
+   }
    const seam=i===720||i===960;
    assert.ok(distance<(seam?.65:i<720?1:2.1),`frame ${i} moved ${distance} px`);
    // Observation turns the whole character about Y. Check planted
@@ -803,5 +812,50 @@ test('pet frame deadlines absorb refresh jitter and rebase after a missed budget
   }
   const late=deadline+700;
   assert.equal(nextFrameDeadline(deadline,late,period),late+period);
+ }
+});
+
+test('feedback keeps passive hands down and lifts only through continuous arcs',async t=>{
+ propFixture(t);
+ seedMotion(t);
+ for(const cue of ['nod','attention','waiting','celebrate','interrupt','plane_care','plane_play','stretch']){
+  await t.test(cue,async()=>{
+   const actor=await model(berry),motion=await CharacterMotion.load(actor),scene=new Scene();
+   try{
+    motion.attach(scene,new OrthographicCamera());motion.rest(false);
+    const interrupted=cue==='interrupt',plane=cue.startsWith('plane_');
+    let activity=interrupted?'working':cue==='waiting'?'waiting':'idle';
+    const points=()=>['forearm','hand','middle01'].flatMap(name=>['L','R'].map(side=>
+     actor.root.getObjectByName(name+side).getWorldPosition(new Vector3())));
+    let previous=points(),highest=0;
+    const scales=[];
+    if(activity!=='idle')motion.setActivity(activity,true);
+    else if(plane||cue==='stretch')motion.preview('idle',cue,'idle');
+    else assert.ok(motion.react(cue));
+    for(let i=1;i<=240;i++){
+     if(interrupted&&i===120)motion.setActivity(activity='idle',true);
+     if(interrupted&&i===125)assert.ok(motion.react('celebrate'));
+     motion.update(1/30,i*1000/30,activity);
+     const current=points(),step=Math.max(...current.map((v,j)=>v.distanceTo(previous[j])*240/2.8));
+     const passive=cue==='attention'||cue==='nod'||cue==='waiting'&&i<=45;
+     const limit=passive ? .35 : plane ? 1.55 : cue==='stretch' ? 1.2 : 3.1;
+     assert.ok(step<limit,`frame ${i}: ${step}`);
+     const [,,left,right]=current;
+     if(passive||plane){
+      assert.ok(left.x<.38&&left.y<.72);
+      if(passive||cue==='plane_play'&&i>135)assert.ok(-right.x<.38&&right.y<.72);
+     }
+     highest=Math.max(highest,Math.min(left.y,right.y));
+     if(plane&&scene.children[0].visible)scales.push(scene.children[0].scale.x);
+     previous=current;
+    }
+    if(plane){
+     assert.ok(scales.length>20&&scales[0]<.08&&Math.max(...scales)>.27);
+     if(cue==='plane_care')assert.ok(scales.at(-1)<.08);
+     else assert.ok(scales.at(-1)>.27,'keep full size at release');
+    }
+    if(cue==='stretch'||cue==='celebrate'||interrupted)assert.ok(highest>.87);
+   }finally{motion.dispose();actor.dispose();}
+  });
  }
 });
