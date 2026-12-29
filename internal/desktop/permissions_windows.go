@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 	"os"
 )
 
@@ -13,15 +12,15 @@ func systemPermissionState() SystemPermissionState {
 	return SystemPermissionState{Supported: true, AppPath: path, Permissions: []SystemPermission{}}
 }
 func requestSystemPermission(context.Context, string) (PermissionRequestResult, error) {
-	return PermissionRequestResult{}, taskterminal.ErrWindowUnsupported
+	return PermissionRequestResult{}, errPermissionUnsupported
 }
 func openSystemPermissionSettings(id string) error {
 	if id == "notifications" {
 		return windowsOpenURL("ms-settings:notifications")
 	}
-	return taskterminal.ErrWindowUnsupported
+	return errPermissionUnsupported
 }
-func resetSystemPermission(context.Context, string) error { return taskterminal.ErrWindowUnsupported }
+func resetSystemPermission(context.Context, string) error { return errPermissionUnsupported }
 func revealPermissionApp() error {
 	path, err := os.Executable()
 	if err != nil {

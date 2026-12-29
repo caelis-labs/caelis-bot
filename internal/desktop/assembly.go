@@ -2,7 +2,6 @@ package desktop
 
 import (
 	"context"
-	"errors"
 	"log"
 	"path/filepath"
 
@@ -57,34 +56,7 @@ func newProductAssembly(root string, languages []string, effects func(*Service, 
 	backend.ConfigureWorkerDrafts(back, s.resolveWorkerFiles)
 	s.workerTasks = back.WorkerTasks
 	backend.ConfigureWorkerReads(back, s.registerWorkerRead)
-	s.workerTerminalAvailable = func(ctx context.Context, id string) bool {
-		_, err := core.WorkTerminal(ctx, id)
-		return err == nil
-	}
 	s.registerSSHIdentity = back.RegisterSSHIdentity
-	s.workerTaskView = func(ctx context.Context, id string) (bool, error) {
-		for _, task := range back.WorkerTasks() {
-			if task.ID != id {
-				continue
-			}
-			// An empty machine is the native local environment. The original
-			// terminal controller owns local reuse and launch uncertainty.
-			if task.Machine == "" {
-				return false, nil
-			}
-			if s.openWorkerTask == nil {
-				return true, errors.New("worker_view_unavailable")
-			}
-			if err := s.openWorkerTask(task); err != nil {
-				return true, err
-			}
-			s.mu.Lock()
-			s.workerTaskSelection = id
-			s.mu.Unlock()
-			return true, nil
-		}
-		return true, errors.New("worker_view_unavailable")
-	}
 	s.originalMediaImage = func(id string) (api.InputFile, []byte, error) { return backend.OriginalMediaImage(back, id) }
 	s.revealMediaFile = host.RevealFile
 	s.originalScreenImage = func(id string) (api.InputFile, []byte, error) { return backend.OriginalScreenImage(back, id) }

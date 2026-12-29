@@ -12,8 +12,3 @@ func caelisTerminalArguments(target api.TerminalTarget) []string {
 }
 
 func validLocalEndpoint(endpoint string) bool { return strings.HasPrefix(endpoint, "unix:///") }
-func NativeTerminalPreference(string) bool    { return false }
-func ValidateCustomCommand(command string) error {
-	_, err := CustomArgs(command, "/private/terminal.command")
-	return err
-}

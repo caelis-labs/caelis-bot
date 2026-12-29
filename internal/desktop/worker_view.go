@@ -1,9 +1,7 @@
 package desktop
 
 import (
-	"context"
 	"errors"
-	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
@@ -36,15 +34,6 @@ func workerHistorySection(id string, toggle bool) string {
 		return "toggle-worker:" + id
 	}
 	return "worker:" + id
-}
-
-func (s *Service) WorkerTerminalAvailable(ctx context.Context, id string) bool {
-	if !s.localWorkerTerminal(id) || s.workerTerminalAvailable == nil {
-		return false
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	return s.workerTerminalAvailable(ctx, id)
 }
 
 func (s *Service) workerTask(id string) (api.Task, bool) {

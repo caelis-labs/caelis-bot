@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -34,10 +33,6 @@ func TestCloseConfirmationProjectionAndCancellation(t *testing.T) {
 func TestTerminalNoticeRecallsOriginalWorkerWithoutChangingTerminal(t *testing.T) {
 	s, d := taskService(t)
 	s.workerTasks = func() []api.Task { return []api.Task{{ID: "a"}, {ID: "b"}} }
-	s.taskWindows = &taskControllerStub{
-		click:  func(context.Context, string) error { t.Fatal("notice toggled a terminal"); return nil },
-		choice: func(context.Context, string, string) error { t.Fatal("notice opened a terminal"); return nil },
-	}
 	var opened []string
 	s.openWorkerHistory = func(id string, toggle bool) { opened = append(opened, workerHistorySection(id, toggle)) }
 	s.taskWindowChanged("b", taskterminal.WindowEvent{Revision: 1, Phase: taskterminal.WindowOpening})

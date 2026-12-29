@@ -821,7 +821,8 @@ test('PermissionSettings renders footer repair trigger, icon manage action witho
 
  assert.ok(calls.every(([method])=>method==='SystemPermissions'), 'opening settings only reads permissions');
  assert.equal(host.querySelector('#permission-accessibility'), null, 'ignore a stale host row');
- assert.equal(host.querySelectorAll('.permission-row').length, 3);
+ assert.equal(host.querySelectorAll('.permission-row').length, 2);
+ assert.equal(host.querySelector('#permission-automation'), null);
  const authorizedBtn = host.querySelector('#permission-notifications');
  assert.ok(authorizedBtn, 'authorized permission row should use icon action button');
  assert.equal(authorizedBtn.textContent.trim(), '', 'icon action button should not render Manage text');
@@ -840,15 +841,14 @@ test('PermissionSettings renders footer repair trigger, icon manage action witho
  });
  calls.length = 0;
  notificationStatus = 'unavailable';
- await actOn(host.querySelector('#permission-automation'));
- notificationStatus = 'denied';
- await actOn(host.querySelector('#permission-notifications')); // Only refresh.
  await actOn(host.querySelector('#permission-screenCapture'));
  const actions = () => calls.filter(([method])=>method!=='SystemPermissions');
- assert.deepEqual(actions(), [['OpenSystemPermissionSettings','automation'],['RequestSystemPermission','screenCapture']]);
+ assert.deepEqual(actions(), [['RequestSystemPermission','screenCapture']]);
  await actOn(host.querySelector('.permission-feedback').querySelector('button'));
  assert.deepEqual(actions().at(-1), ['OpenSystemPermissionSettings','screenCapture']);
  calls.length = 0;
+ notificationStatus = 'denied';
+ await actOn(host.querySelector('#permission-notifications')); // Only refresh.
  notificationStatus = 'notDetermined';
  await actOn(host.querySelector('#permission-notifications'));
  await actOn(host.querySelector('#permission-notifications'));
@@ -869,7 +869,7 @@ test('PermissionSettings renders footer repair trigger, icon manage action witho
  assert.equal(dialog.open, true, 'repair dialog must stay open under StrictMode');
  const text = dialog.textContent;
  assert.match(text, /\/Applications\/Caelis Bot\.app/);
- assert.doesNotMatch(text, /Send test notification|Accessibility|辅助功能/);
+ assert.doesNotMatch(text, /Send test notification|Accessibility|辅助功能|Automation|自动化/);
  assert.equal(dialog.querySelectorAll('p.settings-note').length, 0);
  assert.equal(dialog.querySelector('.settings-select-centered'), null, 'repair category select should align left');
  assert.ok(dialog.querySelector('button.permission-reveal-link'), 'reveal link button should exist');

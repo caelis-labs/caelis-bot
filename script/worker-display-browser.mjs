@@ -56,7 +56,6 @@ async page=>{
   case 'LanguagePreferences':return {preference:'${locale}',locale:'${locale}',revision:1};
   case 'CopyText':window.fixtureCommandCopy=args[0];return;
   case 'WorkerTasks':return sampleTasks;
-  case 'WorkerTerminalAvailable':return false;
   case 'WorkerTaskHistory':return {messages:[],status:'running'};
   case 'WorkerTaskUpdates':return {observation:{task:sampleTasks.find(t=>t.id===args[0]),activeTurnKey:'turn',items:sampleItems,revision:'1'},
    rows:sampleItems.map(({id})=>({id,revision:'1'}))};

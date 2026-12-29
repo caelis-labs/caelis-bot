@@ -67,7 +67,6 @@ async page=>{
     return {observation,rows:observation.items.map(item=>({id:item.id,revision:'late'}))};
    }
    case 'WorkerTaskHistory':return history(id);
-   case 'WorkerTerminalAvailable':return id===b.id;
    case 'ContinueWorkerTask':{
     await new Promise(resolve=>{heldSend=resolve;});
     receipt={id:token,outcome:'accepted'};
@@ -85,7 +84,7 @@ async page=>{
   while(!await assertion()&&Date.now()<deadline)await new Promise(resolve=>setTimeout(resolve,25));
   check(await assertion(),error);
  };
- const workerMethods=['DraftImage','PasteWorkerAttachments','RemoveWorkerFiles','SendWorkerAttachments','WorkerTasks','WorkerTaskUpdates','WorkerTaskHistory','ContinueWorkerTask','WorkerTaskReceipt','StopWorkerTask','Decide','WorkerTerminalAvailable'];
+ const workerMethods=['DraftImage','PasteWorkerAttachments','RemoveWorkerFiles','SendWorkerAttachments','WorkerTasks','WorkerTaskUpdates','WorkerTaskHistory','ContinueWorkerTask','WorkerTaskReceipt','StopWorkerTask','Decide'];
  const runtime=source.replace('switch(method){',[
   'switch(method){',
   ...workerMethods.map(method=>'case '+JSON.stringify(method)+':return window.workerTabsCall(method,args);'),
@@ -291,11 +290,7 @@ async page=>{
  }
  await tab(b).hover();
  await tooltip.getByText(b.title,{exact:true}).waitFor();
- if(!web){
-  const terminal=page.locator('.desktop-window-tools .worker-terminal-action button');
-  await terminal.waitFor();
-  check((await terminal.boundingBox()).x<(await toggle.boundingBox()).x,'terminal is not grouped with the right-hand window controls');
- }
+ check(await page.locator('.worker-terminal-slot,.worker-terminal-action,.worker-terminal-menu').count()===0,'retired external terminal controls returned');
  await page.screenshot({path:prefix+'-wide-tooltip.png'});
  await page.mouse.move(6,95);
  check(await tab(b).getAttribute('id')===blank,'second task did not fill its list tab');

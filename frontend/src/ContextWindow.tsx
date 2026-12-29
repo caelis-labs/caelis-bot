@@ -51,7 +51,6 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  const [compact,setCompact]=useState(()=>window.matchMedia(compactQuery).matches);
  const [presented,setPresented]=useState(false);
  const [dragging,setDragging]=useState(false);
- const [terminalHost,setTerminalHost]=useState<HTMLDivElement|null>(null);
  const [workerStatuses,setWorkerStatuses]=useState<Readonly<Record<string,string>>>();
  const split=useRef<HTMLDivElement>(null),toggle=useRef<HTMLButtonElement>(null),chat=useRef<HTMLDivElement>(null),worker=useRef<HTMLElement>(null),divider=useRef<HTMLDivElement>(null);
  const drag=useRef<{pointer:number;ratio:number}>(undefined);
@@ -200,7 +199,6 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
  return <div className="context-window" data-view="chat">
   <div className="context-view desktop-chat">
    <div className="desktop-window-tools">
-    <div className="worker-terminal-slot" ref={setTerminalHost}/>
     <button ref={toggle} type="button" className="chat-settings desktop-split-toggle" aria-label={tasksLabel} title={tasksLabel}
      aria-expanded={open} aria-controls="desktop-worker-pane" onClick={toggleWorkers}><SidebarSimpleIcon size={20} aria-hidden="true"/></button>
     <ChatSettingsButton/>
@@ -221,7 +219,7 @@ export function ContextWindow({web}:{web?:WebSplit}={}){
      }}
      onPointerMove={moveDivider} onPointerUp={finishDivider} onPointerCancel={finishDivider} onLostPointerCapture={finishDivider}/>}
     <aside ref={worker} id="desktop-worker-pane" className="desktop-worker-pane" data-inactive={!showWorker||undefined} inert={!showWorker} aria-label={t('chat.splitTasks')}>
-     <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} taskList={taskList} visible={workerVisible} showRequests={compact} native={!web} canEdit={web?.editing??true} terminalHost={terminalHost} workerStatuses={workerStatuses}
+     <WorkerPane tabs={tabs} focusRequest={tabFocus} output={output} taskList={taskList} visible={workerVisible} showRequests={compact} canEdit={web?.editing??true} workerStatuses={workerStatuses}
       selectTask={task=>changeTabs(openWorkerTab(tabs,task),{keyboard:false})}
       selectTab={(id,keyboard=false)=>changeTabs(selectWorkerTab(tabs,id),{keyboard})}
       closeTab={closeTab} moveTab={moveTab}

@@ -31,6 +31,6 @@ run_suite() (
 run_suite internal/backend/codex \
   TestNativeCombinedReview TestNativeMCPInterruptDuringToolCall TestNativeCodexLegacyEventCallbackCrossTurn \
   TestNativeReviewedPluginActivation TestNativePrivateStdioWorkerRoundTrip TestNativeResidentReadState \
-  TestNativeProgressiveSkill TestNativeUnifiedSystemDelivery TestNativeSharedWorkerTerminal \
+  TestNativeProgressiveSkill TestNativeUnifiedSystemDelivery TestNativeSharedWorkerClient \
   TestWorkerRequestIsolatesResidentContext
 run_suite internal/weixin TestWeixinInboundDownload TestWeixinInboundMediaFailureAndRecovery TestWeixinInboundCodexRuntime

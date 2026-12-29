@@ -202,11 +202,6 @@ func RunClient(args []string) (bool, error) {
 	}
 }
 
-func WindowsChoices() []Choice {
-	_, err := exec.LookPath("wt.exe")
-	return []Choice{{ID: "system", Name: "Windows Console", Available: true}, {ID: "windows-console", Name: "Windows Console Host", Available: true}, {ID: "windows-terminal", Name: "Windows Terminal", Available: err == nil}}
-}
-
 func LaunchClassicConsole(ctx context.Context, path string) (Window, error) {
 	directory, err := windows.GetSystemDirectory()
 	if err != nil {

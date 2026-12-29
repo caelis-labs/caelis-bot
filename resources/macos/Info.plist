@@ -16,5 +16,4 @@
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSScreenCaptureUsageDescription</key><string>Caelis Bot takes a screenshot when you start a capture. You choose what to send.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Caelis Bot uses automation to open and manage local worker sessions in the terminal app you choose.</string>
 </dict></plist>

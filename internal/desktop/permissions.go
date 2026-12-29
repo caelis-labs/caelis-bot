@@ -10,6 +10,8 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
+var errPermissionUnsupported = errors.New("system permission unavailable")
+
 type SystemPermission struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
@@ -122,8 +124,6 @@ func permissionResetService(id string) string {
 	switch id {
 	case "screenCapture":
 		return "ScreenCapture"
-	case "automation":
-		return "AppleEvents"
 	}
 	return ""
 }

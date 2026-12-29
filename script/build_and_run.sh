@@ -30,8 +30,8 @@ if [[ "$BOT_MODE" == --task-dock-preview ]]; then
   # A native panel fixture with disposable tasks, independent of the daily Bot.
   BOT_TASK_DOCK_LIVE=1 exec bash "$BOT_ROOT/script/task-dock-native-test.sh"
 fi
-case "$BOT_MODE" in run|--verify|--verify-signed|--debug|--logs|--telemetry|--recall|--restart|--terminal-smoke) ;; *)
-  echo "Usage: $0 [--verify|--verify-signed|--debug|--logs|--telemetry|--recall|--restart|--capture-preview|--task-dock-preview|--bubble-preview|--chat-preview|--settings-preview|--input-menu-preview|--desktop-control-preview TITLE EVIDENCE PNG ONCE|--terminal-smoke terminal iterm2 ghostty]" >&2; exit 2 ;;
+case "$BOT_MODE" in run|--verify|--verify-signed|--debug|--logs|--telemetry|--recall|--restart) ;; *)
+  echo "Usage: $0 [--verify|--verify-signed|--debug|--logs|--telemetry|--recall|--restart|--capture-preview|--task-dock-preview|--bubble-preview|--chat-preview|--settings-preview|--input-menu-preview|--desktop-control-preview TITLE EVIDENCE PNG ONCE]" >&2; exit 2 ;;
 esac
 if [[ "$BOT_MODE" == --verify-signed ]]; then
   # Keep the distribution signature intact during native release acceptance.
@@ -49,7 +49,7 @@ owned_pids() {
   done
 }
 for BOT_PID in $(owned_pids); do kill -TERM "$BOT_PID"; done
-# SIGTERM now follows the same interrupt/terminal-cleanup path as explicit quit.
+# SIGTERM now follows the same interrupt/cleanup path as explicit quit.
 # Never SIGKILL an active task just to make a development restart look successful.
 for ((BOT_ATTEMPT=0; BOT_ATTEMPT<300; BOT_ATTEMPT++)); do
   if [[ -z "$(owned_pids)" ]]; then break; fi
@@ -60,7 +60,7 @@ if [[ -n "$(owned_pids)" ]]; then
   exit 1
 fi
 # Preserve the exact signed bytes when restarting after an OS permission change.
-if [[ "$BOT_MODE" != --verify-signed && "$BOT_MODE" != --restart && "$BOT_MODE" != --terminal-smoke ]]; then ./script/build.sh; fi
+if [[ "$BOT_MODE" != --verify-signed && "$BOT_MODE" != --restart ]]; then ./script/build.sh; fi
 if [[ "$BOT_MODE" == --debug ]]; then
   exec lldb -- "$BOT_BUNDLE/Contents/MacOS/caelis-bot"
 fi
@@ -80,17 +80,6 @@ if [[ "${CAELIS_BOT_DATA_DIR+x}" == x ]]; then
 fi
 if [[ -n "${CODEX_HOME:-}" ]]; then
   BOT_OPEN_ARGS+=(--env "CODEX_HOME=$CODEX_HOME")
-fi
-if [[ "$BOT_MODE" == --terminal-smoke ]]; then
-  shift
-  /usr/bin/open "${BOT_OPEN_ARGS[@]}" --args --terminal-smoke "$@"
-  for ((BOT_ATTEMPT=0; BOT_ATTEMPT<3000; BOT_ATTEMPT++)); do
-    if rg -q 'TERMINAL E2E PASS' "$BOT_LOG"; then cat "$BOT_LOG"; exit 0; fi
-    if rg -q 'TERMINAL E2E FAIL' "$BOT_LOG"; then cat "$BOT_LOG"; exit 1; fi
-    sleep 0.1
-  done
-  echo "Terminal acceptance did not finish; see $BOT_LOG." >&2
-  exit 1
 fi
 if [[ -n "${CAELIS_BOT_DESKTOP_TRACE:-}" ]]; then
   BOT_OPEN_ARGS+=(--env "CAELIS_BOT_DESKTOP_TRACE=$CAELIS_BOT_DESKTOP_TRACE")

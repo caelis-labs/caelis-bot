@@ -584,11 +584,6 @@ void *bot_create(void *pet, void *bubble, void *history, void *prop, uintptr_t h
     __weak BotHost *weak = host;
     host.taskDock=[BotTaskDock new];
     host.taskDock.language=host.language;
-    host.taskDock.notice=^(NSString *identifier,NSString *message,BOOL pending){
-        NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"taskId":identifier ?: @"",@"message":message ?: @"",@"pending":@(pending)} options:0 error:nil];
-        NSString *json=[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
-        if(json && weak.bubble)bot_js(weak.bubble,[NSString stringWithFormat:@"window.dispatchEvent(new CustomEvent('terminal-notice',{detail:%@}))",json]);
-    };
     host.taskDock.openTask=^(NSString *identifier){
         // The Go consumer may run immediately on another thread. Let AppKit
         // finish the nonactivating panel's mouse-up/focus transaction before
@@ -864,12 +859,6 @@ void bot_tasks(void *pointer,char *json) {
     [host.taskDock setTasks:[tasks isKindOfClass:NSArray.class] ? tasks : @[]];
     [host updateBubble]; [host trace:@"task-bubbles-update"];
 }
-void bot_task_failure(void *pointer,char *message) {
-    [((__bridge BotHost *)pointer).taskDock showFailure:[NSString stringWithUTF8String:message]];
-}
-void bot_task_opening(void *pointer,char *identifier,char *message) {
-    [((__bridge BotHost *)pointer).taskDock setOpening:[NSString stringWithUTF8String:identifier] message:[NSString stringWithUTF8String:message]];
-}
 
 // Carbon registration and release reconciliation stay on the App main thread.
 int bot_shortcut(void *pointer,char *rawKey,int flags,int enabled,int kind) {
@@ -933,10 +922,4 @@ void bot_language(void *pointer, char *json) {
 
 void bot_task_display(void *pointer, int mode) {
     [((__bridge BotHost *)pointer).taskDock setDisplayMode:mode];
-}
-
-void bot_task_transitions(void *pointer,char *data) {
- NSData *json=[[NSString stringWithUTF8String:data] dataUsingEncoding:NSUTF8StringEncoding];
- NSDictionary *value=[NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
- if([value isKindOfClass:NSDictionary.class])[((__bridge BotHost *)pointer).taskDock setTransitions:value];
 }

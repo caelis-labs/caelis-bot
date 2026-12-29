@@ -1,7 +1,6 @@
 package desktop
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -30,18 +29,6 @@ func (d *taskFakeDriver) taskOpening(id, message string) {
 	}
 }
 
-type taskControllerStub struct {
-	click   func(context.Context, string) error
-	choice  func(context.Context, string, string) error
-	cancels int
-}
-
-func (w *taskControllerStub) Click(ctx context.Context, id string) error { return w.click(ctx, id) }
-func (w *taskControllerStub) ClickWithTerminal(ctx context.Context, id, terminal string) error {
-	return w.choice(ctx, id, terminal)
-}
-func (w *taskControllerStub) CancelAll() { w.cancels++ }
-
 func taskService(t *testing.T) (*Service, *taskFakeDriver) {
 	t.Helper()
 	s := newService(&memoryStore{value: defaults()})
@@ -50,36 +37,14 @@ func taskService(t *testing.T) (*Service, *taskFakeDriver) {
 	t.Cleanup(s.shutdown)
 	return s, d
 }
-func TestTaskBubblesArePassiveAndDispatchOnlyOwnedTarget(t *testing.T) {
+func TestTaskBubblesArePassive(t *testing.T) {
 	s, d := taskService(t)
-	clicks := 0
-	w := &taskControllerStub{click: func(_ context.Context, id string) error {
-		clicks++
-		if id != "owned" {
-			t.Fatal("foreign task dispatched")
-		}
-		return nil
-	}}
-	s.taskWindows = w
 	previews := []api.TaskPreview{{ID: "owned", Prompt: "Private task"}}
+	s.openWorkerHistory = func(string, bool) { t.Fatal("passive projection opened a task") }
 	s.observeTasks(previews)
 	s.observeTasks(previews)
-	if d.updates != 1 || clicks != 0 {
-		t.Fatal("passive projection dispatched work")
-	}
-	if s.openTask(t.Context(), "foreign") == nil || clicks != 0 {
-		t.Fatal("unowned task accepted")
-	}
-	if err := s.OpenTaskTerminal("owned"); err != nil || clicks != 1 {
-		t.Fatal(err, clicks)
-	}
-	s.taskWindows.CancelAll()
-	if w.cancels != 1 {
-		t.Fatal("cancellation not sent to controller")
-	}
-	s.shutdown()
-	if s.openTask(t.Context(), "owned") == nil || clicks != 1 {
-		t.Fatal("stopped app dispatched work")
+	if d.updates != 1 {
+		t.Fatal("duplicate projection")
 	}
 }
 

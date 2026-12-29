@@ -84,7 +84,6 @@ async page=>{
   case 'ShowArtifactPreview':(window.selectedFiles??=[]).push(args);return;
   case 'CopyText':window.copied=args[0];return;
   case 'OpenArtifact':window.openedImage=args[0];return;
-  case 'WorkerTerminalAvailable':return false;
   case 'WorkerTasks':case 'WorkerTaskHistory':case 'WorkerTaskUpdates':case 'WorkerTaskObservation':
    return samples[Number(sessionStorage.getItem('step'))][method];
  `)+`\nconst samples=${JSON.stringify(stages)};window.fixtureTaskData(samples[Number(sessionStorage.getItem('step'))].WorkerTasks);`;

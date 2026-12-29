@@ -41,5 +41,15 @@ case "$BOT_VERIFY_MODE" in
   *) echo "Unknown signing mode: $BOT_VERIFY_MODE" >&2; exit 1 ;;
 esac
 if [[ "$BOT_VERIFY_KIND" == app && -d "$BOT_VERIFY_PATH/Contents" ]]; then
+  # Check the signed outer bundle for retired terminal-control access.
+  if /usr/libexec/PlistBuddy -c 'Print NSAppleEventsUsageDescription' "$BOT_VERIFY_PATH/Contents/Info.plist" >/dev/null 2>&1; then
+    echo 'Unexpected Apple Events usage description.' >&2
+    exit 1
+  fi
+  BOT_ENTITLEMENTS=$(codesign -d --entitlements - "$BOT_VERIFY_PATH" 2>/dev/null)
+  if [[ "$BOT_ENTITLEMENTS" == *com.apple.security.automation.apple-events* ]]; then
+    echo 'Unexpected Apple Events entitlement.' >&2
+    exit 1
+  fi
   bash "$(dirname "$0")/verify-caelis-runtime.sh" "$BOT_VERIFY_PATH" "$BOT_VERIFY_MODE"
 fi

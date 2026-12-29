@@ -164,25 +164,22 @@ func TestManagerUnknownCreationIsNotRetried(t *testing.T) {
 }
 
 func TestManagerRetriesAfterTerminalConfigurationRepaired(t *testing.T) {
-	for _, cause := range []error{errors.New("preferred terminal unavailable"), ErrUnsupportedDefault} {
-		t.Run(cause.Error(), func(t *testing.T) {
-			configured, launches := false, 0
-			m := testManager(t, func(ctx context.Context, path string) (Window, error) {
-				if !configured {
-					return nil, NotLaunched(cause)
-				}
-				launches++
-				w := newDocumentFixture()
-				return w, exec.CommandContext(ctx, "/bin/sh", path).Run()
-			})
-			if err := m.Click(t.Context(), "owned"); !errors.Is(err, cause) || !errors.Is(err, ErrLaunchNotSubmitted) || launches != 0 {
-				t.Fatal("missing pre-launch evidence/cause", err, launches)
-			}
-			configured = true
-			if err := m.Click(t.Context(), "owned"); err != nil || launches != 1 {
-				t.Fatal("repaired terminal remained blocked", err, launches)
-			}
-		})
+	cause := errors.New("console unavailable")
+	configured, launches := false, 0
+	m := testManager(t, func(ctx context.Context, path string) (Window, error) {
+		if !configured {
+			return nil, NotLaunched(cause)
+		}
+		launches++
+		w := newDocumentFixture()
+		return w, exec.CommandContext(ctx, "/bin/sh", path).Run()
+	})
+	if err := m.Click(t.Context(), "owned"); !errors.Is(err, cause) || !errors.Is(err, ErrLaunchNotSubmitted) || launches != 0 {
+		t.Fatal("missing pre-launch evidence/cause", err, launches)
+	}
+	configured = true
+	if err := m.Click(t.Context(), "owned"); err != nil || launches != 1 {
+		t.Fatal("repaired terminal remained blocked", err, launches)
 	}
 }
 

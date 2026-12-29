@@ -1,17 +1,13 @@
 package desktop
 
 import (
-	"context"
 	"encoding/json"
-	"errors"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"slices"
 )
 
 type taskDriver interface {
 	tasks(string)
-	taskFailure(string)
-	taskOpening(string, string)
 }
 
 func (s *Service) observeTasks(tasks []api.TaskPreview) {
@@ -57,25 +53,4 @@ func (s *Service) observeTasks(tasks []api.TaskPreview) {
 	if d, ok := s.native.(taskDriver); ok && presentationChanged {
 		d.tasks(string(data))
 	}
-}
-
-// Explicit clicks are the only terminal-launch path. Presentation never chooses
-// a toggle direction; the per-window controller reconciles the native state.
-func (s *Service) openTask(ctx context.Context, id string) error {
-	if !s.taskSurfaceActive() {
-		return errors.New("task is unavailable")
-	}
-	if s.workerTaskView != nil {
-		if handled, err := s.workerTaskView(ctx, id); handled || err != nil {
-			return err
-		}
-		// The original task catalog admitted this local task. A completed
-		// task can leave the dock while its chat entry remains actionable.
-	} else if !s.taskWindowAllowed(id) {
-		return errors.New("task is unavailable")
-	}
-	if s.taskWindows == nil {
-		return errors.New("task is unavailable")
-	}
-	return s.taskWindows.Click(ctx, id)
 }

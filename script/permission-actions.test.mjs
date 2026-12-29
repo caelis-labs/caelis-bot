@@ -16,11 +16,6 @@ test('screen refusal waits for explicit navigation without replaying the request
  assert.deepEqual(calls,[['RequestSystemPermission','screenCapture']]);
  assert.deepEqual(result,{state:'settingsRequired'});
 });
-test('terminal automation is managed by macOS and never requested by the page',async()=>{
- const calls=[];
- assert.deepEqual(await changeSystemPermission(async(...args)=>{calls.push(args);},'automation',false),{state:'settingsOpened'});
- assert.deepEqual(calls,[['OpenSystemPermissionSettings','automation']]);
-});
 test('pending native consent is not interrupted by settings navigation',async()=>{
  const calls=[];
  let finish;
@@ -38,11 +33,11 @@ test('settings navigation failure remains visible instead of claiming success',a
   calls.push([method,id]);
   if(method==='OpenSystemPermissionSettings')throw Error('settings unavailable');
   return {state:'settingsRequired'};
- },'automation',false),/settings unavailable/);
- assert.deepEqual(calls,[['OpenSystemPermissionSettings','automation']]);
+ },'notifications',true),/settings unavailable/);
+ assert.deepEqual(calls,[['OpenSystemPermissionSettings','notifications']]);
 });
 test('on switch opens OS settings for revocation and never resets permissions',async()=>{
- for(const id of ['screenCapture','automation','notifications']) {
+ for(const id of ['screenCapture','notifications']) {
   const calls=[];
   const result=await changeSystemPermission(async(...args)=>{calls.push(args);},id,true);
   assert.deepEqual(calls,[['OpenSystemPermissionSettings',id]]);

@@ -28,7 +28,7 @@ async page=>{
    case 'WorkerTasks':return ${JSON.stringify(tasks)};
    case 'WorkerTaskObservation':return {task:${JSON.stringify(tasks)}.find(task=>task.id===args[0]),items:[],revision:'fixture'};
    case 'WorkerTaskConversation':return {messages:[]};
-   case 'WorkerTerminalAvailable':return true;`),
+   `),
  }));
  await dock.exposeFunction('fixtureDockAction',async(method,id)=>{
   if(method==='state')return {tasks,expanded:true,layout};

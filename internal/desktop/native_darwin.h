@@ -4,8 +4,6 @@ typedef struct { double x,y,width,height; } BotRect;
 void *bot_create(void *pet, void *bubble, void *history, void *prop, uintptr_t handle, unsigned char *icon, int iconLength);
 void bot_bubble(void *host, int visible);
 void bot_tasks(void *host, char *json);
-void bot_task_failure(void *host, char *message);
-void bot_task_opening(void *host, char *identifier, char *message);
 int bot_screens(BotRect *rects, int capacity);
 void bot_apply(void *host, double x, double y, double scale, int visible);
 int bot_prepare_window_recall(void *host);
@@ -54,7 +52,6 @@ void bot_language(void *host, char *json);
 
 void bot_task_display(void *host, int mode);
 
-void bot_task_transitions(void *pointer,char *data);
 
 void bot_context_navigation(void *window, int settings, int enabled, const char *label);
 void bot_capture_menu_add(void *menu, void *target, int enabled, const char *label);

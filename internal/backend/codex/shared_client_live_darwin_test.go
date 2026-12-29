@@ -20,7 +20,7 @@ import (
 
 // Opt-in installed-runtime evidence. The production adapter and owned process
 // are real; only the Responses provider is synthetic. No personal auth/config.
-func TestNativeSharedWorkerTerminal(t *testing.T) {
+func TestNativeSharedWorkerClient(t *testing.T) {
 	binary := os.Getenv("CAELIS_BOT_TEST_CODEX")
 	if binary == "" {
 		t.Skip("set CAELIS_BOT_TEST_CODEX to the installed CLI")
@@ -74,7 +74,7 @@ func TestNativeSharedWorkerTerminal(t *testing.T) {
 	if err := s.Connect(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.Submit(ctx, api.Submission{ID: "shared-terminal-root", Text: "Run an isolated synthetic worker for terminal acceptance."}, nil); err != nil {
+	if _, err := s.Submit(ctx, api.Submission{ID: "shared-terminal-root", Text: "Run an isolated synthetic worker for shared client acceptance."}, nil); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -90,7 +90,7 @@ func TestNativeSharedWorkerTerminal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	work, err := m.StartTask(ctx, api.TaskStart{Workspace: workspace, RequestID: "shared-terminal-worker", Title: "Terminal acceptance", Prompt: "验证同一任务：Bot 和终端用户都能发送消息并观察进展。"})
+	work, err := m.StartTask(ctx, api.TaskStart{Workspace: workspace, RequestID: "shared-terminal-worker", Title: "Shared client acceptance", Prompt: "验证同一任务：Bot 和第二个客户端都能发送消息并观察进展。"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +146,7 @@ func TestNativeSharedWorkerTerminal(t *testing.T) {
 	}
 	waitResult("local-3-ack")
 	human.Close()
-	if _, err := m.SendTask(ctx, api.TaskMessage{ID: work.ID, RequestID: "bot-after-human-detach", Prompt: "Bot continues after terminal observer closes"}); err != nil {
+	if _, err := m.SendTask(ctx, api.TaskMessage{ID: work.ID, RequestID: "bot-after-human-detach", Prompt: "Bot continues after second client closes"}); err != nil {
 		t.Fatal(err)
 	}
 	waitResult("local-4-ack")

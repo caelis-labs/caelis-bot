@@ -49,7 +49,6 @@ import (
 	"time"
 	"unsafe"
 
-	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
@@ -67,8 +66,8 @@ func systemPermissionState() SystemPermissionState {
 	return state
 }
 
-// DTW checks Accessibility in its own execution context. This process cannot
-// report a grant for it. Terminal Apple Events are managed per target by macOS.
+// Caelis’s built-in Desktop World checks Accessibility in its own execution context. This process cannot
+// report a grant for it.
 func macPermissionRows(screenStatus int) []SystemPermission {
 	capture := "unsupported"
 	switch screenStatus {
@@ -79,7 +78,6 @@ func macPermissionRows(screenStatus int) []SystemPermission {
 	}
 	return []SystemPermission{
 		{ID: "screenCapture", Status: capture},
-		{ID: "automation", Status: "managed"},
 	}
 }
 
@@ -91,7 +89,7 @@ func requestSystemPermission(ctx context.Context, id string) (PermissionRequestR
 		return PermissionRequestResult{}, errors.New("unsupported permission")
 	}
 	if C.screen_recording_status() == 0 {
-		return PermissionRequestResult{}, taskterminal.ErrWindowUnsupported
+		return PermissionRequestResult{}, errPermissionUnsupported
 	}
 	// This is intentionally not CGRequestScreenCaptureAccess. ScreenCaptureKit
 	// registers consent without capturing pixels, starting a stream or a worker.
@@ -110,15 +108,14 @@ func requestSystemPermission(ctx context.Context, id string) (PermissionRequestR
 }
 
 func openSystemPermissionSettings(id string) error {
-	category := map[string]string{"screenCapture": "ScreenCapture", "automation": "Automation"}[id]
-	if category == "" && id != "notifications" {
+	if id != "screenCapture" && id != "notifications" {
 		return errors.New("unsupported permission")
 	}
 	opened := application.InvokeSyncWithResult(func() bool {
 		if id == "notifications" {
 			return C.permission_notification_settings() != 0
 		}
-		value := C.CString(category)
+		value := C.CString("ScreenCapture")
 		defer C.free(unsafe.Pointer(value))
 		return C.permission_settings(value) != 0
 	})

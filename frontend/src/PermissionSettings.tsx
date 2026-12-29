@@ -1,6 +1,5 @@
 import {SetupButton} from './SetupLoading';
 import {ArrowSquareOutIcon,GearSixIcon} from './SettingsIcons';
-import {SettingsSelect} from './SettingsSelect';
 import {SettingsDialog} from './settings/runtime/SettingsDialog';
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {desktop} from './desktop';
@@ -10,8 +9,8 @@ import type {MessageKey} from './i18n/catalogs';
 
 type Permission={id:PermissionID;status:string};
 type PermissionState={supported:boolean;appPath:string;development:boolean;permissions:Permission[]};
-const names:Record<PermissionID,MessageKey>={screenCapture:'settings.permissionScreen',automation:'settings.permissionAutomation',notifications:'settings.notifications'};
-const descriptions:Record<PermissionID,MessageKey>={screenCapture:'settings.permissionScreenHelp',automation:'settings.permissionAutomationHelp',notifications:'settings.permissionNotificationsHelp'};
+const names:Record<PermissionID,MessageKey>={screenCapture:'settings.permissionScreen',notifications:'settings.notifications'};
+const descriptions:Record<PermissionID,MessageKey>={screenCapture:'settings.permissionScreenHelp',notifications:'settings.permissionNotificationsHelp'};
 const statuses:Record<string,MessageKey>={authorized:'settings.permissionAuthorized',permissionRequired:'settings.permissionRequired',notDetermined:'settings.permissionRequired',denied:'settings.permissionDenied',unsupported:'settings.permissionUnsupported',unavailable:'settings.permissionUnknown'};
 const outcomes:Partial<Record<PermissionRequestResult['state'],MessageKey>>={requested:'settings.permissionRequested',authorized:'settings.permissionRefreshNeeded',settingsRequired:'settings.permissionNeedsSettings'};
 
@@ -20,7 +19,7 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
  const [state,setState]=useState<PermissionState|null>(null),[busy,setBusy]=useState(''),[error,setError]=useState<MessageKey|''>(''),[notice,setNotice]=useState(false);
  const [feedback,setFeedback]=useState<{id:PermissionID;state:PermissionRequestResult['state']}|null>(null);
  const [repairOpen,setRepairOpen]=useState(false);
- const [repair,setRepair]=useState<PermissionID>('screenCapture'),[confirmed,setConfirmed]=useState(false);
+ const [confirmed,setConfirmed]=useState(false);
  const repairTriggerRef=useRef<HTMLButtonElement>(null);
  const alive=useRef(true),loading=useRef<Promise<void>|null>(null),acting=useRef(false),lastRead=useRef(0),wasActive=useRef(false);
  const refresh=useCallback(async()=>{
@@ -55,11 +54,11 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
   const result=await changeSystemPermission(call,p.id,p.status==='authorized'||p.status==='denied');
   if(alive.current)setFeedback({id:p.id,state:result.state});
  });
- const repairable=state?.permissions.filter(p=>(p.id==='screenCapture'||p.id==='automation')&&p.status!=='unsupported')??[];
+ const repairable=state?.permissions.some(p=>p.id==='screenCapture'&&p.status!=='unsupported');
  const closeRepair=()=>{if(busy)return;setRepairOpen(false);setConfirmed(false);setNotice(false);};
  const permissionRow=(p:Permission)=>{
      const checked=p.status==='authorized';
-     const action=checked?'settings.managePermission':p.status==='unavailable'?'settings.checkPermission':['denied','managed'].includes(p.status)?'settings.openSystemSettings':'settings.allowPermission';
+     const action=checked?'settings.managePermission':p.status==='unavailable'?'settings.checkPermission':p.status==='denied'?'settings.openSystemSettings':'settings.allowPermission';
      const hint=feedback?.id===p.id&&!checked&&feedback.state!=='settingsOpened'?outcomes[feedback.state]??null:null;
      return <div className="permission-row" key={p.id}>
       <div className="permission-description">
@@ -67,9 +66,9 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
        <p id={`permission-description-${p.id}`}>{t(descriptions[p.id])}</p>
       </div>
       <div className="permission-toggle">
-       {p.status!=='managed'&&<span id={`permission-status-${p.id}`} data-status={p.status} role="status">{t(busy===p.id?'settings.permissionWaiting':statuses[p.status]??'settings.permissionUnknown')}</span>}
+       <span id={`permission-status-${p.id}`} data-status={p.status} role="status">{t(busy===p.id?'settings.permissionWaiting':statuses[p.status]??'settings.permissionUnknown')}</span>
        <SetupButton busy={busy===p.id} id={`permission-${p.id}`} className={checked?'permission-icon-action':undefined} title={checked?t(action):undefined} aria-label={`${t(names[p.id])} · ${t(action)}`}
-        aria-describedby={`permission-description-${p.id}${p.status==='managed'?'':' permission-status-'+p.id}`} aria-busy={busy===p.id}
+        aria-describedby={`permission-description-${p.id} permission-status-${p.id}`} aria-busy={busy===p.id}
         disabled={!!busy||p.status==='unsupported'} onClick={()=>void change(p)}>{checked?<GearSixIcon size={17} aria-hidden="true"/>:t(action)}</SetupButton>
       </div>
       {hint&&<div className="permission-feedback" role="status"><span>{t(hint)}</span>
@@ -85,8 +84,8 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
    <div className="permission-list">
     {state.permissions.filter(p=>p.id in names).map(permissionRow)}
    </div>
-   {repairable.length>0&&<div className="permission-footer">
-    <button ref={repairTriggerRef} type="button" className="permission-repair-trigger" onClick={()=>{setRepair(repairable[0].id);setNotice(false);setConfirmed(false);setError('');setRepairOpen(true);}}>{t('settings.permissionRepairTitle')}</button>
+   {repairable&&<div className="permission-footer">
+    <button ref={repairTriggerRef} type="button" className="permission-repair-trigger" onClick={()=>{setNotice(false);setConfirmed(false);setError('');setRepairOpen(true);}}>{t('settings.permissionRepairTitle')}</button>
    </div>}
    {repairOpen&&<SettingsDialog className="permission-repair-dialog" title={t('settings.permissionRepairTitle')} busy={!!busy} returnFocus={repairTriggerRef.current} onClose={closeRepair}><div className="permission-repair">
     <div className="permission-repair-field">
@@ -97,10 +96,7 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
      <div className="permission-app-path"><code>{state.appPath}</code></div>
     </div>
     <div className="permission-repair-field">
-     <label className="permission-repair-label" htmlFor="permission-repair-category">{t('settings.permissionRepairCategory')}</label>
-     <SettingsSelect id="permission-repair-category" centered={false} value={repair} disabled={!!busy} onChange={e=>{setRepair(e.target.value as PermissionID);setConfirmed(false);setNotice(false);}}>
-      {repairable.map(({id})=><option key={id} value={id}>{t(names[id])}</option>)}
-     </SettingsSelect>
+     <strong>{t('settings.permissionScreen')}</strong>
      <p>{t('settings.permissionResetScope')}</p>
      <label className="permission-reset-consent"><input type="checkbox" checked={confirmed} disabled={!!busy} onChange={e=>setConfirmed(e.target.checked)}/><span>{t('settings.permissionResetConfirm')}</span></label>
     </div>
@@ -108,7 +104,7 @@ export function PermissionSettings({embedded=false,active=true,focusVersion=0,ca
     {error&&<p className="inline-error permission-repair-error" role="alert">{t(error)}</p>}
     <div className="permission-repair-footer">
      <button type="button" disabled={!!busy} onClick={closeRepair}>{t('common.cancel')}</button>
-     <button type="button" className="permission-reset-submit" disabled={!confirmed||!!busy} onClick={()=>void perform('reset',async()=>{await call('ResetSystemPermission',repair);if(alive.current){setNotice(true);setConfirmed(false);}})}>{t('settings.permissionReset')}</button>
+     <button type="button" className="permission-reset-submit" disabled={!confirmed||!!busy} onClick={()=>void perform('reset',async()=>{await call('ResetSystemPermission','screenCapture');if(alive.current){setNotice(true);setConfirmed(false);}})}>{t('settings.permissionReset')}</button>
     </div>
    </div></SettingsDialog>}
   </>}

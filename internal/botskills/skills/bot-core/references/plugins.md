@@ -84,7 +84,7 @@ original receipt and use [Recovery](recovery.md) before switching routes.
 ## Computer interaction
 
 Computer interaction requires the active Runtime's `desktop-world:dtw` Skill and
-`dtw` MCP server. Caelis supplies this capability; Codex does not receive DTW through
+`dtw` MCP server. Desktop World is built into Caelis. Codex does not receive DTW through
 Bot. If unavailable, explain the scope limit and continue other work. Do not
 install a desktop controller or switch Runtime to bypass the limitation.
 
