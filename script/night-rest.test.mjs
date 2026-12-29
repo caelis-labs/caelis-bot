@@ -695,3 +695,167 @@ test('Caelis eye layers stay inside their travel and fade under the lids and in 
   face.rest();face.view(0);assert.equal(gain(),0);
  }finally{actor.dispose();}
 });
+
+// The skirt flares down and forward. Project the skinned cuff, fingers
+// and skirt flank on a separating axis in actor space, on both sides.
+function skirtClearance(root){
+ root.updateMatrixWorld(true);
+ const v=new Vector3(),inverse=root.matrixWorld.clone().invert();
+ const edges=[{arm:Infinity,skirt:-Infinity},{arm:Infinity,skirt:-Infinity}];
+ for(const part of ['Caelis_body','Caelis_clothing'])root.getObjectByName(part).traverse(mesh=>{
+  if(!mesh.isSkinnedMesh)return;
+  const {position,skinWeight,skinIndex}=mesh.geometry.attributes;
+  const armBones=mesh.skeleton.bones.map(b=>/^(upper_arm|forearm|hand|thumb|index|middle|ring|pinky)/.test(b.name));
+  for(let i=0;i<position.count;i++){
+   let arm=false;
+   for(let j=0;j<4;j++)if(skinWeight.getComponent(i,j)>0&&armBones[skinIndex.getComponent(i,j)])arm=true;
+   const x=position.getX(i),y=position.getY(i);
+   if(arm?Math.abs(x)<.32:part==='Caelis_body'||y>.76||y<.44)continue;
+   mesh.getVertexPosition(i,v).applyMatrix4(mesh.matrixWorld).applyMatrix4(inverse);
+   if(v.y>.73||v.y<.48)continue;
+   const edge=edges[Number(x>0)],projection=Math.sign(x)*v.x+.39*v.z+.65*v.y;
+   if(arm)edge.arm=Math.min(edge.arm,projection);
+   else edge.skirt=Math.max(edge.skirt,projection);
+  }
+ });
+ for(const {arm,skirt} of edges)assert.ok(Number.isFinite(arm-skirt)&&arm>skirt,`skirt clearance ${arm-skirt}`);
+}
+
+test('wardrobe and pet settle on the same close, soft arm chain',async t=>{
+ propFixture(t);
+ const {PoseLayer}=await load('behavior');
+ for(const {id,key} of caelisOutfits())await t.test(id,async()=>{
+  const preview=await model(key),actor=await model(key),motion=await CharacterMotion.load(actor);
+  try{
+   fitSageSleeves(preview.root);
+   new PoseLayer(preview.root).settle();
+   motion.attach(new Scene(),new OrthographicCamera());motion.rest(false);
+   const at=(root,name)=>root.getObjectByName(name).getWorldPosition(new Vector3());
+   for(const side of ['L','R']){
+    for(const joint of ['upper_arm','forearm','hand','middle01','middle03']){
+     const name=joint+side;
+     assert.ok(at(preview.root,name).distanceTo(at(actor.root,name))<1e-5,name);
+    }
+    const {bend,elbow}=handPose(actor.root,side);
+    const wrist=at(actor.root,'hand'+side),shoulder=at(actor.root,'upper_arm'+side);
+    const spread=Math.atan2(Math.abs(wrist.x-shoulder.x),shoulder.y-wrist.y);
+    assert.ok(Math.atan2(wrist.z-shoulder.z,shoulder.y-wrist.y)<.42,'side reach');
+    assert.ok(elbow>.21,'rest target stays inside the solver extension stop');
+    assert.ok(spread<Math.PI/6&&elbow>.14&&elbow<.27);
+    assert.ok(bend<.02,'middle knuckle continues the forearm');
+    assert.ok(Math.abs(wrist.x)>.30&&wrist.z>.10,'stay forward and outside the skirt');
+   }
+   skirtClearance(preview.root);
+   motion.preview('idle','weight_shift','idle');
+   for(let i=1;i<=240;i++){
+    motion.update(1/30,i*1000/30,'idle');
+    if(i%15===0)skirtClearance(actor.root);
+   }
+  }finally{motion.dispose();actor.dispose();preview.dispose();}
+ });
+});
+
+test('visible idle survives mixer wraps, weight shifts and both plane handoffs',async t=>{
+ propFixture(t);
+ const actor=await model(berry),motion=await CharacterMotion.load(actor);
+ try{
+  motion.attach(new Scene(),new OrthographicCamera());motion.rest(false);
+  // Let the first ten-second behavior complete normally, then observe.
+  t.mock.method(motion.rig.director,'random',()=>.1);
+  const sample=()=>['head','handL','handR','middle01L','middle01R','footL','footR'].map(name=>
+   actor.root.getObjectByName(name).getWorldPosition(new Vector3()).multiplyScalar(240/2.8));
+  const initial=sample(),heads=[];
+  let previous=initial,phase=0,wraps=0;
+  for(let i=1;i<=1080;i++){
+   if(i===480)motion.preview('idle','weight_shift','idle');
+   if(i===720)motion.preview('idle','plane_care','idle');
+   motion.update(1/30,i*1000/30,'idle');
+   const pose=sample(),progress=actor.player.progress;
+   if(progress<phase)wraps++;
+   const distance=Math.max(...pose.map((point,j)=>point.distanceTo(previous[j])));
+   if(i<=300){
+    assert.ok(distance<.15,`breath step at ${i}: ${distance}`);
+    for(const side of ['L','R'])for(const bone of ['upper_arm','forearm']){
+     const q=actor.root.getObjectByName(bone+side).quaternion;
+     assert.ok(Math.abs(q.lengthSq()-1)<1e-10,`non-unit ${bone} at ${i}`);
+    }
+   }
+   const seam=i===720||i===960;
+   assert.ok(distance<(seam?.65:i<720?1:2.1),`frame ${i} moved ${distance} px`);
+   // Observation turns the whole character about Y. Check planted
+   // feet in actor space while measuring screen motion in world space.
+   for(const foot of [5,6]){
+    const local=pose[foot].clone().applyQuaternion(actor.root.quaternion.clone().invert());
+    assert.ok(local.distanceTo(initial[foot])<.001);
+   }
+   if(i<=240)heads.push(pose[0]);
+   previous=pose;phase=progress;
+  }
+  assert.ok(wraps>=8);
+  for(const axis of ['x','y']){
+   const values=heads.map(head=>head[axis]),span=Math.max(...values)-Math.min(...values);
+   assert.ok(span>1.5&&span<4,`idle ${axis} span ${span} px`);
+  }
+ }finally{motion.dispose();actor.dispose();}
+});
+
+test('pet frame deadlines absorb refresh jitter and rebase after a missed budget',async t=>{
+ propFixture(t);
+ const {nextFrameDeadline}=await load('pet');
+ for(const fps of [10,20,30]){
+  const period=1000/fps;
+  let deadline=nextFrameDeadline(0,1000,period);
+  for(let i=1;i<=300;i++){
+   const stamp=deadline+(i%2?4:-3);
+   deadline=nextFrameDeadline(deadline,stamp,period);
+   assert.ok(Math.abs(deadline-(1000+(i+1)*period))<1e-6);
+  }
+  const late=deadline+700;
+  assert.equal(nextFrameDeadline(deadline,late,period),late+period);
+ }
+});
+
+test('feedback keeps passive hands down and lifts only through continuous arcs',async t=>{
+ propFixture(t);
+ seedMotion(t);
+ for(const cue of ['nod','attention','waiting','celebrate','interrupt','plane_care','plane_play','stretch']){
+  await t.test(cue,async()=>{
+   const actor=await model(berry),motion=await CharacterMotion.load(actor),scene=new Scene();
+   try{
+    motion.attach(scene,new OrthographicCamera());motion.rest(false);
+    const interrupted=cue==='interrupt',plane=cue.startsWith('plane_');
+    let activity=interrupted?'working':cue==='waiting'?'waiting':'idle';
+    const points=()=>['forearm','hand','middle01'].flatMap(name=>['L','R'].map(side=>
+     actor.root.getObjectByName(name+side).getWorldPosition(new Vector3())));
+    let previous=points(),highest=0;
+    const scales=[];
+    if(activity!=='idle')motion.setActivity(activity,true);
+    else if(plane||cue==='stretch')motion.preview('idle',cue,'idle');
+    else assert.ok(motion.react(cue));
+    for(let i=1;i<=240;i++){
+     if(interrupted&&i===120)motion.setActivity(activity='idle',true);
+     if(interrupted&&i===125)assert.ok(motion.react('celebrate'));
+     motion.update(1/30,i*1000/30,activity);
+     const current=points(),step=Math.max(...current.map((v,j)=>v.distanceTo(previous[j])*240/2.8));
+     const passive=cue==='attention'||cue==='nod'||cue==='waiting'&&i<=45;
+     const limit=passive ? .35 : plane ? 1.55 : cue==='stretch' ? 1.2 : 3.1;
+     assert.ok(step<limit,`frame ${i}: ${step}`);
+     const [,,left,right]=current;
+     if(passive||plane){
+      assert.ok(left.x<.38&&left.y<.72);
+      if(passive||cue==='plane_play'&&i>135)assert.ok(-right.x<.38&&right.y<.72);
+     }
+     highest=Math.max(highest,Math.min(left.y,right.y));
+     if(plane&&scene.children[0].visible)scales.push(scene.children[0].scale.x);
+     previous=current;
+    }
+    if(plane){
+     assert.ok(scales.length>20&&scales[0]<.08&&Math.max(...scales)>.27);
+     if(cue==='plane_care')assert.ok(scales.at(-1)<.08);
+     else assert.ok(scales.at(-1)>.27,'keep full size at release');
+    }
+    if(cue==='stretch'||cue==='celebrate'||interrupted)assert.ok(highest>.87);
+   }finally{motion.dispose();actor.dispose();}
+  });
+ }
+});

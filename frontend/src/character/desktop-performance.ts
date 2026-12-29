@@ -99,6 +99,7 @@ export class DesktopPerformance {
   this.interrupt();this.capture(true);
   this.face.rest();this.performance.reset();this.director.reset();
  }
+ get breathing(){return this.director.behavior==='breathe'&&!this.flight;}
  greet(){this.performance.greet();}
  touch(){this.director.touched();this.face.acknowledge();}
  preview(kind:PreviewKind,name:string,activity:Activity){
@@ -124,7 +125,7 @@ export class DesktopPerformance {
   if(this.plane&&this.anchor){
    this.plane.visible=activity==='idle'&&!player.oneShot&&!(expression.gesture&&expression.amount>.001)
     &&!interactionBusy(context)&&!context?.pointer.hovering&&!this.flight&&this.director.holdsPlane;
-   this.anchor.place(this.plane);
+   this.anchor.place(this.plane,this.director.envelope);
    if(launch)this.launch();
   }
  }

@@ -7,7 +7,7 @@ const [mode,dest,engine='chrome',variant='star-witch']=process.argv.slice(2);
 const titles={'star-witch':'星空小魔女','berry-winter':'莓果冬日','sakura-tea':'樱粉茶会'};
 assert.ok(Object.hasOwn(titles,variant));
 const modelFile='caelis-'+variant+'-v2.glb',title=titles[variant];
-const measured=mode==='realtime'||mode==='realtime-quiet';
+const measured=mode==='idle'||mode==='realtime'||mode==='realtime-quiet';
 const deterministic=['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles','masks','masks-quiet'];
 const travel=mode==='travel'&&engine==='chrome';
 if((!measured&&!travel&&!deterministic.includes(mode))||!dest||!['chrome','webkit'].includes(engine))
@@ -17,7 +17,12 @@ const bundle=await build({configFile:false,publicDir:false,logLevel:'error',defi
  write:false,lib:{entry:'script/night-rest-fixture.jsx',name:'BotFixture',formats:['iife']},
 }});
 const script=bundle[0].output.find(f=>f.isEntry).code,css=bundle[0].output.find(f=>f.fileName.endsWith('.css')).source;
-const browser=engine==='chrome'?await chromium.launch({channel:process.env.CHROME_CHANNEL,headless:true}):await webkit.launch({headless:true});
+const shell=process.env.BOT_HEADLESS_SHELL;
+const chromiumOptions=shell?{
+ executablePath:shell,args:['--use-mock-keychain','--password-store=basic','--disable-background-networking',
+  ...(process.platform==='darwin'?['--use-gl=angle','--use-angle=metal']:[])],
+}:{channel:process.env.CHROME_CHANNEL};
+const browser=engine==='chrome'?await chromium.launch({...chromiumOptions,headless:true}):await webkit.launch({headless:true});
 // Exercise actual requestAnimationFrame and timers without setting the host clock.
 const delta=23-new Date().getUTCHours();
 const zone=delta===0?'UTC':delta<=12?'Etc/GMT-'+delta:'Etc/GMT+'+(24-delta);
@@ -26,7 +31,12 @@ const csp='default-src \'self\'; script-src \'self\'; style-src \'self\' \'unsaf
 const errors=[],events=[],requests=[];
 const day='builtin:caelis',night=day+'/'+variant;
 const witch=day+'/star-witch',berry=day+'/berry-winter',tea=day+'/sakura-tea';
-const choose=(key,revision)=>page.evaluate(([key,r])=>window.choose(key,r),[key,revision]);
+const choose=(key,revision)=>page.evaluate(([key,r])=>{
+ window.choose(key,r);
+ // Run modelQueue's 80 ms selection timer without sampling another
+ // animation frame. The swap checks compare the same composed pose.
+ window.step(80,1,false);
+},[key,revision]);
 const forward=(ms,count=1)=>page.evaluate(([ms,count])=>window.step(ms,count),[ms,count]);
 const wall=(hour,minute=0,event='focus')=>page.evaluate(args=>window.wall(...args),[hour,minute,event]);
 const emit=(name,detail)=>page.evaluate(args=>window.send(...args),[name,detail]);
@@ -119,7 +129,21 @@ try{
  if(session)await session.send('Emulation.setTimezoneOverride',{timezoneId:'Asia/Shanghai'});
  if(mode==='cold')fail=true;
  await page.goto('https://fixture.invalid/?key='+encodeURIComponent(starting)+(measured?'&measured':mode==='settings'?'&settings=1&hour=21':['quiet','cold','rest','masks','masks-quiet'].includes(mode)?'&hour=23':''));
- if(measured){
+ if(mode==='idle'){
+  await see(night);
+  // Poll outside rAF. An extra animation callback can change compositor cadence.
+  await page.waitForFunction(()=>window.timing.length&&window.timing.at(-1).at-window.timing[0].at>=18000,
+   null,{polling:100,timeout:40000});
+  const samples=await page.evaluate(()=>window.timing);
+  writeFileSync(dest+'/timing.json',JSON.stringify(samples));
+  const gaps=samples.slice(1).map((row,i)=>row.at-samples[i].at);
+  const wraps=samples.slice(1).filter((row,i)=>row.phase<samples[i].phase).length;
+  const p95=values=>values.sort((a,b)=>a-b)[Math.floor(.95*values.length)];
+  console.log({frames:samples.length,wraps,gapP95:p95(gaps),callbackP95:p95(samples.map(row=>row.cost))});
+  assert.ok(gaps.every(gap=>gap>0)&&wraps>=3);
+  assert.equal((await stats()).errors,0);
+  await shot('idle');await page.evaluate(()=>window.retire());
+ }else if(measured){
   await see(night);
   await page.waitForFunction(()=>window.info.depth===1,null,{polling:500,timeout:235000});
   await shot('settled');

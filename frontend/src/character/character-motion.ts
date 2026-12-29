@@ -56,6 +56,7 @@ export class CharacterMotion {
   fitSageSleeves(next.root);
   exchangeCostume(this.character.root,next.root);
  }
+ get gentleIdle(){return this.rig?.breathing&&!this.character.player.oneShot&&!this.drag.amount;}
  get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run||this.character.presentation.lift);}
  private restore(){this.pointer?.restore();this.rig?.restore();}
  setActivity(activity:Activity,animate:boolean){

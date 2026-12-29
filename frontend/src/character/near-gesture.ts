@@ -20,16 +20,18 @@ type Arm={
  anchor?:Object3D;anchorWrist?:Vector3;anchorPole?:Vector3;
  restWrist:Vector3;wrist:Vector3;velocity:Vector3;
  restPole:Vector3;pole:Vector3;poleVelocity:Vector3;
- previousUpper?:Quaternion;previousLower?:Quaternion;
+ lastRest?:Vector3;previousUpper?:Quaternion;previousLower?:Quaternion;
 };
 function limitArm(arm:Arm,dt:number){
+ // rotateTowards assumes unit inputs. A dot above one suppresses small steps.
+ arm.upper.quaternion.normalize();arm.lower.quaternion.normalize();
  if(dt>0&&arm.previousUpper&&arm.previousLower){
   arm.upper.quaternion.copy(arm.previousUpper.rotateTowards(arm.upper.quaternion,4*dt));
   // The fitted forearm must keep up with the hand as a drag yields to a wave.
   arm.lower.quaternion.copy(arm.previousLower.rotateTowards(arm.lower.quaternion,(arm.articulation?5.4:5)*dt));
  }
- arm.previousUpper=arm.upper.quaternion.clone();
- arm.previousLower=arm.lower.quaternion.clone();
+ arm.previousUpper=arm.upper.quaternion.normalize().clone();
+ arm.previousLower=arm.lower.quaternion.normalize().clone();
 }
 function springPoint(current:Vector3,velocity:Vector3,target:Vector3,dt:number,response:number){
  if(dt===0){current.copy(target);velocity.set(0,0,0);return;}
@@ -47,11 +49,11 @@ export class NearGesturePose {
     root.updateMatrixWorld(true);
     const neutralHand=root.getWorldQuaternion(new Quaternion()).invert().multiply(hand.getWorldQuaternion(new Quaternion()));
     const key=side===1?'left':'right';
-    // Both fitted skirts need the same passive arm clearance. Keep a
-    // bent elbow and a continuous wrist path across an outfit exchange.
+    // The four outfits share one chest anchor. Bring the wrist forward
+    // of the skirt flank so the shoulder can close without burying the cuff.
     const outfit=root.userData.desktopPetSoftOutfit;
-    const sage=outfit?.version===1&&!outfit.longBell;
-    const wristData=sage?[side*.397,.667,.083]:root.userData.desktopPetWristRest?.[key];
+    const fitted=outfit?.version===1&&root.userData.desktopPetRelaxedArms?.version===1;
+    const wristData=fitted?[side*.353,.651,.102]:root.userData.desktopPetWristRest?.[key];
     const handData=root.userData.desktopPetHands?.[suffix];
     const restWrist=new Vector3().fromArray(Array.isArray(wristData)&&wristData.length===3&&wristData.every(Number.isFinite)?wristData:wristPoses.rest[key]);
     const restHand=neutralHand.clone();
@@ -60,7 +62,7 @@ export class NearGesturePose {
     const localHand=Array.isArray(localData)&&localData.length===4&&localData.every(Number.isFinite)
      ?hand.quaternion.clone().multiply(new Quaternion().fromArray(localData).normalize()):undefined;
     const twistBone=get('forearm_twist');
-    const poleData=sage?[side*.42,.767,-.054]:root.userData.desktopPetArmPole?.[key];
+    const poleData=fitted?[side*.45,.77,-.01]:root.userData.desktopPetArmPole?.[key];
     const restPole=Array.isArray(poleData)&&poleData.length===3&&poleData.every(Number.isFinite)?new Vector3().fromArray(poleData):new Vector3(side*.46,.73,.20);
     const anchor=root.userData.desktopPetRelaxedArms?.version===1?upper.parent??undefined:undefined;
     const anchorWrist=anchor?.worldToLocal(root.localToWorld(restWrist.clone()));
@@ -73,23 +75,37 @@ export class NearGesturePose {
      const bind=hand.quaternion.clone();
      const reach=hand.worldToLocal(knuckle.getWorldPosition(new Vector3())).normalize().applyQuaternion(bind);
      const straight=new Quaternion().setFromUnitVectors(reach,forearmAxis).multiply(bind);
+     // Keep the sculpted pronation, removing only the passive bend.
+     // Gesture endpoints still use the unmodified bind orientation.
+     if(fitted){
+      const turn=localHand.clone().multiply(straight.clone().invert());
+      localHand.copy(turn.set(0,turn.y,0,turn.w).normalize()).multiply(straight);
+     }
      articulation={bind,straight,volume:wristVolume(root,suffix)};
     }
     this.arms.push({articulation,upper,lower,hand,side,anchor,anchorWrist,anchorPole,twistBone,twistBind:twistBone?.quaternion.clone(),restWrist,restHand,localHand,wrist:restWrist.clone(),velocity:new Vector3(),restPole,pole:restPole.clone(),poleVelocity:new Vector3(),palm:restHand.clone(),neutralHand});
    }
   }
  }
- apply(dt:number,frame:PerformanceFrame|undefined,enabled:boolean,run?:{amount:number;phase:number;pace:number;airplane?:boolean},stretch=0,prop=0,chinPitch=0){
-  this.influence+=(Number(enabled)-this.influence)*(1-Math.exp(-dt/.14));
-  const influence=run?run.amount:this.influence;
+ apply(dt:number,frame:PerformanceFrame|undefined,enabled:boolean,run?:{amount:number;phase:number;pace:number;airplane?:boolean},stretch=0,prop=0,chinPitch=0,raise=0){
+  const fitted=this.root.userData.desktopPetRelaxedArms?.version===1;
+  this.influence+=(Number(enabled||fitted)-this.influence)*(1-Math.exp(-dt/.14));
   const anatomical=this.root.userData.desktopPetArmMotion?.version===1;
   const score=anatomical&&frame?.gesture?gestureScore(frame,this.root.userData.desktopPetRelaxedArms?.version===1):undefined;
-  if(influence<.001&&!anatomical)return;
+  if(this.influence<.001&&!run&&!anatomical)return;
   for(const arm of this.arms){
+   // Only the presenting arm yields to the authored throw.
+   const influence=run ? run.amount : this.influence*(fitted&&arm.side===1 ? 1 : 1-prop);
    const key=arm.side===1?'left':'right';
    // The passive arm follows the chest rather than reaching for a fixed world point.
    this.root.updateMatrixWorld(true);
    const rest=arm.anchor&&arm.anchorWrist?this.root.worldToLocal(arm.anchor.localToWorld(arm.anchorWrist.clone())):arm.restWrist.clone();
+   // Spring only the reach relative to the moving chest. Lagging the
+   // anchor itself repeatedly straightens the elbow during inhalation.
+   if(fitted&&!run){
+    if(arm.lastRest)arm.wrist.add(rest).sub(arm.lastRest);
+    arm.lastRest=rest;
+   }
    const target=rest.clone();
    const forward=run?(1-Math.sin(run.phase+(arm.side===1?0:Math.PI)))*.5:0;
    if(run){
@@ -97,10 +113,9 @@ export class NearGesturePose {
     // the hair envelope instead of swinging through the long rear locks.
     target.set(arm.side*(.43-.13*forward),.77+.15*forward,.07+.18*forward);
    }else if(stretch>0){
-    // A small shoulder-led extension retains the fitted arm length and elbow
-    // plane. Loose sleeves supply volume without making the skeleton bow out.
+    // Sweep the target around the shoulder without stretching the chain.
     const shoulder=this.root.worldToLocal(arm.upper.getWorldPosition(new Vector3()));
-    target.sub(shoulder).applyAxisAngle(new Vector3(0,0,1),arm.side*.035*stretch)
+    target.sub(shoulder).applyAxisAngle(new Vector3(0,0,1),arm.side*(fitted?1.39:.035)*stretch)
      .applyAxisAngle(new Vector3(1,0,0),-.06*stretch).add(shoulder);
    }else if(frame?.gesture){
     const authored=score?.wrists[key]??this.root.userData.desktopPetGestures?.[frame.gesture]?.[key];
@@ -111,7 +126,11 @@ export class NearGesturePose {
     // Arms follow the expression by a short interval; recovery uses the same envelope.
     target.lerp(end,frame.amount);
    }
-   const response=run?.10:anatomical?Math.max(.36,this.root.userData.desktopPetArmMotion.response):.28;
+   // Give an interrupted reach time to fold back, even when a new
+   // expression is already lifting the shoulder.
+   const recovery=fitted&&!frame?.gesture&&!stretch;
+   const reach=anatomical?Math.max(.36,this.root.userData.desktopPetArmMotion.response):.28;
+   const response=run ? .10 : recovery ? (frame ? 1.05 : .72) : reach;
    springPoint(arm.wrist,arm.velocity,target,dt,response);
    target.copy(arm.wrist);
    // The fitted rig's jaw travels about .18 model units per radian here.
@@ -130,8 +149,11 @@ export class NearGesturePose {
    // wrists this limit runs once after both standing and drag poses.
    if(anatomical&&!run&&!arm.articulation)limitArm(arm,dt);
    const cue=frame?.gesture??(!enabled&&frame?.expression==='joy'?'celebrate':undefined);
-   // Ease the open arms forward as the sleeves turn, clear of the hair.
-   if(arm.articulation&&cue==='celebrate'&&frame&&!run){
+   // Raise on an arc. A straight wrist interpolation folds the elbow
+   // sharply midway through the celebration.
+   if(fitted&&raise>0&&!run){
+    arm.upper.quaternion.premultiply(new Quaternion().setFromAxisAngle(new Vector3(0,0,1),arm.side*raise));
+   }else if(!fitted&&arm.articulation&&cue==='celebrate'&&frame&&!run){
     arm.upper.quaternion.premultiply(new Quaternion().setFromAxisAngle(forearmAxis,-arm.side*.09*frame.expressionAmount));
    }
    const rootWorld=this.root.getWorldQuaternion(new Quaternion());
@@ -285,14 +307,14 @@ export class NearGesturePose {
   const delta=new Quaternion().setFromUnitVectors(from.normalize(),to.normalize());
   const world=bone.getWorldQuaternion(new Quaternion()).premultiply(delta);
   const parent=bone.parent!.getWorldQuaternion(new Quaternion()).invert();
-  bone.quaternion.copy(parent.multiply(world));
+  bone.quaternion.copy(parent.multiply(world)).normalize();
  }
  reset(){
   this.influence=1;
   for(const arm of this.arms){
    arm.wrist.copy(arm.restWrist);arm.velocity.set(0,0,0);
    arm.pole.copy(arm.restPole);arm.poleVelocity.set(0,0,0);
-   arm.previousUpper=arm.previousLower=undefined;
+   arm.lastRest=arm.previousUpper=arm.previousLower=undefined;
    if(arm.articulation){arm.articulation.roll=undefined;arm.articulation.swing=undefined;}
   }
  }
