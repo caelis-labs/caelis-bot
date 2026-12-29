@@ -80,7 +80,8 @@
   color: var(--muted);
 }
 
-.shortcut-status[data-state="conflict"] {
+.settings-window .setting-label p .shortcut-status {
+  font: inherit;
   color: var(--error);
 }
 
@@ -146,11 +147,8 @@
 }
 
 .capture-options .shortcut-inline {
-  gap: 3px;
-}
-
-.settings-window .capture-options .shortcut-inline .shortcut-icon {
-  width: 24px;
+  gap: 6px;
+  min-height: 34px;
 }
 
 .shortcut-keycap kbd {
@@ -158,17 +156,15 @@
 }
 
 .settings-window .capture-options input.shortcut-inline-recorder {
-  width: min(112px, 29vw);
-
+  width: clamp(104px, calc(30vw - 72px), 200px);
 }
 
 .settings-window .capture-options .setting-row {
-  min-height: 56px;
-  padding-block: 11px;
-  gap: 12px;
+  min-height: 64px;
+  padding-block: 12px;
 }
 
-.capture-options .shortcut-setting + .shortcut-setting {
+.settings-window .capture-options .shortcut-setting + .shortcut-setting .setting-row {
   border-top: 1px solid var(--caelis-border-subtle);
 }
 

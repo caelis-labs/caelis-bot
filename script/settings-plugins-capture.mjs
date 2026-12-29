@@ -37,9 +37,15 @@ const items=['brave-search','github','notion','obsidian','amap','tencent-docs','
 await page.addInitScript(items=>{
  Object.defineProperty(navigator,'platform',{value:'MacIntel'});
  let revision=1;
+ if(new URL(location.href).searchParams.has('fresh')){
+  const brave=items[0];
+  brave.installed=brave.enabled=false;
+  brave.status='available';
+  brave.mcpServers=[{id:'a',name:'Search'},{id:'b',name:'Index'}];
+ }
  const snapshot=()=>structuredClone({items,revision:revision++});
  const prefs={enabled:true,includeBot:true},shortcuts=[{enabled:true,key:'KeyS',meta:true,shift:true},{enabled:true,key:'KeyP',meta:true,shift:true}];
- const save=(i,k)=>{if(k.enabled&&k.key===shortcuts[1-i].key)throw Error('synthetic conflict');shortcuts[i]=k;return state(i)};
+ const save=(i,k)=>{if(k.enabled&&shortcuts[1-i].enabled&&['key','shift','meta','control','alt'].every(field=>(k[field]||false)===(shortcuts[1-i][field]||false)))throw Error('synthetic conflict');shortcuts[i]=k;return state(i)};
  const state=i=>({shortcut:shortcuts[i],registered:shortcuts[i].enabled});
  const update=(id,props)=>{Object.assign(items.find(i=>i.id===id).connection,props);return snapshot()};
  window.fixtureProfileMethods={
@@ -47,7 +53,7 @@ await page.addInitScript(items=>{
   PluginOAuthStart:id=>update(id,{state:'pending',userCode:id==='github'?'TEST-ONLY':undefined}),
   PluginOAuthCancel:id=>update(id,{state:items.find(i=>i.id===id).connection.stored?'configured':'not_configured',userCode:undefined}),
   PluginConnection:(id,key,ca,clear)=>{
-   if(id==='brave-search')throw Error('synthetic failure');
+   if(id==='brave-search'&&key==='fixture')throw Error('synthetic failure');
    return update(id,{state:clear?'not_configured':'configured',mode:'token',stored:!clear});
   },
   PluginSkillDetail:()=>({body:'Test skill'}),
@@ -68,6 +74,7 @@ const go=async(section,theme='light',lang='zh-CN',width=1040,height=735)=>{
  await l(section==='plugins'?row('github'):'kbd').first().waitFor()};
 async function shot(name){
  await page.evaluate(()=>document.fonts.ready);
+ assert(await l('.plugin-row-status').evaluateAll(nodes=>nodes.every(n=>n.clientHeight<=22&&n.scrollWidth<=n.clientWidth)),name);
  await page.screenshot({path:out+'/'+name+'.png',animations:'disabled'});
  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.settings-content,.settings-toolbar,.setting-row,.plugin-row-open,.plugin-connect,.plugin-detail')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className)),[],name);
 }
@@ -86,13 +93,14 @@ async function shot(name){
  await click(row('notion'));
  await shot('notion');
  assert(await aligned());
- await click('.plugin-connect > button');
- await page.getByText('等待浏览器授权').waitFor();
+ await click('.plugin-more');
+ await page.getByRole('menuitem',{name:'重新授权'}).click();
+ await l('.plugin-row-status[role=status]').filter({hasText:'等待浏览器授权'}).waitFor();
  assert.equal(await l('.plugin-device-code').count(),0);
  await click('.plugin-connect button:not(.plugin-link)');
  await go('plugins','light','en',640,620);
  await click(row('brave-search'));
- await click('.plugin-connect-start');
+ await l('#plugin-secret').waitFor();
  assert(!(await l('.plugin-ca-input textarea').isVisible()));
  await shot('key');
  await click('.plugin-connect-editor summary');
@@ -102,6 +110,20 @@ async function shot(name){
  await l('.plugin-connect [role=alert]').waitFor();
  assert.equal(await l('input[type=password]').inputValue(),'fixture');
  assert(!(await l('.plugin-connect').innerText()).includes('synthetic failure'));
+ await l('#plugin-secret').fill('fixture-success');
+ await key('Enter');
+ await l('.plugin-tool').waitFor();
+ await key('Escape');
+ await shot('key-saved');
+ await click('.plugin-connect button');
+ assert.equal(await l('#plugin-secret').inputValue(),'');
+ await click('.plugin-connect-editor-actions button:first-child');
+ await l('.plugin-credential-row').waitFor();
+ await page.goto(url+'?section=plugins&theme=dark&lang=en&fresh=1');
+ await click(row('brave-search')+' + .plugin-row-action');
+ await l('#plugin-secret').waitFor();
+ assert.deepEqual(await l('.plugin-contribution strong').allTextContents(),['Search','Index']);
+ await shot('key-installed');
  await go('extras');
  await shot('capture');
  await go('extras','dark','en',600,620);
@@ -112,9 +134,12 @@ async function shot(name){
   return [label.left,control.right,control.top<label.bottom&&label.right<control.left];
  }));
  assert(rows.every(([left,right,inline])=>inline&&left===rows[0][0]&&right===rows[0][1]));
+ const height=async()=> (await l('.shortcut-setting').last().boundingBox()).height;
+ const setHeight=await height();
  await l('.shortcut-keycap').last().click();
  await page.getByRole('textbox',{name:/Record Desktop pin shortcut/}).waitFor();
  await shot('recording-dark');
+ assert.equal(await height(),setHeight);
  assert(await l('.shortcut-setting').last().evaluate(row=>row.querySelector('.setting-label').clientHeight<30));
  await key('Escape');
  const focus=selector=>l(selector).evaluate(e=>document.activeElement===e);
@@ -153,12 +178,17 @@ async function shot(name){
  await key('Escape');
  await l('.settings-action-menu [role=menu]').waitFor({state:'hidden'});
  assert(await l('.plugin-detail').isVisible());
- await click('.plugin-connect-start');
+ await click('.plugin-more');
+ await shot('github-menu');
+ await page.getByRole('menuitem',{name:'改用令牌'}).click();
+ assert(await aligned());
+ assert(await l('.plugin-more').isDisabled());
+ await page.waitForSelector('#plugin-secret:focus');
  await l('input[type=password]').fill('fixture');
  await key('Escape');
  assert(await l('input[type=password]').isVisible());
  await click('.plugin-connect-editor-actions button:first-child');
- await page.waitForSelector('.plugin-connect-start:focus');
+ await page.waitForSelector('.plugin-more:focus');
  await click('.plugin-more');
  await page.getByRole('menuitem',{name:'重新授权'}).click();
  await l('.plugin-device-code').waitFor();
@@ -186,6 +216,7 @@ async function shot(name){
  await key('Escape');
  await click(row('demo'));
  assert.equal(await l('.plugin-connect button.primary').count(),0);
+ await shot('install');
  await click('.plugin-primary');
  await key('Escape');
  await l(row('demo')).waitFor();
@@ -203,8 +234,11 @@ async function shot(name){
  await edits.first().press('Enter');
  await l('.shortcut-inline-recorder').waitFor();
  await shot('recording');
+ await key('a');
+ await page.getByRole('alert').filter({hasText:'不支持'}).waitFor();
+ await shot('invalid');
  await key('Shift+Meta+p');
- await l('.shortcut-setting [role=status]').waitFor();
+ await page.getByRole('alert').filter({hasText:'桌面贴图快捷键'}).waitFor();
  await shot('conflict');
  assert.deepEqual(await l('kbd').allTextContents(),['⇧⌘S','⇧⌘P']);
  await edits.first().press('Enter');
@@ -228,8 +262,12 @@ async function shot(name){
  assert.equal(await l('#capture-include-bot').isChecked(),false);
  assert.deepEqual(await l('kbd').allTextContents(),['⇧⌘X','⇧⌘V']);
  await shot('custom');
+ const customHeight=await height();
  await l('.shortcut-clear').last().press('Enter');
  await l('.shortcut-unset').waitFor();
+ await shot('unset');
+ assert.equal(await height(),customHeight);
+ assert.equal(await height(),(await l('.shortcut-setting').first().boundingBox()).height);
  await edits.first().press('Enter');
  await key('Escape');
  await page.waitForSelector('.shortcut-keycap:focus');

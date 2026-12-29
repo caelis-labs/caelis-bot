@@ -17,16 +17,17 @@ function NativeScreenInputSettings() {
   setBusy(true);try{setValue(await desktop<Preferences>('SetCaptureIncludeBot',next));setError(false)}catch{setError(true)}finally{setBusy(false)}
  };
  const enabled=capabilities?.capture.enabled??value?.enabled??false;
- return <SettingGroup>
+ return <><SettingGroup>
   <SettingRow label={t('settings.extrasCaptureToggle')} description={t('settings.extrasCaptureDescription')} htmlFor="capture-enabled">
    <input id="capture-enabled" className="settings-switch" type="checkbox" role="switch" checked={enabled} disabled={!value||!capabilities?.capture.available||busy} onChange={e=>void save(e.target.checked)}/>
   </SettingRow>
-  {enabled&&value&&<div className="capture-options" role="group" aria-label={t('settings.extrasCaptureToggle')}>
+ </SettingGroup>
+  {enabled&&value&&<div className="capture-options"><SettingGroup>
   <SettingRow label={t('settings.extrasCaptureIncludeBot')} description={t('settings.extrasCaptureIncludeBotDescription')} htmlFor="capture-include-bot">
    <input id="capture-include-bot" className="settings-switch" type="checkbox" role="switch" checked={value.includeBot} disabled={!capabilities?.capture.available||busy} onChange={e=>void saveIncludeBot(e.target.checked)}/>
   </SettingRow>
   <ShortcutSettings/><ShortcutSettings paste/>
-  </div>}
+  </SettingGroup></div>}
   {error&&<p role="alert" className="settings-note">{t('settings.screenPreferencesFailed')}</p>}
- </SettingGroup>;
+ </>;
 }

@@ -48,11 +48,24 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
   }
  },[recording,busy]);
  const cancel=()=>{restoreEdit.current=true;setRecording(false);setMessage('');};
- const save=async(v:Shortcut)=>{restoreEdit.current=true;readGeneration.current++;interacting.current=true;setBusy(true);setRecording(false);setMessage('');try{receive(await desktop<State>(`Save${prefix}Shortcut`,v));}catch{try{receive(await desktop<State>(`${prefix}ShortcutSettings`));}catch{}setMessage(t('settings.shortcutChooseAnother'));}finally{interacting.current=false;setBusy(false);}};
+ const save=async(v:Shortcut)=>{
+  restoreEdit.current=true;readGeneration.current++;interacting.current=true;setBusy(true);setRecording(false);setMessage('');
+  try{receive(await desktop<State>(`Save${prefix}Shortcut`,v));}
+  catch{
+   // The native service rejects a duplicate active binding before saving.
+   // Check both slots instead of interpreting an opaque transport error.
+   const [current,other]=await Promise.allSettled([desktop<State>(`${prefix}ShortcutSettings`),desktop<State>(paste?'CaptureShortcutSettings':'PasteShortcutSettings')]);
+   if(current.status==='fulfilled')receive(current.value);
+   const conflict=v.enabled&&other.status==='fulfilled'&&other.value.registered&&label(v)===label(other.value.shortcut);
+   setMessage(conflict?t('settings.shortcutChooseAnother',{title:t(paste?'settings.captureShortcutTitle':'settings.pasteShortcutTitle')}):t('settings.shortcutSaveFailed'));
+  }finally{interacting.current=false;setBusy(false);}
+ };
+ const warning=message||(!recording&&value.enabled&&(availability==='conflict'||availability==='unavailable')?t(availability==='conflict'?'settings.shortcutConflictUnavailable':'settings.shortcutUnavailable'):'');
+ const warningId=prefix+'ShortcutWarning';
  return <div className="shortcut-setting">
-  <SettingRow label={t(title)} description={message?<span role="status">{message}</span>:value.enabled&&(availability==='conflict'||availability==='unavailable')?<span className="shortcut-status" data-state={availability} role="status">{t(availability==='conflict'?'settings.shortcutConflictUnavailable':'settings.shortcutUnavailable')}</span>:undefined}>
+  <SettingRow label={t(title)} description={warning?<span id={warningId} className="shortcut-status" role="alert">{warning}</span>:undefined}>
    <div className="shortcut-inline" role="group" aria-label={t(title)} aria-busy={busy}>
-    {recording?<><input ref={recorder} className="shortcut-inline-recorder" readOnly value="" placeholder={t('settings.shortcutRecordingPlaceholder')} aria-label={t('settings.shortcutRecordingAria',{title:t(title)})} onBlur={()=>{setRecording(false);setMessage('');}} onKeyDown={event=>{
+    {recording?<><input ref={recorder} className="shortcut-inline-recorder" readOnly aria-invalid={!!warning} aria-describedby={warning?warningId:undefined} value="" placeholder={t('settings.shortcutRecordingPlaceholder')} aria-label={t('settings.shortcutRecordingAria',{title:t(title)})} onBlur={()=>{setRecording(false);setMessage('');}} onKeyDown={event=>{
      if(event.key==='Tab'){setRecording(false);return;}
      event.preventDefault();event.stopPropagation();
      if(event.key==='Escape'){cancel();return;}
@@ -61,7 +74,7 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
      void save({enabled:true,key:event.code,control:event.ctrlKey,alt:event.altKey,shift:event.shiftKey,meta:event.metaKey});
     }}/><button className="shortcut-cancel" onMouseDown={event=>event.preventDefault()} onClick={cancel}>{t('common.cancel')}</button></>:<>
      {ready&&<>
-      <button type="button" ref={edit} className={value.enabled?'shortcut-keycap':'shortcut-unset'} disabled={busy}
+      <button type="button" ref={edit} aria-describedby={warning?warningId:undefined} className={value.enabled?'shortcut-keycap':'shortcut-unset'} disabled={busy}
        aria-label={t('settings.shortcutEdit',{title:t(title)})+' · '+(value.enabled?label(value):t('settings.shortcutOff'))}
        onClick={()=>{readGeneration.current++;interacting.current=true;setMessage('');setRecording(true);}}>
        {value.enabled?<kbd>{label(value)}</kbd>:t('settings.shortcutOff')}

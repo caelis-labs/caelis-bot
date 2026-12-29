@@ -1391,10 +1391,14 @@ dialog.remote-bot-dialog .remote-bot-port label {
   }
 }
 
-.plugin-detail-head .plugin-row-status {
-  max-width: 15ch;
-  white-space: normal;
-  text-align: center;
+.plugin-install {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 24px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
 /* Match the content gutter on desktop. Web reserves space for its close button. */
@@ -1452,6 +1456,9 @@ dialog.remote-bot-dialog .remote-bot-port label {
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 10px;
   padding-block: 12px;
+}
+
+.plugin-steps li + li {
   border-top: 1px solid var(--caelis-border-subtle);
 }
 
@@ -1496,6 +1503,25 @@ dialog.remote-bot-dialog .remote-bot-port label {
   padding: 0;
 }
 
+.settings-window .plugin-connect .setting-row {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+
+.settings-window .plugin-connect .setting-control {
+  width: auto;
+}
+
+.plugin-connect:where(:not(:has(> .setting-row:only-child))) {
+  padding: 16px 20px;
+}
+
+.plugin-connect:has(> .plugin-steps) {
+  padding-top: 0;
+  row-gap: 2px;
+}
+
 .plugin-connect {
   display: flex;
   align-items: center;
@@ -1527,10 +1553,6 @@ dialog.remote-bot-dialog .remote-bot-port label {
 
 .plugin-ca-input {
   margin-top: 12px;
-}
-
-.settings-window .plugin-connect button[hidden] {
-  display: none;
 }
 
 .plugin-connect-editor {
