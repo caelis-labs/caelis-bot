@@ -45,20 +45,10 @@ func TestCaelisCostumePreference(t *testing.T) {
 		if got.Selection != wanted || got.Key != id {
 			t.Fatalf("restore %s: %+v", id, got)
 		}
-		if id == sage && (got.Model != "" || got.Avatar != "") {
-			t.Fatal(got)
-		}
-		if id == tea && (got.Model != "/models/caelis-sakura-tea-v2.glb" || got.Avatar != "") {
-			t.Fatal(got)
-		}
-		if id == witch && (got.Model != "/models/caelis-star-witch-v2.glb" || got.Avatar != "") {
-			t.Fatal(got)
-		}
-		if id == berry && (got.Model != "/models/caelis-berry-winter-v2.glb" || got.Avatar != "") {
+		if set, ok := wardrobeCatalog.Sets[id]; ok && (got.Model != "" || got.Avatar != "" || got.Clothing.Model != set.Clothing.Model || got.Headwear.Model != set.Headwear.Model) {
 			t.Fatal(got)
 		}
 	}
-
 	// Legacy automatic preference resolves to the fixed default outfit on restart.
 	if err := os.WriteFile(filepath.Join(root, "selection.json"), []byte(`{"character":"builtin:caelis/local-time","avatar":"follow"}`), 0600); err != nil {
 		t.Fatal(err)

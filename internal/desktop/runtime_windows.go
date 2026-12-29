@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image/png"
 	"io/fs"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -207,7 +208,7 @@ func runWindows(assets fs.FS, showError func(string)) (result error) {
 			}()
 		}
 	}
-	handler := contentpack.WardrobeHandler(productAssets, application.AssetFileServerFS(assets))
+	handler := http.Handler(application.AssetFileServerFS(assets))
 	if s.content != nil {
 		handler = s.content.Handler(handler)
 	}
@@ -529,7 +530,7 @@ func (s *Service) configureWindowsContext(native *application.App, name string, 
 	}
 
 	s.pickContentFile = func() (string, error) {
-		return native.Dialog.OpenFile().AttachToWindow(settings).CanChooseFiles(true).AddFilter(s.text("native.contentPackFilter", nil), "*.caelispack").PromptForSingleSelection()
+		return native.Dialog.OpenFile().AttachToWindow(settings).CanChooseFiles(true).AddFilter(s.text("native.contentPackFilter", nil), "*.glb;*.zip").PromptForSingleSelection()
 	}
 	s.saveDiagnosticPath = func() (string, error) {
 		return native.Dialog.SaveFile().AttachToWindow(settings).SetFilename("Caelis-Bot-diagnostics.json").AddFilter("JSON", "*.json").PromptForSingleSelection()

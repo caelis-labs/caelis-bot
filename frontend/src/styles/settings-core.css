@@ -283,26 +283,6 @@
   background: var(--accent);
 }
 .settings-window .wardrobe-actions button { width: min(120px, 40%); min-height: 34px; }
-.content-packs summary {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  cursor: pointer;
-  color: var(--ink);
-  font-size: 13px;
-  margin-bottom: 12px;
-  min-height: 32px;
-}
-.content-packs summary::-webkit-details-marker { display: none; }
-.content-packs summary::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-right: 1.5px solid currentColor;
-  border-bottom: 1.5px solid currentColor;
-  transform: rotate(-45deg);
-}
-.content-packs[open] summary::before { transform: rotate(45deg); }
 @container (max-width: 440px) {
   .wardrobe-items { gap: 6px; }
   .settings-window .wardrobe-items button { flex-basis: 75px; height: 97px; padding: 3px; }

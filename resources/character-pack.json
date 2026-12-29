@@ -10,6 +10,7 @@
       "variants": [
         {
           "id": "sage-dress",
+          "wardrobe": {"label": "settings.caelisSage", "frame": [0, 1.445, 0.665]},
           "model": "frontend/public/models/caelis-garden-outfit-v4.glb",
           "capabilities": [
             "body-v1",
@@ -49,6 +50,7 @@
         },
         {
           "id": "star-witch",
+          "wardrobe": {"label": "settings.caelisStarWitch", "frame": [0.062, 1.585, 0.75]},
           "model": "frontend/public/models/caelis-star-witch-v2.glb",
           "capabilities": [
             "body-v1",
@@ -88,6 +90,7 @@
         },
         {
           "id": "berry-winter",
+          "wardrobe": {"label": "settings.caelisBerryWinter", "frame": [0.036, 1.543, 0.657]},
           "model": "frontend/public/models/caelis-berry-winter-v2.glb",
           "capabilities": [
             "body-v1",
@@ -127,6 +130,7 @@
         },
         {
           "id": "sakura-tea",
+          "wardrobe": {"label": "settings.caelisSakuraTea", "frame": [0.009, 1.492, 0.644]},
           "model": "frontend/public/models/caelis-sakura-tea-v2.glb",
           "capabilities": [
             "body-v1",

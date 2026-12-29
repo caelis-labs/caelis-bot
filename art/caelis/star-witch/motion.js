@@ -8,7 +8,7 @@ import {transitionEpisodes,transitionTake} from './transitions';
 import {installTransport} from '../../../frontend/src/transport';
 import {characterProfile} from '../../../frontend/src/character/profile';
 import {CharacterMotion} from '../../../frontend/src/character/character-motion';
-import {characterSource,defaultCharacterKey,starWitchKey} from '../../../frontend/src/character/assets';
+import {characterSource,defaultCharacterKey} from '../../../frontend/src/character/assets';
 import {loadCharacter} from '../../../frontend/src/character/load';
 
 const w=315,h=420,half=1.05,bottom=-2.8*44/240,top=bottom+2.8;
@@ -162,7 +162,7 @@ export async function render(data,preview,{mode,sage,rings,transitions,outfit}){
  const sampleEvery=transitions?2:6;
  installTransport(async(_service,method)=>{if(method==='LaunchPlane')return false;throw Error('Unexpected call '+method);});
  const coverage=mode==='sleeves'||mode==='boots',url=URL.createObjectURL(new Blob([data]));
- const source={...characterSource(outfit?.key??(sage?defaultCharacterKey:starWitchKey),''),url};
+ const source={...characterSource(outfit?.key??(sage?defaultCharacterKey:'builtin:caelis/star-witch'),''),clothingURL:undefined,headURL:undefined,url};
  if(!source.presentation.rig)throw Error('Review requires a registered rig');
  const renderer=new WebGLRenderer({alpha:true,antialias:true,preserveDrawingBuffer:true});
  renderer.setClearColor(0,0);renderer.setSize(w,h);renderer.setPixelRatio(coverage?1:1.6);

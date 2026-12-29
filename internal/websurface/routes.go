@@ -135,6 +135,7 @@ func (s *Server) registerActions() {
 		{Path: "/api/v1/preferences/save-display", Function: d.SaveDisplay, Read: false, Composer: false},
 		{Path: "/api/v1/preferences/select-appearance", Function: d.SelectAppearance, Read: false, Composer: false},
 		{Path: "/api/v1/preferences/fallback-appearance", Function: d.FallbackAppearance, Read: false, Composer: false},
+		{Path: "/api/v1/preferences/enable-content", Function: d.SetContentEnabled, Read: false, Composer: false},
 		{Path: "/api/v1/preferences/remove-content", Function: d.RemoveContent, Read: false, Composer: false},
 		{Path: "/api/v1/plugins/plugin-action", Function: d.PluginAction, Read: false, Composer: false},
 		{Path: "/api/v1/plugins/plugin-connection", Function: d.PluginConnection, Read: false, Composer: false},

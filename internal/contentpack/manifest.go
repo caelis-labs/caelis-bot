@@ -4,6 +4,7 @@ package contentpack
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -19,41 +20,32 @@ const MaxFile = 16 << 20
 const MaxPack = 64 << 20
 const MaxFiles = 128
 
-var idPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}$`)
 var packPattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,47}\.[a-z][a-z0-9-]{0,47}$`)
 var versionPattern = regexp.MustCompile(`^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$`)
 var pathPattern = regexp.MustCompile(`^[a-zA-Z0-9_./-]+$`)
 
+// ZIP manifests describe the release and pin files. Only the GLB owns wearable metadata.
+type Release struct {
+	ID      string `json:"id"`
+	Version string `json:"version"`
+	Name    string `json:"name"`
+	Author  string `json:"author"`
+	License string `json:"license"`
+}
 type Manifest struct {
-	Format        string      `json:"format"`
-	FormatVersion int         `json:"formatVersion"`
-	ID            string      `json:"id"`
-	Version       string      `json:"version"`
-	Name          string      `json:"name"`
-	Author        string      `json:"author"`
-	License       string      `json:"license"`
-	LicenseFile   string      `json:"licenseFile"`
-	Characters    []Character `json:"characters,omitempty"`
-	Avatars       []Avatar    `json:"avatars,omitempty"`
-	Files         []File      `json:"files"`
+	Release
+	Schema int    `json:"schema"`
+	Files  []File `json:"files"`
+	Items  []Item `json:"-"`
 }
-type Character struct {
-	ID       string    `json:"id"`
-	Name     string    `json:"name"`
-	Variants []Variant `json:"variants"`
-}
-type Variant struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Model      string `json:"model"`
-	Avatar     string `json:"avatar,omitempty"`
-	Capability string `json:"capability"`
-}
-type Avatar struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Image      string `json:"image"`
-	Capability string `json:"capability"`
+type Item struct {
+	Release
+	Schema int    `json:"schema"`
+	Type   string `json:"type"`
+	Slot   string `json:"slot"`
+	Anchor string `json:"anchor"`
+	Base   string `json:"base"`
+	Path   string `json:"-"`
 }
 type File struct {
 	Path   string `json:"path"`
@@ -140,105 +132,100 @@ func StrictJSON(b []byte, out any) error {
 	d.DisallowUnknownFields()
 	return d.Decode(out)
 }
-func validateManifest(m Manifest) error {
-	if m.Format != "caelis-content" || m.FormatVersion != 1 {
-		return errors.New("unsupported content format (requires caelis-content v1)")
+
+func (r Release) valid() bool {
+	return packPattern.MatchString(r.ID) && versionPattern.MatchString(r.Version) && textOK(r.Name, 100) && textOK(r.Author, 100) && textOK(r.License, 120)
+}
+func inspectItem(b []byte) (Item, error) {
+	var item Item
+	if err := validateGLB(b); err != nil {
+		return item, err
 	}
-	if !packPattern.MatchString(m.ID) || !versionPattern.MatchString(m.Version) || !textOK(m.Name, 100) || !textOK(m.Author, 100) || !textOK(m.License, 120) {
-		return errors.New("invalid package identity or attribution")
+	raw := b[20 : 20+binary.LittleEndian.Uint32(b[12:])]
+	var doc glbDocument
+	if json.Unmarshal(raw, &doc) != nil || StrictJSON(doc.Extras.Caelis, &item) != nil || item.Schema != 1 || !item.Release.valid() {
+		return item, errors.New("invalid extras.caelis")
 	}
-	if len(m.Files) == 0 || len(m.Files) > MaxFiles || len(m.Characters) > 16 || len(m.Avatars) > 32 || len(m.Characters)+len(m.Avatars) == 0 {
-		return errors.New("content count limit")
+	if item.Type == "character" && item.Slot == "set" && item.Base == "self" && item.Anchor == "root" {
+		return item, nil
 	}
-	files := map[string]bool{}
-	var total int64
-	for _, f := range m.Files {
-		lower := strings.ToLower(f.Path)
-		if !validPath(f.Path) || lower == "manifest.json" || files[lower] || len(f.SHA256) != 64 || f.SHA256 != strings.ToLower(f.SHA256) || f.Size <= 0 || f.Size > MaxFile {
-			return fmt.Errorf("invalid file: %s", f.Path)
+	rigid := item.Type == "rigid" && item.Anchor == "head" && item.Slot == "headwear" && len(doc.Skins) == 0
+	skin := item.Type == "skinned" && item.Anchor == "root" && (item.Slot == "headwear" || item.Slot == "clothing") && len(doc.Skins) == 1
+	if item.Base != "caelis-v1" || !(rigid || skin) || len(doc.Animations) > 0 {
+		return item, errors.New("unsupported wearable")
+	}
+	if skin {
+		// validateGLB has checked all references and byte ranges.
+		spec := doc.Skins[0]
+		if spec.InverseBindMatrices == nil {
+			return item, errors.New("missing bind pose")
 		}
-		if _, e := hex.DecodeString(f.SHA256); e != nil {
-			return e
+		a := doc.Accessors[*spec.InverseBindMatrices]
+		if a.Type != "MAT4" || a.ComponentType != 5126 || a.Count != len(spec.Joints) {
+			return item, errors.New("invalid bind pose")
 		}
-		switch path.Ext(f.Path) {
-		case ".glb", ".png", ".txt":
-		default:
-			return errors.New("only GLB, PNG and TXT content is supported")
+		view := doc.BufferViews[*a.BufferView]
+		stride := view.ByteStride
+		if stride == 0 {
+			stride = 64
 		}
-		files[lower] = true
-		total += f.Size
+		start := 28 + len(raw) + view.ByteOffset + a.ByteOffset
+		hash := sha256.New()
+		for _, i := range spec.Joints {
+			hash.Write([]byte(doc.Nodes[i].Name + "\x00"))
+		}
+		for i := range a.Count {
+			at := start + i*stride
+			hash.Write(b[at : at+64])
+		}
+		if hex.EncodeToString(hash.Sum(nil)) != wardrobeCatalog.Rig {
+			return item, errors.New("incompatible bind pose")
+		}
 	}
-	if total > MaxPack {
-		return errors.New("unpacked content exceeds 64 MiB")
+	for _, n := range doc.Nodes {
+		if n.Mesh != nil && (n.Skin != nil) != skin {
+			return item, errors.New("invalid skin")
+		}
 	}
-	// References are case-sensitive even on case-insensitive filesystems.
-	refs := map[string]bool{}
-	require := func(p, ext string) bool {
-		for _, f := range m.Files {
-			if f.Path == p && path.Ext(p) == ext {
-				refs[p] = true
-				return true
+	for _, m := range doc.Meshes {
+		for _, p := range m.Primitives {
+			if skin {
+				for _, key := range []string{"JOINTS_0", "WEIGHTS_0"} {
+					i, ok := p.Attributes[key]
+					if !ok || doc.Accessors[i].Type != "VEC4" || doc.Accessors[i].Count != doc.Accessors[p.Attributes["POSITION"]].Count {
+						return item, errors.New("missing vertex binding")
+					}
+				}
+			}
+			if len(p.Targets) > 0 {
+				return item, errors.New("wearable morphs forbidden")
 			}
 		}
-		return false
 	}
-	if !require(m.LicenseFile, ".txt") {
-		return errors.New("licenseFile must reference a bundled TXT license")
-	}
-	avatarIDs := map[string]bool{}
-	for _, a := range m.Avatars {
-		if !idPattern.MatchString(a.ID) || avatarIDs[a.ID] || !textOK(a.Name, 100) || a.Capability != "png-v1" || !require(a.Image, ".png") {
-			return errors.New("invalid avatar or unsupported capability")
-		}
-		avatarIDs[a.ID] = true
-	}
-	charIDs := map[string]bool{}
-	for _, c := range m.Characters {
-		if !idPattern.MatchString(c.ID) || charIDs[c.ID] || !textOK(c.Name, 100) || len(c.Variants) == 0 || len(c.Variants) > 16 {
-			return errors.New("invalid character")
-		}
-		charIDs[c.ID] = true
-		variants := map[string]bool{}
-		for _, v := range c.Variants {
-			if !idPattern.MatchString(v.ID) || variants[v.ID] || !textOK(v.Name, 100) || v.Capability != "basic-3d-v1" || !require(v.Model, ".glb") || (v.Avatar != "" && !avatarIDs[v.Avatar]) {
-				return errors.New("invalid variant or unsupported capability")
-			}
-			variants[v.ID] = true
-		}
-	}
-	for _, f := range m.Files {
-		if !refs[f.Path] {
-			return fmt.Errorf("unreferenced file: %s", f.Path)
-		}
-	}
-	return nil
+	return item, nil
 }
 func Verify(p *Pack) error {
-	if e := validateManifest(p.Manifest); e != nil {
-		return e
+	m := &p.Manifest
+	if m.Schema != 1 || !m.Release.valid() || len(m.Files) == 0 || len(m.Files) > MaxFiles || len(p.Files) != len(m.Files) {
+		return errors.New("invalid release")
 	}
-	if len(p.Files) != len(p.Manifest.Files) {
-		return errors.New("unlisted or missing files")
-	}
-	for _, f := range p.Manifest.Files {
-		b, ok := p.Files[f.Path]
-		if !ok || int64(len(b)) != f.Size || Hash(b) != f.SHA256 {
-			return fmt.Errorf("file integrity mismatch: %s", f.Path)
+	seen := map[string]bool{}
+	m.Items = nil
+	for _, f := range m.Files {
+		b := p.Files[f.Path]
+		if !validPath(f.Path) || !strings.HasSuffix(f.Path, ".glb") || f.Size <= 0 || f.Size > MaxFile || int64(len(b)) != f.Size || Hash(b) != f.SHA256 {
+			return fmt.Errorf("invalid asset: %s", f.Path)
 		}
-		var e error
-		switch path.Ext(f.Path) {
-		case ".glb":
-			e = validateGLB(b)
-		case ".png":
-			e = validateImage(b, "png")
-		case ".txt":
-			if len(b) > 65536 || !utf8.Valid(b) {
-				e = errors.New("invalid license text")
-			}
+		item, err := inspectItem(b)
+		if err != nil {
+			return err
 		}
-		if e != nil {
-			return fmt.Errorf("%s: %w", f.Path, e)
+		if seen[item.ID] {
+			return errors.New("duplicate item")
 		}
+		seen[item.ID] = true
+		item.Path = f.Path
+		m.Items = append(m.Items, item)
 	}
 	return nil
 }

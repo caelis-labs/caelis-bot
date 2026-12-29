@@ -60,7 +60,7 @@ export function CharacterPreview({appearance,onReady}:{appearance:Appearance;onR
   };
   // Retry safe reads while this selection is current. A late successful
   // load still needs to release its GL resources, even after unmount.
-  const source=characterSource(key,model);
+  const source=characterSource(key,model,appearance);
   void previews.run(async signal=>{
    try{renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});}
    catch{setNoGL(true);return null;}
@@ -97,9 +97,9 @@ export function CharacterPreview({appearance,onReady}:{appearance:Appearance;onR
    release();unavailable();
   });
   return()=>{previews.cancel();if(!disposed&&displayed.current!==release)release();};
- },[key,model,onReady,noGL]);
+ },[key,model,appearance.clothing?.model,appearance.headwear?.model,onReady,noGL]);
  if(noGL){
-  const poster=characterSource(key,model).poster;
+  const poster=characterSource(key,model,appearance).poster;
   return poster?<PosterPreview key={poster} poster={poster} onLoad={markReady}/>:
    <figure className="character-preview"><figcaption role="status">{t('settings.previewFailed')}</figcaption></figure>;
  }

@@ -33,4 +33,3 @@ output/native/
 
 # Offline character previews and creator exports are generated from the shipped models.
 /art/whale-girl/whale-girl-*.html
-/art/whale-girl/*.caelispack

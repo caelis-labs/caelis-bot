@@ -3,14 +3,11 @@ package contentpack
 import (
 	"archive/zip"
 	"bytes"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
-	"time"
 )
 
 func ReadArchive(b []byte) (*Pack, error) {
@@ -96,102 +93,17 @@ func ReadFile(name string) (*Pack, []byte, error) {
 	if e != nil {
 		return nil, nil, e
 	}
+	if bytes.HasPrefix(b, []byte("glTF")) {
+		if len(b) > MaxFile {
+			return nil, nil, errors.New("model too large")
+		}
+		item, err := inspectItem(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		item.Path = "model.glb"
+		return &Pack{Manifest: Manifest{Release: item.Release, Schema: 1, Items: []Item{item}}, Files: map[string][]byte{item.Path: b}}, b, nil
+	}
 	p, e := ReadArchive(b)
 	return p, b, e
-}
-
-// ReadDirectory refreshes receipts, but still rejects everything not listed.
-func ReadDirectory(dir string) (*Pack, error) {
-	raw, e := readRegular(filepath.Join(dir, "manifest.json"), 65536)
-	if e != nil {
-		return nil, e
-	}
-	p := &Pack{Files: map[string][]byte{}}
-	if e = StrictJSON(raw, &p.Manifest); e != nil {
-		return nil, e
-	}
-	// Validate paths before opening any file. The other receipts are generated below.
-	allowed := map[string]bool{"manifest.json": true}
-	for i := range p.Manifest.Files {
-		f := &p.Manifest.Files[i]
-		if !validPath(f.Path) || allowed[f.Path] {
-			return nil, errors.New("invalid file path")
-		}
-		allowed[f.Path] = true
-	}
-	e = filepath.WalkDir(dir, func(name string, d os.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		if d.Type()&os.ModeSymlink != 0 {
-			return errors.New("symlinks are not content")
-		}
-		if d.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(dir, name)
-		if err != nil {
-			return err
-		}
-		if !allowed[filepath.ToSlash(rel)] {
-			return fmt.Errorf("unlisted source file: %s", rel)
-		}
-		return nil
-	})
-	if e != nil {
-		return nil, e
-	}
-	var total int64
-	for i := range p.Manifest.Files {
-		f := &p.Manifest.Files[i]
-		b, e := readRegular(filepath.Join(dir, filepath.FromSlash(f.Path)), MaxFile)
-		if e != nil {
-			return nil, e
-		}
-		total += int64(len(b))
-		if total > MaxPack {
-			return nil, errors.New("content limit")
-		}
-		f.Size = int64(len(b))
-		f.SHA256 = Hash(b)
-		p.Files[f.Path] = b
-	}
-	return p, Verify(p)
-}
-func Encode(p *Pack) ([]byte, error) {
-	if e := Verify(p); e != nil {
-		return nil, e
-	}
-	var b bytes.Buffer
-	z := zip.NewWriter(&b)
-	add := func(name string, data []byte) error {
-		h := &zip.FileHeader{Name: name, Method: zip.Deflate}
-		h.SetMode(0600)
-		h.SetModTime(time.Date(2000, 1, 1, 0, 0, 0, 0, time.UTC))
-		w, e := z.CreateHeader(h)
-		if e != nil {
-			return e
-		}
-		_, e = w.Write(data)
-		return e
-	}
-	m, e := json.MarshalIndent(p.Manifest, "", "  ")
-	if e != nil {
-		return nil, e
-	}
-	if e = add("manifest.json", m); e != nil {
-		return nil, e
-	}
-	for _, f := range p.Manifest.Files {
-		if e = add(f.Path, p.Files[f.Path]); e != nil {
-			return nil, e
-		}
-	}
-	if e = z.Close(); e != nil {
-		return nil, e
-	}
-	if b.Len() > MaxPack {
-		return nil, errors.New("archive limit")
-	}
-	return b.Bytes(), nil
 }

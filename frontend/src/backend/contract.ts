@@ -179,6 +179,7 @@ export type DesktopMethod =
   | "PreviewScale"
   | "PreviewWorkerRead"
   | "RefreshWindowsCapture"
+  | "SetContentEnabled"
   | "RemoveContent"
   | "RemoveFile"
   | "RemoveWorkerFiles"

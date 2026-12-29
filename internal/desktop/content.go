@@ -74,3 +74,14 @@ func (s *Service) RemoveContent(id string) (contentpack.State, error) {
 	}
 	return s.publishContent(s.content.Remove(id))
 }
+
+func (s *Service) SetContentEnabled(id string, enabled bool) (contentpack.State, error) {
+	if s.content == nil {
+		return s.ContentState()
+	}
+	state, err := s.content.SetEnabled(id, enabled)
+	if err != nil && s.contentChanged != nil {
+		s.contentChanged(state.Appearance)
+	}
+	return s.publishContent(state, err)
+}

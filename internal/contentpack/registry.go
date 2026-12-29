@@ -2,9 +2,7 @@ package contentpack
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
-	"io"
 	"net/http"
 	"os"
 	"path"
@@ -22,6 +20,8 @@ type Selection struct {
 	Avatar    string `json:"avatar"`
 }
 type Appearance struct {
+	Clothing  Choice    `json:"clothing"`
+	Headwear  Choice    `json:"headwear"`
 	Revision  uint64    `json:"revision"`
 	Selection Selection `json:"selection"`
 	Model     string    `json:"model"`
@@ -29,6 +29,9 @@ type Appearance struct {
 	Key       string    `json:"key"`
 }
 type Choice struct {
+	Base   string `json:"base,omitempty"`
+	Slot   string `json:"slot,omitempty"`
+	Kind   string `json:"type,omitempty"`
 	Model  string `json:"model,omitempty"`
 	Poster string `json:"poster,omitempty"`
 	ID     string `json:"id"`
@@ -37,21 +40,23 @@ type Choice struct {
 	Group  string `json:"group"`
 }
 type Installed struct {
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Author  string `json:"author"`
-	Version string `json:"version"`
-	License string `json:"license"`
-	Active  bool   `json:"active"`
+	Enabled bool     `json:"enabled"`
+	Items   []string `json:"items"`
+	ID      string   `json:"id"`
+	Name    string   `json:"name"`
+	Author  string   `json:"author"`
+	Version string   `json:"version"`
+	License string   `json:"license"`
+	Active  bool     `json:"active"`
 }
 type State struct {
 	Appearance Appearance  `json:"appearance"`
 	Characters []Choice    `json:"characters"`
-	Avatars    []Choice    `json:"avatars"`
 	Packs      []Installed `json:"packs"`
 	Notice     string      `json:"notice"`
 }
 type entry struct {
+	Disabled bool
 	Digest   string
 	Manifest Manifest
 	Size     int64
@@ -93,102 +98,82 @@ func NewRegistry(root string) (*Registry, error) {
 	}
 	var total int64
 	for _, f := range files {
-		if !strings.HasSuffix(f.Name(), ".caelispack") {
+		disabled := strings.HasSuffix(f.Name(), ".asset.off")
+		if !disabled && !strings.HasSuffix(f.Name(), ".asset") {
 			continue
 		}
 		if len(r.entries) >= 32 {
-			r.notice = "内容包数量已达到上限"
+			r.notice = "内容扩展数量已达到上限"
 			break
 		}
 		p, b, e := ReadFile(filepath.Join(root, f.Name()))
-		if e != nil || f.Name() != Hash(b)+".caelispack" {
-			r.notice = "部分内容包无法读取，已使用可用外观"
+		if e != nil || strings.TrimSuffix(f.Name(), ".off") != Hash(b)+".asset" {
+			r.notice = "部分内容扩展无法读取，已使用可用外观"
 			continue
 		}
 		total += int64(len(b))
 		if total > 256<<20 {
-			r.notice = "内容包总量已达到上限"
+			r.notice = "内容扩展总量已达到上限"
 			break
 		}
 		key := packageKey(p.Manifest)
 		if _, ok := r.entries[key]; ok {
-			r.notice = "已忽略重复版本的内容包"
+			r.notice = "已忽略重复版本的内容扩展"
 			continue
 		}
-		r.entries[key] = entry{Hash(b), p.Manifest, int64(len(b))}
+		r.entries[key] = entry{disabled, Hash(b), p.Manifest, int64(len(b))}
 	}
 	if b, e := readRegular(filepath.Join(root, "selection.json"), 4096); e == nil {
 		var s Selection
 		if StrictJSON(b, &s) == nil {
+			s.Avatar = "follow"
 			r.selection = resolveBuiltinSelection(s)
 		}
 	}
-	if !r.validSelection(r.selection) {
-		r.selection = defaultSelection()
+	choices, _ := r.catalog()
+	if a, ok := resolve(r.selection, choices); !ok {
+		// Missing or damaged bytes only invalidate the affected slot. Preserve
+		// the original preference on disk in case storage becomes readable again.
+		r.selection = pairedSelection(a.Clothing.ID, a.Headwear.ID)
 		r.notice = "原外观不可用，已恢复内置形象"
 	}
 	return r, nil
 }
-func packageKey(m Manifest) string          { return m.ID + "@" + m.Version }
-func characterKey(pack, c, v string) string { return pack + "/character/" + c + "/" + v }
-func avatarKey(pack, a string) string       { return pack + "/avatar/" + a }
-func assetURL(e entry, p string) string     { return "/content/" + e.Digest + "/" + p }
-func (r *Registry) choices() (map[string]figure, map[string]string) {
-	chars := make(map[string]figure, len(builtinFigures)+len(r.entries))
-	for _, builtin := range builtinFigures {
-		if !builtin.hidden {
-			chars[builtin.choice.ID] = builtin.figure
-		}
+func pairedSelection(body, head string) Selection {
+	if body == "" {
+		body = defaultCharacter
 	}
-	// Only reviewed built-in layers can be paired. Keep the public catalog
-	// and original selection IDs unchanged for complete outfits.
-	for _, body := range wardrobeIDs {
-		base, ok := chars[body]
-		if !ok {
-			continue
-		}
-		for _, head := range wardrobeIDs {
-			if _, ok := chars[head]; ok && body != head {
-				chars[body+"+"+head] = base
-			}
-		}
+	if head == "" {
+		head = defaultCharacter
 	}
-	avatars := map[string]string{"follow": "", "builtin:avatar": ""}
-	for key, e := range r.entries {
-		local := map[string]string{}
-		for _, a := range e.Manifest.Avatars {
-			url := assetURL(e, a.Image)
-			local[a.ID] = url
-			avatars[avatarKey(key, a.ID)] = url
-		}
-		for _, c := range e.Manifest.Characters {
-			for _, v := range c.Variants {
-				chars[characterKey(key, c.ID, v.ID)] = figure{assetURL(e, v.Model), local[v.Avatar]}
-			}
-		}
+	if body != head {
+		body += "+" + head
 	}
-	return chars, avatars
+	return Selection{Character: body, Avatar: "follow"}
 }
-func (r *Registry) validSelection(s Selection) bool {
-	chars, avatars := r.choices()
-	_, c := chars[s.Character]
-	_, a := avatars[s.Avatar]
-	return c && a
-}
-func (r *Registry) snapshot() State { return r.snapshotWithSelection(r.selection) }
 
-func (r *Registry) snapshotWithSelection(selection Selection) State {
-	chars, avatars := r.choices()
-	selected := chars[selection.Character]
-	avatar := selected.avatar
-	if selection.Avatar != "follow" {
-		avatar = avatars[selection.Avatar]
+func packageKey(m Manifest) string { return m.ID + "@" + m.Version }
+
+func (e entry) filename() string {
+	name := e.Digest + ".asset"
+	if e.Disabled {
+		return name + ".off"
 	}
-
-	s := State{Appearance: Appearance{r.revision, selection, selected.model, avatar, selection.Character}, Avatars: []Choice{{ID: "follow", Name: "跟随角色"}, {ID: "builtin:avatar", Name: "Caelis Bot", Group: "内置"}}, Packs: []Installed{}, Notice: r.notice}
-	for _, builtin := range builtinFigures {
-		if !builtin.hidden {
-			s.Characters = append(s.Characters, builtin.choice)
+	return name
+}
+func uses(s Selection, key string) bool {
+	for _, id := range strings.Split(s.Character, "+") {
+		if strings.HasPrefix(id, key+"/") {
+			return true
+		}
+	}
+	return false
+}
+func (r *Registry) catalog() ([]Choice, []Installed) {
+	var choices []Choice
+	for _, f := range builtinFigures {
+		if !f.hidden {
+			choices = append(choices, f.choice)
 		}
 	}
 	keys := make([]string, 0, len(r.entries))
@@ -196,26 +181,83 @@ func (r *Registry) snapshotWithSelection(selection Selection) State {
 		keys = append(keys, key)
 	}
 	sort.Strings(keys)
+	packs := []Installed{}
 	for _, key := range keys {
 		e := r.entries[key]
 		m := e.Manifest
-		active := strings.HasPrefix(r.selection.Character, key+"/") || strings.HasPrefix(r.selection.Avatar, key+"/")
-		s.Packs = append(s.Packs, Installed{key, m.Name, m.Author, m.Version, m.License, active})
-		for _, c := range m.Characters {
-			for _, v := range c.Variants {
-				id := characterKey(key, c.ID, v.ID)
-				s.Characters = append(s.Characters, Choice{
-					ID: id, Name: c.Name + " · " + v.Name, Pack: key, Group: m.Name + " · " + m.Version,
-					Model: chars[id].model, Poster: chars[id].avatar,
-				})
+		pack := Installed{ID: key, Name: m.Name, Author: m.Author, Version: m.Version, License: m.License, Active: uses(r.selection, key), Enabled: !e.Disabled}
+		for _, a := range m.Items {
+			pack.Items = append(pack.Items, a.Name)
+			if !e.Disabled {
+				choices = append(choices, Choice{ID: key + "/" + a.ID, Name: a.Name, Base: a.Base, Slot: a.Slot, Kind: a.Type, Pack: key, Group: m.Name + " · " + m.Version, Model: "/content/" + e.Digest + "/" + a.Path})
 			}
 		}
-		for _, a := range m.Avatars {
-			s.Avatars = append(s.Avatars, Choice{ID: avatarKey(key, a.ID), Name: a.Name, Pack: key, Group: m.Name + " · " + m.Version})
+		packs = append(packs, pack)
+	}
+	return choices, packs
+}
+
+// Resolve exactly two slots without materializing the product of the catalogs.
+func resolve(s Selection, choices []Choice) (Appearance, bool) {
+	a := Appearance{Key: s.Character, Selection: s}
+	if s.Avatar != "follow" {
+		return a, false
+	}
+	body, head, mixed := strings.Cut(s.Character, "+")
+	if !mixed {
+		for _, f := range builtinFigures {
+			if !f.hidden && f.choice.ID == body {
+				if set, ok := wardrobeCatalog.Sets[body]; ok {
+					a.Clothing = set.Clothing
+					a.Headwear = set.Headwear
+				}
+				a.Model = f.model
+				a.Avatar = f.avatar
+				return a, true
+			}
+		}
+		for _, c := range choices {
+			if c.ID == body && c.Slot == "set" {
+				a.Model = c.Model
+				return a, true
+			}
+		}
+		return a, false
+	}
+	if body == head {
+		return a, false
+	}
+	for _, c := range choices {
+		if c.Base != "caelis-v1" {
+			continue
+		}
+		if c.ID == body && (c.Slot == "clothing" || c.Pack == "") {
+			a.Clothing = c
+			if set, ok := wardrobeCatalog.Sets[c.ID]; ok {
+				a.Clothing.Model = set.Clothing.Model
+			}
+		}
+		if c.ID == head && (c.Slot == "headwear" || c.Pack == "") {
+			a.Headwear = c
+			if set, ok := wardrobeCatalog.Sets[c.ID]; ok {
+				a.Headwear.Model = set.Headwear.Model
+			}
 		}
 	}
-	return s
+	return a, a.Clothing.ID != "" && a.Headwear.ID != ""
 }
+func (r *Registry) validSelection(s Selection) bool {
+	choices, _ := r.catalog()
+	_, ok := resolve(s, choices)
+	return ok
+}
+func (r *Registry) snapshot() State {
+	choices, packs := r.catalog()
+	a, _ := resolve(r.selection, choices)
+	a.Revision = r.revision
+	return State{Appearance: a, Characters: choices, Packs: packs, Notice: r.notice}
+}
+func (r *Registry) BotState() State { return r.State() }
 func (r *Registry) retryStorage() {
 	if r.loadErr != nil && time.Now().After(r.retryAt) {
 		r.retryAt = time.Now().Add(5 * time.Second)
@@ -238,7 +280,7 @@ func (r *Registry) read(e entry) (*Pack, error) {
 	if p := r.cache[e.Digest]; p != nil {
 		return p, nil
 	}
-	p, b, err := ReadFile(filepath.Join(r.root, e.Digest+".caelispack"))
+	p, b, err := ReadFile(filepath.Join(r.root, e.filename()))
 	if err == nil && Hash(b) != e.Digest {
 		err = errors.New("installed content changed")
 	}
@@ -268,12 +310,15 @@ func (r *Registry) Select(s Selection) (State, error) {
 		return r.snapshot(), errors.Join(ErrSelectionRejected, errors.New("外观不存在，请重新选择"))
 	}
 	for key, e := range r.entries {
-		if strings.HasPrefix(s.Character, key+"/") || strings.HasPrefix(s.Avatar, key+"/") {
+		if uses(s, key) {
 			if _, err := r.read(e); err != nil {
-				return r.snapshot(), errors.Join(ErrSelectionRejected, errors.New("内容包已损坏，请重新导入"))
+				return r.snapshot(), errors.Join(ErrSelectionRejected, errors.New("内容扩展已损坏，请重新导入"))
 			}
 		}
 	}
+	return r.save(s)
+}
+func (r *Registry) save(s Selection) (State, error) {
 	if err := localstate.WriteAdmission(filepath.Join(r.root, "selection.json"), s); err != nil {
 		var failure *localstate.WriteError
 		if errors.As(err, &failure) && !failure.MayHavePublished {
@@ -313,12 +358,13 @@ func (r *Registry) Install(name string) (State, error) {
 	key := packageKey(p.Manifest)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	_, replacing := r.entries[key]
+	oldEntry, replacing := r.entries[key]
+	next := entry{oldEntry.Disabled, digest, p.Manifest, int64(len(b))}
 	if old, ok := r.entries[key]; ok {
 		if old.Digest != digest {
 			return r.snapshot(), errors.New("同一版本已有不同内容，请让作者提升版本号")
 		}
-		if stored, e := readRegular(filepath.Join(r.root, old.Digest+".caelispack"), MaxPack); e == nil && Hash(stored) == old.Digest {
+		if stored, e := readRegular(filepath.Join(r.root, old.filename()), MaxPack); e == nil && Hash(stored) == old.Digest {
 			return r.snapshot(), nil
 		}
 	}
@@ -329,7 +375,7 @@ func (r *Registry) Install(name string) (State, error) {
 		}
 	}
 	if (!replacing && len(r.entries) >= 32) || total > 256<<20 {
-		return r.snapshot(), errors.New("内容包存储上限为 32 个版本 / 256 MiB")
+		return r.snapshot(), errors.New("内容扩展存储上限为 32 个版本 / 256 MiB")
 	}
 	f, err := os.CreateTemp(r.root, ".install-*")
 	if err != nil {
@@ -344,12 +390,12 @@ func (r *Registry) Install(name string) (State, error) {
 		err = closed
 	}
 	if err == nil {
-		err = os.Rename(f.Name(), filepath.Join(r.root, digest+".caelispack"))
+		err = os.Rename(f.Name(), filepath.Join(r.root, next.filename()))
 	}
 	if err != nil {
 		return r.snapshot(), err
 	}
-	r.entries[key] = entry{digest, p.Manifest, int64(len(b))}
+	r.entries[key] = next
 	r.revision++
 	r.notice = ""
 	return r.snapshot(), nil
@@ -359,12 +405,12 @@ func (r *Registry) Remove(key string) (State, error) {
 	defer r.mu.Unlock()
 	e, ok := r.entries[key]
 	if !ok {
-		return r.snapshot(), errors.New("内容包不存在")
+		return r.snapshot(), errors.New("内容扩展不存在")
 	}
-	if strings.HasPrefix(r.selection.Character, key+"/") || strings.HasPrefix(r.selection.Avatar, key+"/") {
-		return r.snapshot(), errors.New("请先切换正在使用的角色或头像")
+	if uses(r.selection, key) {
+		return r.snapshot(), errors.New("disable before removal")
 	}
-	if err := os.Remove(filepath.Join(r.root, e.Digest+".caelispack")); err != nil && !os.IsNotExist(err) {
+	if err := os.Remove(filepath.Join(r.root, e.filename())); err != nil && !os.IsNotExist(err) {
 		return r.snapshot(), err
 	}
 	delete(r.entries, key)
@@ -392,7 +438,7 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 		r.mu.Lock()
 		var found entry
 		for _, e := range r.entries {
-			if e.Digest == parts[0] {
+			if !e.Disabled && e.Digest == parts[0] {
 				found = e
 				break
 			}
@@ -416,8 +462,6 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 		switch path.Ext(parts[1]) {
 		case ".glb":
 			kind = "model/gltf-binary"
-		case ".png":
-			kind = "image/png"
 		default:
 			http.NotFound(w, q)
 			return
@@ -430,56 +474,39 @@ func (r *Registry) Handler(next http.Handler) http.Handler {
 	})
 }
 
-// WriteSource produces an editable starter without overwriting existing work.
-func WriteSource(dir string, p *Pack) error {
-	if _, e := os.Lstat(dir); e == nil {
-		return errors.New("output directory already exists")
-	}
-	if e := os.MkdirAll(dir, 0700); e != nil {
-		return e
-	}
-	for name, b := range p.Files {
-		if !validPath(name) {
-			return errors.New("invalid source path")
-		}
-		dest := filepath.Join(dir, filepath.FromSlash(name))
-		if e := os.MkdirAll(filepath.Dir(dest), 0700); e != nil {
-			return e
-		}
-		if e := os.WriteFile(dest, b, 0600); e != nil {
-			return e
-		}
-	}
-	b, e := json.MarshalIndent(p.Manifest, "", "  ")
-	if e != nil {
-		return e
-	}
-	return os.WriteFile(filepath.Join(dir, "manifest.json"), append(b, '\n'), 0600)
-}
-func WriteArchive(name string, b []byte) error {
-	f, e := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if e != nil {
-		return e
-	}
-	_, e = io.Copy(f, bytes.NewReader(b))
-	if e == nil {
-		e = f.Sync()
-	}
-	closed := f.Close()
-	if e != nil {
-		os.Remove(name)
-		return e
-	}
-	return closed
-}
-
-// BotState projects the current product choices without rewriting legacy stored
-// selections. The registry still supports all content-pack capabilities.
-func (r *Registry) BotState() State {
+// Never detach bytes until the replacement selection is durably admitted.
+func (r *Registry) SetEnabled(key string, enabled bool) (State, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.retryStorage()
-	selection := r.selection
-	selection.Avatar = "follow"
-	return r.snapshotWithSelection(selection)
+	e, ok := r.entries[key]
+	if !ok {
+		return r.snapshot(), errors.New("unknown extension")
+	}
+	if enabled == !e.Disabled {
+		return r.snapshot(), nil
+	}
+	if uses(r.selection, key) {
+		next := defaultSelection()
+		body, head, mixed := strings.Cut(r.selection.Character, "+")
+		if mixed {
+			if strings.HasPrefix(body, key+"/") {
+				body = defaultCharacter
+			}
+			if strings.HasPrefix(head, key+"/") {
+				head = defaultCharacter
+			}
+			next = pairedSelection(body, head)
+		}
+		if _, err := r.save(next); err != nil {
+			return r.snapshot(), err
+		}
+	}
+	old := e.filename()
+	e.Disabled = !enabled
+	if err := os.Rename(filepath.Join(r.root, old), filepath.Join(r.root, e.filename())); err != nil {
+		return r.snapshot(), err
+	}
+	r.entries[key] = e
+	r.revision++
+	return r.snapshot(), nil
 }

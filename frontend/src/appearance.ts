@@ -3,9 +3,9 @@ import { desktop } from './desktop';
 import { defaultCharacterKey } from './character/assets';
 
 export type Selection={character:string;avatar:string};
-export type Appearance={revision:number;selection:Selection;model:string;avatar:string;key:string};
-export type ContentState={appearance:Appearance;characters:Choice[];avatars:Choice[];packs:{id:string;name:string;author:string;version:string;license:string;active:boolean}[];notice:string};
-type Choice={model?:string;poster?:string;id:string;name:string;pack:string;group:string};
+export type Appearance={clothing?:Choice;headwear?:Choice;revision:number;selection:Selection;model:string;avatar:string;key:string};
+export type ContentState={appearance:Appearance;characters:Choice[];packs:{items:string[];enabled:boolean;id:string;name:string;author:string;version:string;license:string;active:boolean}[];notice:string};
+export type Choice={slot?:string;type?:string;base?:string;model?:string;poster?:string;id:string;name:string;pack:string;group:string};
 export const builtinAppearance:Appearance={revision:0,selection:{character:defaultCharacterKey,avatar:'follow'},model:'',avatar:'',key:defaultCharacterKey};
 let current=builtinAppearance,initial:Promise<void>|undefined;
 const listeners=new Set<()=>void>();

@@ -361,6 +361,7 @@ export const webRoutes:Record<string,{path:string;read:boolean}> = {
   "path": "/api/v1/preferences/fallback-appearance",
   "read": false
  },
+ "desktop.SetContentEnabled":{"path":"/api/v1/preferences/enable-content","read":false},
  "desktop.RemoveContent": {
   "path": "/api/v1/preferences/remove-content",
   "read": false

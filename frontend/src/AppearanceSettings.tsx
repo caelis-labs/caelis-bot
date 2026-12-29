@@ -1,7 +1,8 @@
+import {formatMessage} from './i18n/core';
 import {Recovery} from './SurfaceBoundary';
 import {recoverRead} from './read-recovery';
 import { lazy, Suspense, useEffectEvent, useEffect, useRef, useState } from 'react';
-import { wardrobe, lookKey, outfits, characterSource, berryWinterKey, defaultCharacterKey, sakuraTeaKey, starWitchKey } from './character/assets';
+import { wardrobe, lookKey, outfits, characterSource, sets } from './character/assets';
 import { desktop } from './desktop';
 import { notifyWebAppearance, acceptAppearance, useAppearance, type ContentState, type Appearance } from './appearance';
 import { SettingGroup, SettingRow } from './SettingsUI';
@@ -36,7 +37,7 @@ function useCatalog(){
    window.removeEventListener('appearance-changed',refresh);
   };
  },[]);
- const run=async(method:'SelectAppearance'|'ImportContent'|'RemoveContent',...args:unknown[])=>{
+ const run=async(method:'SelectAppearance'|'ImportContent'|'RemoveContent'|'SetContentEnabled',...args:unknown[])=>{
   if(running.current)return;
   running.current=true;setBusy(true);setError('');
   try{receive(await desktop<ContentState>(method,...args));notifyWebAppearance();}
@@ -49,28 +50,27 @@ function useCatalog(){
      if(next.appearance.selection.character===args[0]&&next.appearance.selection.avatar===args[1]){notifyWebAppearance();return;}
     }catch{/* Keep the last confirmed selection. */}
    }
+   if(method!=='SelectAppearance'){
+    try{receive(await recoverRead(()=>desktop<ContentState>('ContentState')));notifyWebAppearance();}catch{/* Preserve prior view. */}
+   }
    if(alive.current)setError(t(method==='SelectAppearance'?'settings.costumeSaveFailed':'settings.packUpdateFailed'));
   }finally{running.current=false;if(alive.current)setBusy(false);}
  };
  return {state,busy,error,run,clearError:()=>setError('')};
 }
 
-function PackManager(){
+export function ContentPacks(){
  const {t}=useI18n(),{state,busy,error,run}=useCatalog();
  return <>
   <SettingGroup><SettingRow label={t('settings.importContentPack')} description={t('settings.importContentPackDescription')}><button disabled={busy||!state} onClick={()=>void run('ImportContent')}>{busy?t('common.loading'):t('settings.importButton')}</button></SettingRow>
-   {state?.packs.map(p=><SettingRow key={p.id} label={`${p.name} · ${p.version}`} description={t('settings.importedPackDetails',{author:p.author,license:p.license})}><button disabled={busy||p.active} title={p.active?t('settings.packInUseHint'):''} onClick={()=>void run('RemoveContent',p.id)}>{p.active?t('settings.packActive'):t('settings.packRemove')}</button></SettingRow>)}
+   {state?.packs.map(p=><SettingRow key={p.id} label={p.name+' · '+p.version+(p.active?' · '+t('settings.packActive'):'')}
+     description={[t('settings.importedPackDetails',{author:p.author,license:p.license}),p.items.join('、'),p.active?t('settings.packInUseHint'):''].filter(Boolean).join(' · ')}>
+     <button disabled={busy} onClick={()=>void run('SetContentEnabled',p.id,!p.enabled)}>{t(p.enabled?'settings.disableExtension':'settings.enableExtension')}</button>
+     <button disabled={busy||p.active} onClick={()=>void run('RemoveContent',p.id)}>{t('settings.packRemove')}</button>
+   </SettingRow>)}
   </SettingGroup>
   {error&&<Recovery message={error}/>}
  </>;
-}
-
-export function ContentPacks(){
- const {t}=useI18n(),[open,setOpen]=useState(false);
- return <details className="content-packs" onToggle={e=>setOpen(e.currentTarget.open)}>
-  <summary>{t('settings.contentPacks')}</summary>
-  {open&&<PackManager/>}
- </details>;
 }
 
 export function AppearanceSettings(){
@@ -85,13 +85,16 @@ export function AppearanceSettings(){
 const slots=['set','clothing','headwear'] as const;
 type Slot=typeof slots[number];
 function Wardrobe({appearance,catalog,busy,onEdit,save}:{appearance:Appearance;catalog:ContentState;busy:boolean;onEdit:()=>void;save:(id:string)=>void}){
- const {t}=useI18n();
+ const {t,locale}=useI18n();
  const [trial,setTrial]=useState({revision:appearance.revision,key:appearance.key}),[ready,setReady]=useState('');
  const draft=trial.revision===appearance.revision?trial.key:appearance.key;
  const setDraft=(key:string)=>{onEdit();setTrial({revision:appearance.revision,key});};
  const [category,setSlot]=useState<Slot>('set');
- const slot=wardrobe.has(draft)?category:'set';
- const look=wardrobe.get(draft),changed=draft!==appearance.key;
+ const [body,head]=draft.split('+');
+ const look=wardrobe.get(draft)??(head?{body,head}:undefined),changed=draft!==appearance.key;
+ const slot=look?category:'set';
+ const clothing=catalog.characters.find(c=>c.id===look?.body);
+ const headwear=catalog.characters.find(c=>c.id===look?.head);
  const selected=slot==='set'?draft:slot==='clothing'?look?.body:look?.head;
  const model=look?'':catalog.characters.find(c=>c.id===draft)?.model??(draft===appearance.key?appearance.model:'');
  const row=useRef<HTMLDivElement>(null);
@@ -103,18 +106,13 @@ function Wardrobe({appearance,catalog,busy,onEdit,save}:{appearance:Appearance;c
   setDraft(!look||slot==='set'?id:slot==='clothing'?lookKey(id,look.head):lookKey(look.body,id));
  };
  const outfitName=(id:string,name:string)=>{
-  switch(id){
-   case defaultCharacterKey:return t('settings.caelisSage');
-   case starWitchKey:return t('settings.caelisStarWitch');
-   case berryWinterKey:return t('settings.caelisBerryWinter');
-   case sakuraTeaKey:return t('settings.caelisSakuraTea');
-   case 'builtin:whale-girl/maid':return t('settings.whaleGirl');
-   default:return name;
-  }
+  const label=sets[id]?.label;
+  if(label)return formatMessage(locale,label);
+  return id==='builtin:whale-girl/maid'?t('settings.whaleGirl'):name;
  };
  return <>
   <Suspense fallback={<div className="character-preview"/>}>
-   <CharacterPreview appearance={{...appearance,key:draft,model}} onReady={setReady}/>
+   <CharacterPreview appearance={{...appearance,key:draft,model,clothing,headwear}} onReady={setReady}/>
   </Suspense>
   <div className="wardrobe-slots" role="group" aria-label={t('settings.characterAndCostume')}>
    {slots.map(id=><button key={id} disabled={busy||(!look&&id!=='set')} aria-pressed={id===slot} onClick={()=>setSlot(id)}>
@@ -122,7 +120,7 @@ function Wardrobe({appearance,catalog,busy,onEdit,save}:{appearance:Appearance;c
    </button>)}
   </div>
   <div ref={row} className="wardrobe-items" key={slot}>
-   {catalog.characters.filter(c=>slot==='set'||outfits.includes(c.id)).map(c=>{
+   {catalog.characters.filter(c=>slot==='set'?(!c.slot||c.slot==='set'):outfits.includes(c.id)||c.slot===slot).map(c=>{
     const title=outfitName(c.id,c.name)+(c.pack?' — '+c.group:'');
     const poster=characterSource(c.id,'').poster;
     const src=c.poster??poster?.replace('poster.png',slot+'.png');
@@ -132,7 +130,7 @@ function Wardrobe({appearance,catalog,busy,onEdit,save}:{appearance:Appearance;c
    })}
   </div>
   <div className="wardrobe-actions">
-   <button disabled={busy||!changed} onClick={()=>{setDraft(appearance.key);if(!wardrobe.has(appearance.key))setSlot('set');}}>{t('common.cancel')}</button>
+   <button disabled={busy||!changed} onClick={()=>{setDraft(appearance.key);if(!wardrobe.has(appearance.key)&&!appearance.key.includes("+"))setSlot('set');}}>{t('common.cancel')}</button>
    <button className="primary" disabled={busy||!changed||ready!==draft} onClick={()=>save(draft)}>{t('settings.applyOutfit')}</button>
   </div>
  </>;

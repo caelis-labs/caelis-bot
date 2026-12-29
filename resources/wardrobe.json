@@ -1,0 +1,155 @@
+{
+  "schema": 1,
+  "sets": {
+    "builtin:caelis": {
+      "label": "settings.caelisSage",
+      "frame": [
+        0,
+        1.445,
+        0.665
+      ],
+      "clothing": {
+        "schema": 1,
+        "id": "caelis.sage-dress-clothing",
+        "version": "0.9.0",
+        "name": "caelis.sage-dress-clothing",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "clothing",
+        "base": "caelis-v1",
+        "anchor": "root",
+        "model": "/models/sage-dress-clothing.glb"
+      },
+      "headwear": {
+        "schema": 1,
+        "id": "caelis.sage-dress-headwear",
+        "version": "0.9.0",
+        "name": "caelis.sage-dress-headwear",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "headwear",
+        "base": "caelis-v1",
+        "anchor": "root",
+        "model": "/models/sage-dress-headwear.glb"
+      }
+    },
+    "builtin:caelis/star-witch": {
+      "label": "settings.caelisStarWitch",
+      "frame": [
+        0.062,
+        1.585,
+        0.75
+      ],
+      "clothing": {
+        "schema": 1,
+        "id": "caelis.star-witch-clothing",
+        "version": "0.9.0",
+        "name": "caelis.star-witch-clothing",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "clothing",
+        "base": "caelis-v1",
+        "anchor": "root",
+        "model": "/models/star-witch-clothing.glb"
+      },
+      "headwear": {
+        "schema": 1,
+        "id": "caelis.star-witch-headwear",
+        "version": "0.9.0",
+        "name": "caelis.star-witch-headwear",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "headwear",
+        "base": "caelis-v1",
+        "anchor": "root",
+        "model": "/models/star-witch-headwear.glb"
+      }
+    },
+    "builtin:caelis/berry-winter": {
+      "label": "settings.caelisBerryWinter",
+      "frame": [
+        0.036,
+        1.543,
+        0.657
+      ],
+      "clothing": {
+        "schema": 1,
+        "id": "caelis.berry-winter-clothing",
+        "version": "0.9.0",
+        "name": "caelis.berry-winter-clothing",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "clothing",
+        "base": "caelis-v1",
+        "anchor": "root",
+        "model": "/models/berry-winter-clothing.glb"
+      },
+      "headwear": {
+        "schema": 1,
+        "id": "caelis.berry-winter-headwear",
+        "version": "0.9.0",
+        "name": "caelis.berry-winter-headwear",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "headwear",
+        "base": "caelis-v1",
+        "anchor": "root",
+        "model": "/models/berry-winter-headwear.glb"
+      }
+    },
+    "builtin:caelis/sakura-tea": {
+      "label": "settings.caelisSakuraTea",
+      "frame": [
+        0.009,
+        1.492,
+        0.644
+      ],
+      "clothing": {
+        "schema": 1,
+        "id": "caelis.sakura-tea-clothing",
+        "version": "0.9.0",
+        "name": "caelis.sakura-tea-clothing",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "clothing",
+        "base": "caelis-v1",
+        "anchor": "root",
+        "model": "/models/sakura-tea-clothing.glb"
+      },
+      "headwear": {
+        "schema": 1,
+        "id": "caelis.sakura-tea-headwear",
+        "version": "0.9.0",
+        "name": "caelis.sakura-tea-headwear",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "headwear",
+        "base": "caelis-v1",
+        "anchor": "root",
+        "model": "/models/sakura-tea-headwear.glb"
+      }
+    }
+  },
+  "rig": "8f0b35717beb98460c62721dfbbbf5ac7950671f71713bb1845bca0d2033cb52",
+  "base": {
+    "schema": 1,
+    "id": "caelis.base",
+    "version": "0.9.0",
+    "name": "caelis.base",
+    "license": "LicenseRef-MITNC-1.0",
+    "author": "Caelis Bot contributors",
+    "type": "base",
+    "slot": "base",
+    "base": "caelis-v1",
+    "anchor": "root",
+    "model": "/models/caelis-v1.glb"
+  }
+}

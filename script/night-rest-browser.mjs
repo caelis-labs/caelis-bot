@@ -6,7 +6,7 @@ const {chromium,webkit}=await import(process.env.PLAYWRIGHT_MODULE||'playwright'
 const [mode,dest,engine='chrome',variant='star-witch']=process.argv.slice(2);
 const titles={'star-witch':'星空小魔女','berry-winter':'莓果冬日','sakura-tea':'樱粉茶会'};
 assert.ok(Object.hasOwn(titles,variant));
-const modelFile='caelis-'+variant+'-v2.glb',title=titles[variant];
+const modelFile=variant+'-clothing.glb',title=titles[variant];
 const measured=mode==='idle'||mode==='realtime'||mode==='realtime-quiet';
 const deterministic=['clock','settings','rest','quiet','stale','cold','corrupt','failure','cycles','masks','masks-quiet'];
 const travel=mode==='travel'&&engine==='chrome';
@@ -112,7 +112,7 @@ await page.route('**/*',async route=>{
  if(path==='/script.js')return route.fulfill({body:script,contentType:'application/javascript; charset=utf-8'});
  if(path==='/styles.css')return route.fulfill({body:css,contentType:'text/css'});
  if(!/^\/(?:models|portraits|icons)\/[a-z0-9._/-]+$/.test(path)||path.includes('..'))return route.abort();
- const body=readFileSync('frontend/public'+path);
+ const body=readFileSync('frontend/dist'+path);
  if(path.endsWith(modelFile)){
   if(delay)await hold.promise;
   if(fail)return route.fulfill({status:503,body:'fixture'});

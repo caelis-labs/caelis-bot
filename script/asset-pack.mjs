@@ -100,7 +100,12 @@ export function validateManifest(m){
   assert.ok(c.variants.length>0);const variants=new Set();
   for(const v of c.variants){
    const basic=m.contractVersion>=4&&v.capabilities?.[0]==='basic-3d-v1';
-   exactKeys(v,['id','model','capabilities',...(m.contractVersion>=5?['presentation']:[]),...(basic?['avatar','notice','version']:[]),...(m.contractVersion>=3&&v.portrait?['portrait']:[])]);assert.ok(id(v.id)&&!variants.has(v.id));variants.add(v.id);model(v.model);
+   if('wardrobe' in v){
+    exactKeys(v.wardrobe,['label','frame']);
+    const {label,frame}=v.wardrobe;
+    assert.ok(!basic&&/^settings\.[a-zA-Z]+$/.test(label)&&Array.isArray(frame)&&frame.length===3&&frame.every(Number.isFinite)&&frame[2]>0,'invalid wardrobe presentation');
+   }
+   exactKeys(v,['id','model','capabilities',...('wardrobe' in v?['wardrobe']:[]),...(m.contractVersion>=5?['presentation']:[]),...(basic?['avatar','notice','version']:[]),...(m.contractVersion>=3&&v.portrait?['portrait']:[])]);assert.ok(id(v.id)&&!variants.has(v.id));variants.add(v.id);model(v.model);
    if(basic){
     assert.deepEqual(v.capabilities,['basic-3d-v1']);
     assert.ok(!v.portrait&&!(c.id===m.defaultCharacter&&v.id===m.defaultVariant),'default character requires the full presentation contract');
@@ -141,7 +146,7 @@ export function validateManifest(m){
 }
 export function readManifest(root='.'){return validateManifest(JSON.parse(readFileSync(file(root,manifestPath),'utf8')));}
 // The same encoder drives verification, Vite emission and reused headless builds.
-// Charge the entire CW01 record stream (including its index), never an estimate.
+// Charge each emitted GLB, including its binding data.
 export function distribution(root='.',options={}){
  return distribute(root,readManifest(root),options);
 }
@@ -171,7 +176,10 @@ async function distribute(root,m,{output,reuse=false},validate){
   if(costumes.has(f.path))inputs.set(f.path,bytes);
   else emit(f.path,bytes);
  }
- buildWardrobe(inputs,emit);
+ const catalog=buildWardrobe(inputs,emit,m);
+ if(resolve(root)===resolve('.')&&output){
+  assert.deepEqual(catalog,JSON.parse(readFileSync('resources/wardrobe.json','utf8')),'Regenerate with node script/asset-pack.mjs catalog');
+ }
  if(output){
   // Reject stale whole models, old atlases and unlisted storage on reuse.
   for(const dir of ['models','portraits']){
@@ -293,7 +301,12 @@ export async function importPack(source,destination='.'){
 }
 if(process.argv[1]&&import.meta.url===pathToFileURL(resolve(process.argv[1])).href){
  const [command='verify',source='.',destination='.']=process.argv.slice(2);
- if(command==='verify-dist'){
+ if(command==='catalog'){
+  const m=readManifest('.');
+  const {costumePaths,buildWardrobe}=await import('../frontend/wardrobe.ts');
+  const inputs=new Map(m.files.filter(f=>costumePaths(m).has(f.path)).map(f=>[f.path,verifiedBytes('.',f)]));
+  writeFileSync('resources/wardrobe.json',JSON.stringify(buildWardrobe(inputs,()=>{},m),null,2)+'\n');
+ }else if(command==='verify-dist'){
   console.log(await distribution('.',{output:'frontend/dist',reuse:true}));
  }else{
   assert.ok(['verify','import'].includes(command),'usage: node script/asset-pack.mjs verify [root] | import <release-directory> [destination] | verify-dist');

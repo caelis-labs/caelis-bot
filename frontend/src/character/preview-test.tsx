@@ -6,7 +6,7 @@ import {createRoot} from 'react-dom/client';
 import {flushSync} from 'react-dom';
 import {CharacterPreview} from '../CharacterPreview';
 import type {Appearance} from '../appearance';
-import {defaultCharacterKey,fallbackCharacter,starWitchKey,berryWinterKey,sakuraTeaKey} from './assets';
+import {defaultCharacterKey,fallbackCharacter,outfits} from './assets';
 import '../theme/caelis.css';
 import '../styles/base.css';
 import '../styles/settings-shell.css';
@@ -21,9 +21,7 @@ HTMLCanvasElement.prototype.getContext=function(this:HTMLCanvasElement,id:string
 } as typeof getContext;
 const previews=[
  {name:'Caelis',key:defaultCharacterKey,model:''},
- {name:'Star Witch',key:starWitchKey,model:''},
- {name:'Berry Winter',key:berryWinterKey,model:''},
- {name:'Sakura Tea',key:sakuraTeaKey,model:''},
+ ...outfits.filter(key=>key!==defaultCharacterKey).map(key=>({name:key,key,model:''})),
  {name:'Stick',key:'fixture:stick',model:fallbackCharacter.url},
  {name:'Whale Girl',key:'builtin:whale-girl/maid',model:''},
 ];

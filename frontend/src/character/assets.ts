@@ -1,14 +1,12 @@
+import catalog from '../../../resources/wardrobe.json';
 import pack from '../../../resources/character-pack.json';
 import type { ClipMapping } from './animation';
 
 export type PointerBinding={head:string;chest:string;eyes?:string;tail?:[string,string,string];hair?:string[];origin?:[number,number];inertia?:number};
 export type Presentation = ClipMapping & {turn?:number;pointer?:PointerBinding};
-export type CharacterSource = {url:string;presentation:Presentation;bundled:boolean;poster?:string;headURL?:string};
+export type CharacterSource = {url:string;presentation:Presentation;bundled:boolean;poster?:string;headURL?:string;clothingURL?:string;rigid?:boolean};
 const publicURL = (path:string) => '/' + path.replace(/^frontend\/public\//, '');
 export const defaultCharacterKey = `builtin:${pack.defaultCharacter}`;
-export const starWitchKey = 'builtin:caelis/star-witch';
-export const berryWinterKey = 'builtin:caelis/berry-winter';
-export const sakuraTeaKey = 'builtin:caelis/sakura-tea';
 export const fallbackCharacter:CharacterSource = {
  url:publicURL(pack.fallbackModel),presentation:{idle:[]},bundled:true,
 };
@@ -29,7 +27,8 @@ const bundled = new Map<string,CharacterSource>(pack.characters.flatMap(characte
  }];
 })));
 // Mixed looks are catalog aliases. Never infer resources from an arbitrary key.
-export const outfits=[defaultCharacterKey,starWitchKey,berryWinterKey,sakuraTeaKey];
+export const sets:Record<string,{label?:string;frame?:number[];clothing:{model:string};headwear:{model:string}}>=catalog.sets;
+export const outfits=Object.keys(sets);
 export const lookKey=(body:string,head:string)=>body===head?body:body+'+'+head;
 export const wardrobe=new Map<string,{body:string;head:string}>();
 for(const body of outfits)for(const head of outfits){
@@ -37,19 +36,25 @@ for(const body of outfits)for(const head of outfits){
  if(!clothing||!accessories)continue;
  const key=lookKey(body,head);
  wardrobe.set(key,{body,head});
- if(body!==head){
-  const donor=accessories.poster?.split('/').at(-2);
-  const poster=clothing.poster?.replace('poster.png','with-'+donor+'.png');
-  bundled.set(key,{...clothing,headURL:accessories.url,poster});
- }
+ const donor=accessories.poster?.split('/').at(-2);
+ const poster=body===head?clothing.poster:clothing.poster?.replace('poster.png','with-'+donor+'.png');
+ bundled.set(key,{...clothing,headURL:sets[head].headwear.model,clothingURL:sets[body].clothing.model,poster});
 }
 export const isCostume=(key:string)=>
- wardrobe.has(key)&&bundled.get(key)?.presentation.rig==='desktop-pet-v1';
+ wardrobe.has(key)||key.includes('+');
+export const baseModel=catalog.base.model;
 export const characterAssets = {
  paperPlane:publicURL(pack.props.paperPlane), avatar:publicURL(pack.branding.avatar),
 };
 
 /** The native catalog controls selection. The shipped configuration also serves developer previews. */
-export function characterSource(key:string,model:string):CharacterSource {
+type Parts={clothing?:{id:string;model?:string};headwear?:{id:string;model?:string;type?:string}};
+export function characterSource(key:string,model:string,parts?:Parts):CharacterSource {
+ if(!bundled.has(key)&&parts?.clothing?.id&&parts.headwear?.id){
+  const body=bundled.get(parts.clothing.id),head=bundled.get(parts.headwear.id);
+  const clothingURL=body?.clothingURL||parts.clothing.model,headURL=head?.headURL||parts.headwear.model;
+  if(!clothingURL||!headURL)throw Error('Unresolved wearable');
+  return {...bundled.get(defaultCharacterKey)!,poster:undefined,clothingURL,headURL,rigid:parts.headwear.type==='rigid'};
+ }
  return bundled.get(key)??{url:model,presentation:legacyClips,bundled:false};
 }

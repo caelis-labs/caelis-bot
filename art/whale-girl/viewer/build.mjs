@@ -5,26 +5,13 @@ import { gzipSync } from 'node:zlib';
 import { build } from 'vite';
 import { readManifest } from '../../../script/asset-pack.mjs';
 
-// With one argument use the embedded edition. The two-argument form opens a
-// previously exported Whale Girl package without changing its displayed version.
-const [source, output] = process.argv.slice(2);
-const destination = output || source;
-if (!destination) throw new Error('Expected [Whale Girl .caelispack] output.html');
+const [destination] = process.argv.slice(2);
+if (!destination || process.argv.length!==3) throw new Error('Expected output.html');
 const local = file => new URL(file,import.meta.url);
-let version, model;
-if (output) {
-  const {unzipSync, strFromU8} = await import('three/addons/libs/fflate.module.js');
-  const files = unzipSync(await readFile(source));
-  const pack = JSON.parse(strFromU8(files['manifest.json']));
-  if (pack.id !== 'caelis.whale-girl') throw new Error('Expected the Whale Girl character pack');
-  version = pack.version;
-  model = files[pack.characters[0].variants[0].model];
-} else {
-  const pack = readManifest(fileURLToPath(local('../../../')));
-  const variant = pack.characters.find(c => c.id === 'whale-girl').variants.find(v => v.id === 'maid');
-  version = variant.version;
-  model = await readFile(local('../../../'+variant.model));
-}
+const pack = readManifest(fileURLToPath(local('../../../')));
+const variant = pack.characters.find(c => c.id === 'whale-girl').variants.find(v => v.id === 'maid');
+const version = variant.version;
+const model = await readFile(local('../../../'+variant.model));
 const artifact = await build({
   configFile: false, publicDir: false,
   build: { write:false, minify:true, lib:{entry:fileURLToPath(local('viewer.js')),name:'WhaleGirlViewer',formats:['iife']} },

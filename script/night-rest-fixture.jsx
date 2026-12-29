@@ -8,10 +8,11 @@ import {CharacterMotion} from '../frontend/src/character/character-motion';
 import {AppearanceSettings} from '../frontend/src/AppearanceSettings';
 import {I18nProvider} from '../frontend/src/i18n';
 import {BotAvatar} from '../frontend/src/BotAvatar';
-import {defaultCharacterKey,starWitchKey,berryWinterKey,sakuraTeaKey,characterSource,isCostume} from '../frontend/src/character/assets';
+import {defaultCharacterKey,characterSource,isCostume} from '../frontend/src/character/assets';
 import {observeAppearance} from '../frontend/src/appearance';
 import '../frontend/src/application.css';
 
+const starWitchKey=defaultCharacterKey+"/star-witch",berryWinterKey=defaultCharacterKey+"/berry-winter",sakuraTeaKey=defaultCharacterKey+"/sakura-tea";
 const config=new URL(location.href).searchParams;
 const raw=key=>({key,model:key!==defaultCharacterKey&&isCostume(key)?characterSource(key,'').url:'',selection:{character:key,avatar:'follow'},avatar:'',revision:1});
 let choice=raw(config.get('key')||defaultCharacterKey);
@@ -104,7 +105,7 @@ if(config.has('settings')){
  const load=GLTFLoader.prototype.loadAsync;
  GLTFLoader.prototype.loadAsync=async function(url,...args){
   try{return await load.call(this,url,...args);}
-  finally{if([starWitchKey,berryWinterKey,sakuraTeaKey].some(key=>url.endsWith(characterSource(key,'').url)))info.settled++;}
+  finally{if([starWitchKey,berryWinterKey,sakuraTeaKey].some(key=>url.endsWith(characterSource(key,'').clothingURL)))info.settled++;}
  };
  const oldUpdate=CharacterMotion.prototype.update;
  for(const method of ['attach','changeOutfit']){

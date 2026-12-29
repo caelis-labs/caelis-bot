@@ -55,11 +55,15 @@ type glbAccessor struct {
 	Sparse        json.RawMessage
 }
 type glbDocument struct {
-	Asset       struct{ Version string }
+	Asset  struct{ Version string }
+	Extras struct {
+		Caelis json.RawMessage `json:"caelis"`
+	}
 	Buffers     []struct{ ByteLength int }
 	BufferViews []glbView
 	Accessors   []glbAccessor
 	Nodes       []struct {
+		Name     string
 		Children []int
 		Mesh     *int
 		Skin     *int

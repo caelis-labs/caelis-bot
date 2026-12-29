@@ -23,7 +23,7 @@ const server=createServer((req,res)=>{
  if(asset)return send('text/javascript',asset.source??asset.code);
  if(/^\/(models|portraits)\/[a-z0-9/-]+\.(glb|png)$/.test(path)){
   if(path.endsWith('glb'))console.log('model',path);
-  return send(path.endsWith('glb')?'model/gltf-binary':'image/'+path.split('.').pop(),readFileSync('frontend/public'+path));
+  return send(path.endsWith('glb')?'model/gltf-binary':'image/'+path.split('.').pop(),readFileSync('frontend/dist'+path));
  }
  res.writeHead(404);res.end();
 });

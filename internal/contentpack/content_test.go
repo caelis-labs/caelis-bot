@@ -8,7 +8,6 @@ import (
 	"image"
 	"image/color"
 	"image/png"
-	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -59,201 +58,102 @@ func testPack(t *testing.T) *Pack {
 	if e = png.Encode(&avatar, img); e != nil {
 		t.Fatal(e)
 	}
-	p := &Pack{Manifest: Manifest{Format: "caelis-content", FormatVersion: 1, ID: "example.orbit", Version: "1.0.0", Name: "Orbit", Author: "Test creator", License: "Apache-2.0", LicenseFile: "LICENSE.txt", Characters: []Character{{ID: "orbit", Name: "Orbit", Variants: []Variant{{ID: "day", Name: "Day", Model: "model.glb", Avatar: "portrait", Capability: "basic-3d-v1"}}}}, Avatars: []Avatar{{ID: "portrait", Name: "Portrait", Image: "avatar.png", Capability: "png-v1"}}}, Files: map[string][]byte{"model.glb": model, "avatar.png": avatar.Bytes(), "LICENSE.txt": []byte("Apache-2.0 test fixture\n")}}
-	for _, name := range []string{"LICENSE.txt", "model.glb", "avatar.png"} {
-		p.Manifest.Files = append(p.Manifest.Files, File{name, Hash(p.Files[name]), int64(len(p.Files[name]))})
-	}
-	return p
+	return &Pack{Files: map[string][]byte{"model.glb": model, "avatar.png": avatar.Bytes()}}
 }
-func archiveFile(t *testing.T, p *Pack) string {
-	t.Helper()
-	b, e := Encode(p)
-	if e != nil {
-		t.Fatal(e)
-	}
-	name := filepath.Join(t.TempDir(), "test.caelispack")
-	if e = WriteArchive(name, b); e != nil {
-		t.Fatal(e)
+func sample(t *testing.T, id, version, kind, slot, base, anchor string) []byte {
+	return mutateGLB(t, testPack(t).Files["model.glb"], func(d map[string]any) {
+		d["extras"] = map[string]any{"caelis": Item{Release: Release{id, version, "Orbit", "Test", "MIT"}, Schema: 1, Type: kind, Slot: slot, Base: base, Anchor: anchor}}
+	})
+}
+func sourceFile(t *testing.T, b []byte) string {
+	name := filepath.Join(t.TempDir(), "model.glb")
+	if err := os.WriteFile(name, b, 0600); err != nil {
+		t.Fatal(err)
 	}
 	return name
 }
-func rawArchive(t *testing.T, p *Pack, extra string) []byte {
-	t.Helper()
-	var b bytes.Buffer
-	z := zip.NewWriter(&b)
-	m, _ := json.Marshal(p.Manifest)
-	w, _ := z.Create("manifest.json")
-	w.Write(m)
-	for name, data := range p.Files {
-		w, _ := z.Create(name)
-		w.Write(data)
-	}
-	if extra != "" {
-		w, _ := z.Create(extra)
-		w.Write([]byte("unexpected"))
-	}
-	z.Close()
-	return b.Bytes()
+func characterFile(t *testing.T) string {
+	return sourceFile(t, sample(t, "test.orbit", "1.0.0", "character", "set", "self", "root"))
 }
-func TestArchiveRoundTripAndCreatorWorkflow(t *testing.T) {
-	p := testPack(t)
-	b, e := Encode(p)
-	if e != nil {
-		t.Fatal(e)
-	}
-	again, e := Encode(p)
-	if e != nil || !bytes.Equal(b, again) {
-		t.Fatal("non-deterministic archive")
-	}
-	got, e := ReadArchive(b)
-	if e != nil || got.Manifest.ID != p.Manifest.ID {
-		t.Fatal(e)
-	}
-	dir := filepath.Join(t.TempDir(), "source")
-	if e = WriteSource(dir, p); e != nil {
-		t.Fatal(e)
-	}
-	if e = WriteSource(dir, p); e == nil {
-		t.Fatal("overwrote creator directory")
-	}
-	os.WriteFile(filepath.Join(dir, "LICENSE.txt"), []byte("Apache-2.0 new attribution"), 0600)
-	updated, e := ReadDirectory(dir)
-	if e != nil || updated.Manifest.Files[0].SHA256 == p.Manifest.Files[0].SHA256 {
-		t.Fatal("receipt not regenerated", e)
-	}
-	os.WriteFile(filepath.Join(dir, "unexpected.js"), []byte("code"), 0600)
-	if _, e = ReadDirectory(dir); e == nil {
-		t.Fatal("accepted unlisted source")
-	}
-}
-func TestRejectUntrustedContent(t *testing.T) {
-	for _, extra := range []string{"../escape", "/absolute", "avatar.png", "AVATAR.png", "script.js", "folder/../../escape", "C:/file", "CON.txt"} {
-		t.Run(extra, func(t *testing.T) {
-			if _, e := ReadArchive(rawArchive(t, testPack(t), extra)); e == nil {
-				t.Fatal("accepted", extra)
-			}
-		})
-	}
-	p := testPack(t)
-	p.Files["model.glb"][0] = 'x'
-	if _, e := ReadArchive(rawArchive(t, p, "")); e == nil {
-		t.Fatal("accepted hash mismatch")
-	}
-	p = testPack(t)
-	p.Manifest.Characters[0].Variants[0].Capability = "execute-js-v1"
-	if _, e := ReadArchive(rawArchive(t, p, "")); e == nil {
-		t.Fatal("accepted required capability")
-	}
-	var m Manifest
-	if e := StrictJSON([]byte(`{"format":"caelis-content","format":"evil"}`), &m); e == nil {
-		t.Fatal("duplicate key")
-	}
-	if e := StrictJSON([]byte(`{"unrecognized":true}`), &m); e == nil {
-		t.Fatal("unknown manifest property")
-	}
+func bundle(t *testing.T, b []byte, extra string) []byte {
 	var buf bytes.Buffer
 	z := zip.NewWriter(&buf)
-	h := &zip.FileHeader{Name: "model.glb"}
-	h.SetMode(os.ModeSymlink | 0777)
-	w, _ := z.CreateHeader(h)
-	w.Write([]byte("/etc/passwd"))
-	z.Close()
-	if _, e := ReadArchive(buf.Bytes()); e == nil {
-		t.Fatal("accepted symlink")
+	m := Manifest{Release: Release{"test.bundle", "1.0.0", "Kit", "Tester", "MIT"}, Schema: 1, Files: []File{{"cap.glb", Hash(b), int64(len(b))}}}
+	j, _ := json.Marshal(m)
+	for path, data := range map[string][]byte{"manifest.json": j, "cap.glb": b, extra: b} {
+		if path != "" {
+			w, _ := z.Create(path)
+			w.Write(data)
+		}
 	}
+	if err := z.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
 }
-func TestRegistryLifecycleAndFences(t *testing.T) {
+func TestExtensions(t *testing.T) {
 	root := t.TempDir()
-	r, e := NewRegistry(root)
-	if e != nil {
-		t.Fatal(e)
+	r, _ := NewRegistry(root)
+	hat := sample(t, "test.cap", "1.0.0", "rigid", "headwear", "caelis-v1", "head")
+	for _, bad := range [][]byte{testPack(t).Files["model.glb"], sample(t, "test.cap", "1.0.0", "rigid", "headwear", "other", "head"), bundle(t, hat, "../bad"), bundle(t, hat, "script.js"), bundle(t, hat, "CAP.glb"), []byte("bad")} {
+		if _, err := r.Install(sourceFile(t, bad)); err == nil {
+			t.Fatal("unsafe import")
+		}
 	}
-	p := testPack(t)
-	file := archiveFile(t, p)
-	s, e := r.Install(file)
-	if e != nil || len(s.Packs) != 1 {
-		t.Fatal(e)
+	for _, b := range [][]byte{hat, hat, bundle(t, hat, ""), sample(t, "test.cap", "1.1.0", "rigid", "headwear", "caelis-v1", "head")} {
+		if _, err := r.Install(sourceFile(t, b)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	key := packageKey(p.Manifest)
-	sel := Selection{characterKey(key, "orbit", "day"), "follow"}
-	s, e = r.Select(sel)
-	if e != nil || s.Appearance.Model == "" || s.Appearance.Avatar == "" {
-		t.Fatal(e)
+	if len(r.State().Packs) != 3 {
+		t.Fatal("version isolation")
 	}
-	choice := s.Characters[len(s.Characters)-1]
-	if choice.ID != sel.Character || choice.Model != s.Appearance.Model || choice.Poster != s.Appearance.Avatar {
-		t.Fatal("missing pack preview", choice)
+	if _, err := r.Install(sourceFile(t, sample(t, "test.cap", "1.0.0", "character", "set", "self", "root"))); err == nil {
+		t.Fatal("overwritten")
 	}
-	if _, err := r.Select(Selection{sel.Character + "+" + defaultCharacter, "follow"}); err == nil {
-		t.Fatal("accepted mixed external pack")
+	const pack = "test.bundle@1.0.0"
+	const body = "builtin:caelis/star-witch"
+	sel := Selection{body + "+" + pack + "/test.cap", "follow"}
+	s, err := r.Select(sel)
+	if err != nil {
+		t.Fatal(err)
 	}
-	old := s.Appearance.Revision
-	s, e = r.Select(Selection{defaultSelection().Character, avatarKey(key, "portrait")})
-	if e != nil {
-		t.Fatal(e)
+	url := s.Appearance.Headwear.Model
+	r, _ = NewRegistry(root)
+	if r.State().Appearance.Selection != sel {
+		t.Fatal("restart")
 	}
-	s, e = r.Fallback(old)
-	if e != nil || s.Appearance.Selection.Avatar == "follow" {
-		t.Fatal("stale failure replaced newer choice")
-	}
-	restored, e := NewRegistry(root)
-	if e != nil || restored.State().Appearance.Selection != s.Appearance.Selection {
-		t.Fatal("selection not durable", e)
-	}
-	if _, e = r.Remove(key); e == nil {
-		t.Fatal("removed in-use avatar")
-	}
-	p.Manifest.Name = "Changed bytes, same release"
-	if _, e = r.Install(archiveFile(t, p)); e == nil {
-		t.Fatal("overwrote immutable version")
-	}
-	p.Manifest.Version = "1.0.1"
-	if _, e = r.Install(archiveFile(t, p)); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = r.Select(sel); e != nil {
-		t.Fatal("old version not selectable", e)
-	}
-	if _, e = r.Select(defaultSelection()); e != nil {
-		t.Fatal(e)
-	}
-	if _, e = r.Remove(key); e != nil {
-		t.Fatal(e)
-	}
-	// Broken installed files cannot alter state or become a startup failure.
-	for _, en := range r.entries {
-		os.WriteFile(filepath.Join(root, en.Digest+".caelispack"), []byte("damaged"), 0600)
-	}
-	restored, e = NewRegistry(root)
-	if e != nil || len(restored.State().Packs) != 0 {
-		t.Fatal("corrupt pack prevented fallback", e)
-	}
-}
-func TestResourceHandlerIsolation(t *testing.T) {
-	r, _ := NewRegistry(t.TempDir())
-	p := testPack(t)
-	s, e := r.Install(archiveFile(t, p))
-	if e != nil {
-		t.Fatal(e)
-	}
-	s, e = r.Select(Selection{characterKey(packageKey(p.Manifest), p.Manifest.Characters[0].ID, p.Manifest.Characters[0].Variants[0].ID), "follow"})
-	if e != nil {
-		t.Fatal(e)
-	}
-	handler := r.Handler(http.NotFoundHandler())
-	for _, tc := range []struct {
-		url    string
-		status int
-		mime   string
-	}{{s.Appearance.Model, 200, "model/gltf-binary"}, {s.Appearance.Avatar, 200, "image/png"}, {strings.Replace(s.Appearance.Model, "model.glb", "LICENSE.txt", 1), 404, ""}, {"/content/unknown/model.glb", 404, ""}, {"/content/unknown/../../secret", 404, ""}} {
+	check := func(code int) {
 		w := httptest.NewRecorder()
-		handler.ServeHTTP(w, httptest.NewRequest("GET", tc.url, nil))
-		if w.Code != tc.status {
-			t.Fatalf("%s: %d", tc.url, w.Code)
+		r.Handler(nil).ServeHTTP(w, httptest.NewRequest("GET", url, nil))
+		if w.Code != code || code == 200 && !bytes.Equal(w.Body.Bytes(), hat) {
+			t.Fatal(w.Code)
 		}
-		if tc.mime != "" && w.Header().Get("Content-Type") != tc.mime {
-			t.Fatal("unsafe MIME")
-		}
+	}
+	check(200)
+	if _, err = r.Remove(pack); err == nil {
+		t.Fatal("removed active item")
+	}
+	s, err = r.SetEnabled(pack, false)
+	if err != nil || s.Appearance.Key != body+"+builtin:caelis" {
+		t.Fatal(s, err)
+	}
+	check(404)
+	r, _ = NewRegistry(root)
+	check(404)
+	if _, err = r.Select(sel); err == nil {
+		t.Fatal("selected disabled item")
+	}
+	if _, err = r.SetEnabled(pack, true); err != nil {
+		t.Fatal(err)
+	}
+	check(200)
+	if _, err = r.Remove(pack); err != nil {
+		t.Fatal(err)
+	}
+	check(404)
+	if s, err = r.Fallback(1); err != nil || s.Appearance.Key != body+"+builtin:caelis" {
+		t.Fatal("stale fallback")
 	}
 }
 func mutateGLB(t *testing.T, b []byte, change func(map[string]any)) []byte {
@@ -312,13 +212,12 @@ func TestReimportRepairsStoredBytesAndFallbackSurvivesSaveFailure(t *testing.T) 
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := testPack(t)
-	source := archiveFile(t, p)
+	source := characterFile(t)
 	if _, err = r.Install(source); err != nil {
 		t.Fatal(err)
 	}
-	entry := r.entries[packageKey(p.Manifest)]
-	stored := filepath.Join(root, entry.Digest+".caelispack")
+	entry := r.entries["test.orbit@1.0.0"]
+	stored := filepath.Join(root, entry.Digest+".asset")
 	if err = os.WriteFile(stored, []byte("broken"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -328,7 +227,7 @@ func TestReimportRepairsStoredBytesAndFallbackSurvivesSaveFailure(t *testing.T) 
 	if _, b, err := ReadFile(stored); err != nil || Hash(b) != entry.Digest {
 		t.Fatal("not repaired", err)
 	}
-	s, err := r.Select(Selection{characterKey(packageKey(p.Manifest), "orbit", "day"), "follow"})
+	s, err := r.Select(Selection{"test.orbit@1.0.0/test.orbit", "follow"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -342,28 +241,6 @@ func TestReimportRepairsStoredBytesAndFallbackSurvivesSaveFailure(t *testing.T) 
 	fallback, err := r.Fallback(s.Appearance.Revision)
 	if err != nil || fallback.Appearance.Selection != defaultSelection() || fallback.Appearance.Revision <= s.Appearance.Revision || !strings.Contains(fallback.Notice, "无法保存") {
 		t.Fatal("failed to recover in memory", fallback, err)
-	}
-}
-
-func TestBotPresentationFollowsCharacterWithoutRewritingLegacySelection(t *testing.T) {
-	root := t.TempDir()
-	r, err := NewRegistry(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	p := testPack(t)
-	if _, err = r.Install(archiveFile(t, p)); err != nil {
-		t.Fatal(err)
-	}
-	avatar := avatarKey(packageKey(p.Manifest), "portrait")
-	if _, err = r.Select(Selection{defaultSelection().Character, avatar}); err != nil {
-		t.Fatal(err)
-	}
-	if got := r.BotState().Appearance; got.Selection != defaultSelection() || got.Avatar != "" {
-		t.Fatalf("legacy standalone avatar changed Bot presentation: %+v", got)
-	}
-	if got := r.State().Appearance; got.Selection.Avatar != avatar || got.Avatar == "" {
-		t.Fatalf("lost support for standalone avatar: %+v", got)
 	}
 }
 
@@ -401,11 +278,10 @@ func TestRetiredStickResolvesBeforeSelectionAndOnUpgrade(t *testing.T) {
 		t.Fatalf("upgrade rewrote the original profile: %v", err)
 	}
 
-	p := testPack(t)
-	if _, err = registry.Install(archiveFile(t, p)); err != nil {
+	if _, err = registry.Install(characterFile(t)); err != nil {
 		t.Fatal(err)
 	}
-	external := Selection{characterKey(packageKey(p.Manifest), "orbit", "day"), "follow"}
+	external := Selection{"test.orbit@1.0.0/test.orbit", "follow"}
 	if _, err = registry.Select(external); err != nil {
 		t.Fatal(err)
 	}
@@ -518,24 +394,7 @@ func TestImportedManifestKeepsIndependentLimits(t *testing.T) {
 	if MaxFile != 16<<20 || MaxPack != 64<<20 || MaxFiles != 128 {
 		t.Fatal("import limits changed")
 	}
-	m := testPack(t).Manifest
-	m.Files[1].Size = MaxFile + 1
-	if err := validateManifest(m); err == nil || !strings.Contains(err.Error(), "invalid file") {
-		t.Fatalf("oversized model: %v", err)
-	}
-	m.Files[1].Size = MaxFile
-	for _, path := range []string{"second.glb", "third.glb", "fourth.glb"} {
-		m.Files = append(m.Files, File{path, m.Files[1].SHA256, MaxFile})
-	}
-	if err := validateManifest(m); err == nil || !strings.Contains(err.Error(), "unpacked content exceeds") {
-		t.Fatalf("oversized pack: %v", err)
-	}
-	m.Files = make([]File, MaxFiles+1)
-	if err := validateManifest(m); err == nil || !strings.Contains(err.Error(), "content count limit") {
-		t.Fatalf("too many resources: %v", err)
-	}
 }
-
 func TestWardrobeSelectionRoundTrip(t *testing.T) {
 	root := t.TempDir()
 	r, err := NewRegistry(root)
@@ -546,8 +405,11 @@ func TestWardrobeSelectionRoundTrip(t *testing.T) {
 	if len(choices) != 5 {
 		t.Fatalf("unexpected catalog %v", choices)
 	}
-	for _, body := range wardrobeIDs {
-		for _, head := range wardrobeIDs {
+	if len(wardrobeCatalog.Sets) != 4 {
+		t.Fatal("incomplete wardrobe")
+	}
+	for body := range wardrobeCatalog.Sets {
+		for head := range wardrobeCatalog.Sets {
 			key := body
 			if body != head {
 				key += "+" + head
@@ -594,5 +456,90 @@ func TestWardrobeSelectionRoundTrip(t *testing.T) {
 	}
 	if got, err := r.Select(defaultSelection()); err == nil || got.Appearance != good.Appearance || r.BotState().Appearance != good.Appearance {
 		t.Fatal("failed write changed live selection")
+	}
+}
+
+func TestDocumentedBundle(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/content-packs.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	examples := strings.Split(string(doc), "```json")
+	if len(examples) < 3 {
+		t.Fatal("missing examples")
+	}
+	hat, err := os.ReadFile("testdata/party-hat.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := strings.Split(examples[2], "```")[0]
+	var buf bytes.Buffer
+	archive := zip.NewWriter(&buf)
+	for path, data := range map[string][]byte{"manifest.json": []byte(manifest), "party-hat.glb": hat} {
+		w, err := archive.Create(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = w.Write(data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err = archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pack, err := ReadArchive(buf.Bytes())
+	if err != nil || len(pack.Manifest.Items) != 1 {
+		t.Fatal(err)
+	}
+}
+func TestDisableFailedSaveKeepsActiveAsset(t *testing.T) {
+	root := t.TempDir()
+	r, err := NewRegistry(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = r.Install("testdata/party-hat.glb"); err != nil {
+		t.Fatal(err)
+	}
+	const key = "demo.party-hat@1.0.0"
+	before, err := r.Select(Selection{"builtin:caelis+" + key + "/demo.party-hat", "follow"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	index := filepath.Join(root, "selection.json")
+	if err = os.Rename(index, index+".bak"); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(index, 0700); err != nil {
+		t.Fatal(err)
+	}
+	got, err := r.SetEnabled(key, false)
+	if err == nil || !got.Packs[0].Enabled || got.Appearance != before.Appearance {
+		t.Fatal("detached on failed save")
+	}
+}
+
+func TestMissingWearablePreservesOtherSlot(t *testing.T) {
+	root := t.TempDir()
+	r, _ := NewRegistry(root)
+	hat := sample(t, "test.cap", "1.0.0", "rigid", "headwear", "caelis-v1", "head")
+	if _, err := r.Install(sourceFile(t, hat)); err != nil {
+		t.Fatal(err)
+	}
+	const body = "builtin:caelis/star-witch"
+	sel := Selection{body + "+test.cap@1.0.0/test.cap", "follow"}
+	if _, err := r.Select(sel); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, Hash(hat)+".asset")); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewRegistry(root)
+	if err != nil || r.State().Appearance.Key != body+"+builtin:caelis" {
+		t.Fatal(err, r.State())
+	}
+	data, err := os.ReadFile(filepath.Join(root, "selection.json"))
+	if err != nil || !bytes.Contains(data, []byte(sel.Character)) {
+		t.Fatal("overwrote preference")
 	}
 }

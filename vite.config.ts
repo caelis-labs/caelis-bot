@@ -10,7 +10,7 @@ export default defineConfig({
   root: 'frontend',
   plugins: [react(), {
     name: 'preview-character-resources',
-    configurePreviewServer(server) {
+    configureServer(server) {
       server.middlewares.use((req,res,next)=>{
         const data=previewCostume(req.url??'');
         if(!data)return next();
