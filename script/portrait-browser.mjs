@@ -21,7 +21,7 @@ await page.route('**/*',r=>{
  const asset=bundle[0].output.find(f=>'/'+f.fileName===path);
  if(asset)return r.fulfill({contentType:'text/javascript',body:asset.source??asset.code});
  if(path==='/app.js')return r.fulfill({contentType:'text/javascript',body:js});
- if(/^\/(models|portraits)\/[\w./-]+$/.test(path)&&!path.includes('..'))return r.fulfill({body:readFileSync('frontend/public'+path)});
+ if(/^\/(models|portraits)\/[\w./-]+$/.test(path)&&!path.includes('..'))return r.fulfill({body:readFileSync('frontend/dist'+path)});
  console.log('abort',path);return r.abort();
 });
 await page.goto('https://proof.invalid/');

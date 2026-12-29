@@ -12,7 +12,7 @@ import proof from './proof.mjs';
 
 export async function hands({model,plane,shots}){
  const blob=data=>URL.createObjectURL(new Blob([Uint8Array.fromBase64(data)]));
- const source={...characterSource(proof.key,''),url:blob(model)};
+ const source={...characterSource(proof.key,''),clothingURL:undefined,headURL:undefined,url:blob(model)};
  characterAssets.paperPlane=blob(plane);
  installTransport(async(_service,method)=>{
   if(method==='LaunchPlane')return false;

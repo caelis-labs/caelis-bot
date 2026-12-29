@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net/http"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -104,7 +105,7 @@ func Run(assets fs.FS) error {
 			}()
 		}
 	}
-	assetHandler := contentpack.WardrobeHandler(productAssets, application.AssetFileServerFS(assets))
+	assetHandler := http.Handler(application.AssetFileServerFS(assets))
 	if s.content != nil {
 		assetHandler = s.content.Handler(assetHandler)
 	}
@@ -285,7 +286,7 @@ func Run(assets fs.FS) error {
 		return nativeApp.Dialog.OpenFile().AttachToWindow(settings).CanChooseFiles(true).CanChooseDirectories(false).SetTitle(s.text("native.pickRuntimeTitle", nil)).SetButtonText(s.text("native.choose", nil)).PromptForSingleSelection()
 	}
 	s.pickContentFile = func() (string, error) {
-		return nativeApp.Dialog.OpenFile().AttachToWindow(settings).CanChooseFiles(true).CanChooseDirectories(false).AddFilter(s.text("native.contentPackFilter", nil), "*.caelispack").SetTitle(s.text("native.importContentTitle", nil)).SetButtonText(s.text("native.import", nil)).PromptForSingleSelection()
+		return nativeApp.Dialog.OpenFile().AttachToWindow(settings).CanChooseFiles(true).CanChooseDirectories(false).AddFilter(s.text("native.contentPackFilter", nil), "*.glb;*.zip").SetTitle(s.text("native.importContentTitle", nil)).SetButtonText(s.text("native.import", nil)).PromptForSingleSelection()
 	}
 	s.contentChanged = func(value contentpack.Appearance) {
 		data, _ := json.Marshal(value)

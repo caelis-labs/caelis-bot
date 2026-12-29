@@ -7,7 +7,19 @@ import (
 	"github.com/caelis-labs/caelis-bot/resources"
 )
 
-var wardrobeIDs = [...]string{"builtin:caelis", "builtin:caelis/star-witch", "builtin:caelis/berry-winter", "builtin:caelis/sakura-tea"}
+type builtinCatalog struct {
+	Schema int
+	Rig    string
+	Sets   map[string]struct{ Clothing, Headwear Choice }
+}
+
+var wardrobeCatalog = func() builtinCatalog {
+	var data builtinCatalog
+	if json.Unmarshal([]byte(resources.Wardrobe), &data) != nil || data.Schema != 1 || len(data.Rig) != 64 {
+		panic("invalid wardrobe catalog")
+	}
+	return data
+}()
 
 type figure struct {
 	model, avatar string
@@ -56,7 +68,12 @@ func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 				id = defaultKey
 				model = "" // The renderer resolves the default and its animated portrait from this manifest.
 			}
-			figures = append(figures, builtinFigure{Choice{ID: id, Name: name, Group: "内置"}, figure{model, publicURL(variant.Avatar)}, character.Hidden})
+			choice := Choice{ID: id, Name: name, Group: "内置", Slot: "set"}
+			if set, ok := wardrobeCatalog.Sets[id]; ok {
+				choice.Base = set.Clothing.Base
+				model = ""
+			}
+			figures = append(figures, builtinFigure{choice, figure{model, publicURL(variant.Avatar)}, character.Hidden})
 		}
 	}
 	// Recognize retired built-in selections on profile upgrade.

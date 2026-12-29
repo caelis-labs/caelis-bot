@@ -1225,10 +1225,11 @@ selected presentation. Each model owns its mixer and pose layers. Changing
 characters releases the existing props and animation state. All four bundled
 Caelis outfits share a verified skeleton, hand pose data and fitted body. After decoding
 all fabric maps and checking bind matrices, the renderer swaps only clothing
-and accessories. The native asset handler reconstructs each requested
-built-in Caelis GLB from shared bytes and a versioned delta, then verifies
-its manifest digest before serving it at the original URL. External GLBs
-keep their existing import and loading path. The running mixer, body, facial weights and any prop receipt
+and accessories. The build emits one shared actor plus standalone clothing and headwear GLBs.
+The generated versioned catalog binds each original outfit to its parts. Imported
+GLBs declare items in root extras.caelis. ZIP manifests index and pin the files.
+Native verification checks the rig before admission. The loader binds compatible
+layers to the actor or mounts a rigid accessory on its head. The running mixer, body, facial weights and any prop receipt
 stay on the original actor. Failed or superseded loads keep that actor visible.
 Context records source, freshness and unknown fields. Foreground is not task binding.
 Local idle/attention and independent bounded pass-through props use no idle model.
@@ -1238,7 +1239,7 @@ The native appearance registry saves an explicit costume or character selection
 and resolves retired built-in selections (including the former local-time auto
 outfit) to the fixed default outfit without rewriting existing manual choices.
 Appearance keeps a local trial until confirmation. The registry admits only
-reviewed built-in pairs alongside complete selections. A single selection write
+compatible enabled slots alongside complete selections. A single selection write
 publishes the resolved key to native windows. Web tabs signal invalidation and
 read their own authenticated state. The portrait worker and pet resolve the
 same pair through the character loader and discard superseded work.

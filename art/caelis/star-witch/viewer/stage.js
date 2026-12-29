@@ -1,5 +1,5 @@
 import {OrthographicCamera,Scene,WebGLRenderer} from 'three';
-import {characterAssets,characterSource,defaultCharacterKey,starWitchKey} from '../../../../frontend/src/character/assets';
+import {characterAssets,characterSource,defaultCharacterKey} from '../../../../frontend/src/character/assets';
 import {loadCharacter} from '../../../../frontend/src/character/load';
 import {characterProfile} from '../../../../frontend/src/character/profile';
 import {CharacterMotion} from '../../../../frontend/src/character/character-motion';
@@ -14,7 +14,7 @@ const instruction=find('explain');
 const tip=instruction.textContent;
 const less=matchMedia('(prefers-reduced-motion: reduce)');
 const wardrobe={
- 'star-witch':[starWitchKey,'星空小魔女','STAR WITCH'],
+ 'star-witch':['builtin:caelis/star-witch','星空小魔女','STAR WITCH'],
  'sage-dress':[defaultCharacterKey,'鼠尾草裙','SAGE DRESS'],
 };
 const framing={
@@ -43,7 +43,7 @@ async function loadAssets(){
  }
  const load=async id=>{
   const url=await expand(id);
-  try{return await loadCharacter({...characterSource(wardrobe[id][0],''),url});}
+  try{return await loadCharacter({...characterSource(wardrobe[id][0],''),clothingURL:undefined,headURL:undefined,url});}
   finally{URL.revokeObjectURL(url);}
  };
  // The viewer has no desktop or server. Keep the native plane request local.

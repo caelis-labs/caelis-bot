@@ -210,8 +210,8 @@ test('built-in distribution charges actual emitted parts and preserves full-file
  assert.ok(m.files.reduce((n,f)=>n+statSync(join(root,f.path)).size,0)>64*1024*1024);
  await verifyPack(root);
  const actual=await distribution(root,{output});
- const delta=join(output,'models/caelis-extra.glb.delta');
- assert.deepEqual(actual,{count:original.count+1+Number(padding>0),total:original.total+padding+statSync(delta).size});
+ const delta=join(output,'models/extra-clothing.glb');
+ assert.deepEqual(actual,{count:original.count+2+Number(padding>0),total:original.total+padding+statSync(delta).size+statSync(delta.replace('clothing','headwear')).size});
  assert.deepEqual(await distribution(root,{output,reuse:true}),actual);
  const stale=join(output,'models/caelis-extra.glb');
  copyFileSync(v.model,stale);
@@ -221,10 +221,10 @@ test('built-in distribution charges actual emitted parts and preserves full-file
  await assert.rejects(distribution(root,{output,reuse:true}),/stale distribution asset/);
 
  // No eligible group: every complete GLB counts.
- const previous=m.defaultCharacter;
- m.defaultCharacter=c.id='ordinary';save();
+ const previous=c.variants;
+ c.variants=previous.map(({wardrobe,...complete})=>complete);save();
  await assert.rejects(distribution(root),/distribution byte budget/);
- c.id='caelis';m.defaultCharacter=previous;
+ c.variants=previous;
  function addNotice(size){
   const path='frontend/public/models/extra-'+m.files.length+'-SOURCES.md';
   const bytes=Buffer.alloc(size,65);
@@ -240,7 +240,7 @@ test('built-in distribution charges actual emitted parts and preserves full-file
  addNotice(1);
  await assert.rejects(distribution(root),/distribution byte budget/);
  m.files.splice(beforePadding);
- while(m.files.length<63)addNotice(1);
+ while(m.files.length<64-1-c.variants.length)addNotice(1);
  assert.equal((await distribution(root)).count,64);
  addNotice(1);
  await assert.rejects(distribution(root),/distribution file count/);

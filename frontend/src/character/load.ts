@@ -2,26 +2,15 @@ import { SkinnedMesh, Box3, Group, Mesh, Texture, TextureLoader, Vector3, type M
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
 import { checkBindPose } from './costume';
 import { CharacterAnimation } from './animation';
-import type { CharacterSource, Presentation } from './assets';
+import {baseModel, type CharacterSource, type Presentation} from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
-export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'portrait'|'costume'|'head'='actor',omitHead=false){
+export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'portrait'|'costume'='actor'){
  const loader=new GLTFLoader();
  if(mode!=='actor')loader.register(parser=>({
   name:'caelis-rig',
   beforeRoot(){
    const {nodes,scenes,meshes,accessors}=parser.json;
-   if(mode==='head'||omitHead){
-    for(const node of nodes){
-     if(node.mesh===undefined)continue;
-     const accessory=node.name==='Caelis_accessories';
-     if(mode==='head'?!accessory:accessory){
-      delete node.mesh;delete node.skin;
-      // Keep the original node indices for animation and joint references.
-      if(omitHead)delete node.name;
-     }
-    }
-   }
    if(mode==='costume'){
     // exchangeCostume keeps the live face and body. Keep the hair
     // as bind-pose anchor and all garment, accessory and joint nodes.
@@ -137,32 +126,50 @@ function checkTextures(gltf:GLTF){
  }
 }
 
-// Decode only the donor accessory mesh and its skin. No material or skeleton
-// is shared with the discarded donor scene after rebinding.
-async function attachHead(root:Object3D,url:string,signal?:AbortSignal){
- const donor=await loadCharacterModel(url,signal,'head');
+// The shared actor owns the only live skeleton. Donor scenes are temporary.
+async function attachPart(root:Object3D,url:string,name:string,rigid:boolean,signal?:AbortSignal){
+ const donor=await loadCharacterModel(url,signal);
  try{
   signal?.throwIfAborted();
   checkTextures(donor);
-  const hair=root.getObjectByName('Caelis_hair'),layer=donor.scene.getObjectByName('Caelis_accessories');
-  if(!(hair instanceof SkinnedMesh)||layer?.parent!==donor.scene)throw Error('Missing attachment');
+  const hair=root.getObjectByName('Caelis_hair');
+  if(!(hair instanceof SkinnedMesh))throw Error('Missing actor rig');
+  const external=url.startsWith('/content/');
+  if(external)donor.scene.traverse(n=>{if(rigid||n.type!=='Bone')n.name='';n.userData={};});
+  const layer=new Group();layer.name=name;
+  if(rigid){
+   const bounds=new Box3().setFromObject(donor.scene,true);
+   const extent=bounds.getSize(new Vector3()).length();
+   if(!Number.isFinite(extent)||extent<.001||extent>2||bounds.getCenter(new Vector3()).length()>1)throw Error('Invalid headwear bounds');
+   const bone=hair.skeleton.getBoneByName('head');
+   if(!bone)throw Error('Missing anchor');
+   layer.add(donor.scene);bone.add(layer);
+   return;
+  }
   const meshes:SkinnedMesh[]=[];
-  layer.traverse(m=>{if(m instanceof SkinnedMesh)meshes.push(m);});
-  const rig=hair.skeleton,spare=meshes[0]?.skeleton;
+  donor.scene.traverse(n=>{if(n instanceof SkinnedMesh)meshes.push(n);});
+  const spare=meshes[0]?.skeleton;
   if(!spare||meshes.some(m=>m.skeleton!==spare||m.morphTargetInfluences?.length))throw Error('Invalid attachment rig');
-  checkBindPose(rig,spare);
+  checkBindPose(hair.skeleton,spare);
+  donor.scene.updateMatrixWorld(true);
+  for(const mesh of meshes){
+   layer.attach(mesh);mesh.bind(hair.skeleton,mesh.bindMatrix);
+  }
+  if(name==='Caelis_clothing'&&!external)root.userData.desktopPetSoftOutfit=donor.scene.userData.desktopPetSoftOutfit;
   root.add(layer);
-  for(const mesh of meshes)mesh.bind(rig,mesh.bindMatrix);
   spare.dispose();
- }finally{releaseModel(donor.scene);}
+ }finally{if(!donor.scene.parent)releaseModel(donor.scene);}
 }
 
 export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'portrait'|'costume'='actor'):Promise<LoadedCharacter> {
  const rig=source.bundled&&source.presentation.rig==='desktop-pet-v1';
- const gltf=await loadCharacterModel(source.url,signal,rig&&mode==='actor'?'rig':mode,!!source.headURL);
+ const gltf=await loadCharacterModel(source.clothingURL?baseModel:source.url,signal,rig&&mode==='actor'?'rig':mode);
  try{
   signal?.throwIfAborted();
-  if(rig&&source.headURL)await attachHead(gltf.scene,source.headURL,signal);
+  if(rig&&source.clothingURL&&source.headURL){
+   await attachPart(gltf.scene,source.clothingURL,'Caelis_clothing',false,signal);
+   await attachPart(gltf.scene,source.headURL,'Caelis_accessories',!!source.rigid,signal);
+  }
   signal?.throwIfAborted();
   return prepareCharacter(gltf,mode!=='actor'?{...source,presentation:{rig:source.presentation.rig,idle:[]}}:source);
  }catch(error){releaseModel(gltf.scene);throw error;}

@@ -6,7 +6,7 @@ import type { PortraitClip } from './avatar-presentation';
 import { quietAvatarScale } from './avatar-motion';
 
 type Portrait={key:string;hash:string;poster:string;frameSize:number};
-// Official build-time contract only. Community packs keep their PNG contract.
+import type {Appearance} from './appearance';
 const character=pack.characters.find(c=>c.id===pack.defaultCharacter);
 const portraits=new Map<string,Portrait>();
 for(const variant of character?.variants??[]){
@@ -22,7 +22,15 @@ for(const [key,{body,head}] of wardrobe){
  const poster=characterSource(key,'').poster!;
  portraits.set(key,{...base,key,poster,hash:base.hash+'+'+donor.hash});
 }
-export const portraitFor=(key:string)=>portraits.get(key);
+// The portrait worker receives the resolved URLs, never a path built from an item ID.
+export function portraitFor(key:string,appearance?:Appearance){
+ const known=portraits.get(key);
+ if(known||!appearance?.clothing?.id||!appearance.headwear?.id)return known;
+ const base=portraits.get(defaultCharacterKey)!;
+ const {clothing,headwear}=appearance;
+ const recipe=JSON.stringify({key,clothing,headwear});
+ return {...base,key:recipe,hash:[base.hash,clothing.model,headwear.model].join('+')};
+}
 export const builtinPortrait=portraitFor(defaultCharacterKey);
 const url=(path:string)=>path.replace(/^frontend\/public\//,'/');
 export function PortraitAvatar({portrait,clip,animate}:{portrait:Portrait;clip:PortraitClip;animate:boolean}){

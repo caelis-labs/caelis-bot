@@ -35,15 +35,16 @@ function wardrobe(root:Object3D){
  const {skeleton}=hair;
  const layers=['Caelis_clothing','Caelis_accessories'].map(name=>{
   const layer=root.getObjectByName(name);
-  if(layer?.parent!==root)throw new Error('Missing garment layer');
+  const rigid=name==='Caelis_accessories'&&layer?.parent===skeleton.getBoneByName('head');
+  if(!layer||(!rigid&&layer.parent!==root))throw new Error('Missing garment layer');
   const meshes:SkinnedMesh[]=[];
   layer.traverse(mesh=>{
    if(!(mesh instanceof SkinnedMesh))return;
    if(mesh.skeleton!==skeleton||mesh.morphTargetInfluences?.length)throw new Error('Incompatible garment');
    meshes.push(mesh);
   });
-  if(!meshes.length)throw new Error('Empty garment');
-  return {layer,meshes};
+  if(!rigid&&!meshes.length)throw new Error('Empty garment');
+  return {layer,meshes,rigid};
  });
  return {root,skeleton,layers};
 }
@@ -54,8 +55,9 @@ export function exchangeCostume(live:Object3D,spare:Object3D){
  const a=wardrobe(live),b=wardrobe(spare);
  checkBindPose(a.skeleton,b.skeleton);
  for(const [from,to] of [[a,b],[b,a]]){
-  for(const {layer,meshes} of from.layers){
-   to.root.add(layer);
+  for(const {layer,meshes,rigid} of from.layers){
+   const parent=rigid?to.skeleton.getBoneByName('head')!:to.root;
+   parent.add(layer);
    // Passing the original bind matrix prevents Three from treating a
    // mid-stride leg or waving arm as the new rest pose.
    for(const mesh of meshes)mesh.bind(to.skeleton,mesh.bindMatrix);

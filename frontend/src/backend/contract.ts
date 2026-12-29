@@ -205,6 +205,7 @@ export type DesktopMethod =
   | "SetBubbleVisible"
   | "SetCaptureEnabled"
   | "SetCaptureIncludeBot"
+  | "SetContentEnabled"
   | "SetLoginAtLogin"
   | "SetPackedHitMask"
   | "SetWindowsTaskDockExpanded"

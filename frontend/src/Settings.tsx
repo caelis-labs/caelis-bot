@@ -94,6 +94,7 @@ export function Settings({onNavigate,onCloseSettings}:{onNavigate?:(section:Sect
    <div className="settings-page" data-section="extras" hidden={section!=='extras'}><Suspense fallback={section==='extras'?loading:null}>{section==='extras'&&<><h1>{t('settings.extras')}</h1><ScreenInputSettings/></>}</Suspense></div>
    <div className="settings-page" data-section="plugins" hidden={section!=='plugins'}><Suspense fallback={section==='plugins'?loading:null}>{section==='plugins'&&<PluginSettings visible={visible}/>}</Suspense></div>
    <div className="settings-page" data-section="machines" hidden={section!=='machines'}><Suspense fallback={section==='machines'?loading:null}>{section==='machines'&&<MachineSettings standalone active={visible}/>}</Suspense></div>
+   {section==='contentPacks'&&visible&&<div className="settings-page" data-section="contentPacks"><h1>{t('settings.contentPacks')}</h1><ContentPacks/></div>}
    {section==='appearance'&&visible&&<div className="settings-page" data-section="appearance"><Suspense fallback={loading}><AppearanceSettings/></Suspense></div>}
    {section==='updates'&&<div className="settings-page" data-section="updates"><Suspense fallback={loading}><Updates version={version} active={visible} focusVersion={focusVersion}/></Suspense></div>}
   </div></div>
@@ -106,7 +107,7 @@ function General({active,focusVersion}:{active:boolean;focusVersion:number}) {
  return <section className="general-settings">
   <h1>{t('settings.general')}</h1><div className="general-preferences"><h2>{t('settings.preferences')}</h2><LanguageSetting/>{!isWebSurface()&&<LoginAtLoginSetting active={active} focusVersion={focusVersion}/>}</div>
   {active&&<Suspense fallback={null}><DisplaySettings/></Suspense>}
-  {active&&<ContentPacks/>}
+
  </section>;
 }
 

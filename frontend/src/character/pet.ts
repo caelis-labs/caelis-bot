@@ -180,11 +180,11 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
   if(disposed||value.revision<latestAppearance.revision)return;
   const newer=value.revision>latestAppearance.revision;
   latestAppearance=value;
-  const selection=JSON.stringify([value.key,value.model]);
+  const selection=JSON.stringify([value.key,value.model,value.clothing?.model,value.headwear?.model]);
   if(selection===requested&&!(newer&&isCostume(value.key)&&current?.key!==value.key))return;
   requested=selection;
   clearTimeout(retry);
-  if(isCostume(value.key)&&current?.key===value.key){generation++;models.cancel();return;}
+  if(isCostume(value.key)&&current?.key===value.key&&!value.key.includes("@")){generation++;models.cancel();return;}
   void load(value);
  };
  async function load(value:Appearance,attempt=0) {
@@ -198,7 +198,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
   try {
    const swap=current?.character.presentation.rig&&isCostume(current.key)&&isCostume(value.key);
    try{
-    character=await models.run(signal=>loadCharacter(characterSource(value.key,value.model),signal,swap?'costume':'actor'),!!current&&attempt===0);
+    character=await models.run(signal=>loadCharacter(characterSource(value.key,value.model,value),signal,swap?'costume':'actor'),!!current&&attempt===0);
    }
    catch(error){
     if(stale())return;

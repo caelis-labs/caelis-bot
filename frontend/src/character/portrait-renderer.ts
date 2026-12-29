@@ -4,14 +4,16 @@ import {loadCharacter} from './load';
 import {ViewCorrectives} from './view-correctives';
 import {facialTargets} from './expression-profile';
 import {expression} from './portrait-pose';
-import {wardrobe,characterSource,defaultCharacterKey,berryWinterKey,sakuraTeaKey} from './assets';
+import {wardrobe,characterSource,defaultCharacterKey,sets} from './assets';
 import type {PortraitClip} from '../avatar-presentation';
 
 export async function openPortrait(key:string,signal:AbortSignal){
- const actor=await loadCharacter(characterSource(key,''),signal,'portrait');
+ const parts=key.startsWith('{')?JSON.parse(key):undefined;
+ if(parts)key=parts.key;
+ const actor=await loadCharacter(characterSource(key,'',parts),signal,'portrait');
  const root=actor.root,scene=new Scene();
- const headKey=wardrobe.get(key)?.head??key;
- const [x,y,r]=headKey===defaultCharacterKey?[0,1.445,.665]:headKey===berryWinterKey?[.036,1.543,.657]:headKey===sakuraTeaKey?[.009,1.492,.644]:[.062,1.585,.75];
+ const headKey=wardrobe.get(key)?.head??parts?.headwear.id??key;
+ const [x,y,r]=sets[headKey]?.frame??[0,1.5,.8];
  const camera=new OrthographicCamera(x-r,x+r,y+r,y-r,.1,20);
  camera.position.z=5;camera.updateMatrixWorld();
  let renderer:WebGLRenderer|undefined,profile:ReturnType<typeof characterProfile>|undefined;

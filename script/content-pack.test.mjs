@@ -775,7 +775,7 @@ test('shipped costume decodes exchange all layers without decoding a second body
  assert.ok(body&&face);
  const original=globalThis.fetch;
  t.mock.method(globalThis,'fetch',(url,options)=>typeof url==='string'&&url.startsWith('/models/')?
-  Promise.resolve(new Response(readFileSync('frontend/public'+url))):original(url,options));
+  Promise.resolve(new Response(readFileSync('frontend/dist'+url))):original(url,options));
  const actor=await loadCharacter(characterSource(defaultCharacterKey,''),new AbortController().signal);
  t.after(()=>actor.dispose());
  const shapes=root=>{
@@ -806,7 +806,7 @@ test('shipped costume decodes exchange all layers without decoding a second body
   assert.ok(isCostume(key));
   if(bodyID!==headID){
    const {poster,headURL}=characterSource(key,'');
-   assert.equal(headURL,characterSource(headID,'').url);
+   assert.equal(headURL,characterSource(headID,'').headURL);
    const png=readFileSync('frontend/public'+poster);
    assert.deepEqual([png.readUInt32BE(16),png.readUInt32BE(20)],[128,128]);
   }

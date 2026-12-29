@@ -25,7 +25,6 @@ import (
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
-	"github.com/caelis-labs/caelis-bot/internal/contentpack"
 	"github.com/caelis-labs/caelis-bot/internal/desktop"
 	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
@@ -161,7 +160,7 @@ func New(config Config, services Services, assets fs.FS) (*Server, error) {
 	s.mux.HandleFunc("POST /api/v1/content/import", s.importContent)
 	s.mux.HandleFunc("GET /api/v1/artifacts/{id}", s.artifact)
 	s.registerActions()
-	files := services.Surface.WebContentHandler(contentpack.WardrobeHandler(assets, http.FileServerFS(assets)))
+	files := services.Surface.WebContentHandler(http.FileServerFS(assets))
 	s.mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/api/") {
 			fail(w, 404, "unknown_action")

@@ -116,6 +116,7 @@ type rendererMethods interface {
 	ContentState() (contentpack.State, error)
 	FallbackAppearance(revision uint64) (contentpack.Appearance, error)
 	ImportContent() (contentpack.State, error)
+	SetContentEnabled(id string, enabled bool) (contentpack.State, error)
 	RemoveContent(id string) (contentpack.State, error)
 	SelectAppearance(character, avatar string) (contentpack.State, error)
 	FeatureCapabilities() FeatureCapabilities
