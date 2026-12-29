@@ -15,7 +15,7 @@ export function ShortcutSettings(props:{paste?:boolean}){return isWebSurface()?n
 function NativeShortcutSettings({paste=false}:{paste?:boolean}){
  const defaults:Shortcut={...initial,key:paste?'F3':'F1'};
  const prefix=paste?'Paste':'Capture';
- const title=paste?'settings.pasteShortcutTitle':'settings.captureShortcutTitle';
+ const title=paste?'settings.pasteShortcutToggle':'settings.captureShortcutToggle';
  const {t}=useI18n();
  const edit=useRef<HTMLButtonElement>(null),recorder=useRef<HTMLInputElement>(null);
  const [value,setValue]=useState<Shortcut>(defaults),[recording,setRecording]=useState(false),[busy,setBusy]=useState(false),[ready,setReady]=useState(false),[message,setMessage]=useState('');
@@ -57,7 +57,7 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
    const [current,other]=await Promise.allSettled([desktop<State>(`${prefix}ShortcutSettings`),desktop<State>(paste?'CaptureShortcutSettings':'PasteShortcutSettings')]);
    if(current.status==='fulfilled')receive(current.value);
    const conflict=v.enabled&&other.status==='fulfilled'&&other.value.registered&&label(v)===label(other.value.shortcut);
-   setMessage(conflict?t('settings.shortcutChooseAnother',{title:t(paste?'settings.captureShortcutTitle':'settings.pasteShortcutTitle')}):t('settings.shortcutSaveFailed'));
+   setMessage(conflict?t('settings.shortcutChooseAnother',{title:t(paste?'settings.captureShortcutToggle':'settings.pasteShortcutToggle')}):t('settings.shortcutSaveFailed'));
   }finally{interacting.current=false;setBusy(false);}
  };
  const warning=message||(!recording&&value.enabled&&(availability==='conflict'||availability==='unavailable')?t(availability==='conflict'?'settings.shortcutConflictUnavailable':'settings.shortcutUnavailable'):'');
