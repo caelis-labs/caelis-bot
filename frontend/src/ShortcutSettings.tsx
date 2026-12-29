@@ -1,7 +1,7 @@
 import {isWebSurface} from './transport';
 import { PencilSimpleIcon } from '@phosphor-icons/react/dist/csr/PencilSimple';
 import { TrashIcon } from '@phosphor-icons/react/dist/csr/Trash';
-import { useEffectEvent, useEffect, useRef, useState } from 'react';
+import { useEffectEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { desktop } from './desktop';
 import { presentationWarning } from './presentation-warning';
 import { SettingRow } from './SettingsUI';
@@ -39,12 +39,20 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
   window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);
   return()=>{disposed=true;window.clearInterval(timer);window.removeEventListener('focus',refresh);document.removeEventListener('visibilitychange',refresh);};
  },[prefix]);
- useEffect(()=>{if(recording)recorder.current?.focus();},[recording]);
- const cancel=()=>{setRecording(false);setMessage('');requestAnimationFrame(()=>edit.current?.focus());};
- const save=async(v:Shortcut)=>{readGeneration.current++;interacting.current=true;setBusy(true);setRecording(false);setMessage('');try{receive(await desktop<State>(`Save${prefix}Shortcut`,v));}catch{try{receive(await desktop<State>(`${prefix}ShortcutSettings`));}catch{}setMessage(t('settings.shortcutChooseAnother'));}finally{interacting.current=false;setBusy(false);requestAnimationFrame(()=>edit.current?.focus());}};
+ const restoreEdit=useRef(false);
+ useLayoutEffect(()=>{
+  if(recording)recorder.current?.focus();
+  else if(!busy&&restoreEdit.current){
+   restoreEdit.current=false;
+   // A slow save must not take focus back from another setting.
+   if(document.activeElement===document.body)edit.current?.focus();
+  }
+ },[recording,busy]);
+ const cancel=()=>{restoreEdit.current=true;setRecording(false);setMessage('');};
+ const save=async(v:Shortcut)=>{restoreEdit.current=true;readGeneration.current++;interacting.current=true;setBusy(true);setRecording(false);setMessage('');try{receive(await desktop<State>(`Save${prefix}Shortcut`,v));}catch{try{receive(await desktop<State>(`${prefix}ShortcutSettings`));}catch{}setMessage(t('settings.shortcutChooseAnother'));}finally{interacting.current=false;setBusy(false);}};
  return <div className="shortcut-setting">
   <SettingRow label={t(title)} description={message?<span role="status">{message}</span>:value.enabled&&(availability==='conflict'||availability==='unavailable')?<span className="shortcut-status" data-state={availability} role="status">{t(availability==='conflict'?'settings.shortcutConflictUnavailable':'settings.shortcutUnavailable')}</span>:undefined}>
-   <div className="shortcut-inline" aria-busy={busy}>
+   <div className="shortcut-inline" role="group" aria-label={t(title)} aria-busy={busy}>
     {recording?<><input ref={recorder} className="shortcut-inline-recorder" readOnly value="" placeholder={t('settings.shortcutRecordingPlaceholder')} aria-label={t('settings.shortcutRecordingAria')} onBlur={()=>{setRecording(false);setMessage('');}} onKeyDown={event=>{
      if(event.key==='Tab'){setRecording(false);return;}
      event.preventDefault();event.stopPropagation();
@@ -53,9 +61,9 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
      if(!/^(Space|Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/.test(event.code)||!(event.ctrlKey||event.altKey||event.metaKey||/^F([1-9]|1[0-2])$/.test(event.code))){setMessage(t('settings.captureShortcutInvalid'));return;}
      void save({enabled:true,key:event.code,control:event.ctrlKey,alt:event.altKey,shift:event.shiftKey,meta:event.metaKey});
     }}/><button className="shortcut-cancel" onMouseDown={event=>event.preventDefault()} onClick={cancel}>{t('common.cancel')}</button></>:<>
-     {value.enabled?<kbd className="shortcut-keycap">{label(value)}</kbd>:<span className="shortcut-unset">{t('settings.shortcutOff')}</span>}
+     {!ready?null:value.enabled?<kbd className="shortcut-keycap">{label(value)}</kbd>:<span className="shortcut-unset">{t('settings.shortcutOff')}</span>}
      <button ref={edit} className="shortcut-icon" disabled={!ready||busy} aria-label={t('settings.shortcutEdit',{title:t(title)})} title={t('settings.shortcutEdit',{title:t(title)})} onClick={()=>{readGeneration.current++;interacting.current=true;setMessage('');setRecording(true);}}><PencilSimpleIcon size={17}/></button>
-     {value.enabled&&<button className="shortcut-icon" disabled={!ready||busy} aria-label={t('settings.shortcutClear')} title={t('settings.shortcutClear')} onClick={()=>void save({...value,enabled:false})}><TrashIcon size={17}/></button>}
+     {ready&&value.enabled&&<button className="shortcut-icon" disabled={!ready||busy} aria-label={t('settings.shortcutClear')} title={t('settings.shortcutClear')} onClick={()=>void save({...value,enabled:false})}><TrashIcon size={17}/></button>}
     </>}
    </div>
   </SettingRow>

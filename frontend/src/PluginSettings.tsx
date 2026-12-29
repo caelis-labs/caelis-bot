@@ -1,8 +1,10 @@
-import {useSettingsTrail} from './settings/SettingsToolbar';
+import {SettingsChevron} from './SettingsIcons';
+import {SettingsActionMenu} from './settings/SettingsActionMenu';
+import {SettingsPageActions,useSettingsTrail} from './settings/SettingsToolbar';
 import {Recovery} from './SurfaceBoundary';
 import {recoverRead} from './read-recovery';
 import {SettingsDialog} from './settings/runtime/SettingsDialog';
-import {useEffect, useRef, useState} from 'react';
+import {useLayoutEffect,useEffect, useRef, useState} from 'react';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
 import {DotsThreeIcon} from '@phosphor-icons/react/dist/csr/DotsThree';
 import {backend, desktop} from './desktop';
@@ -17,7 +19,7 @@ type Tool={name:string;title?:string;description?:string;readOnlyHint?:boolean;d
 type ServerDetail={state:string;tools:Tool[];error?:string;truncated?:boolean;preview?:boolean};
 type SkillDetail={body:string};
 type Action='retry'|'install'|'update'|'uninstall'|'enable'|'disable';
-type View='browse'|'installed';
+
 
 function statusLabel(status:string,t:ReturnType<typeof useI18n>['t']){
  switch(status){case 'ready':case 'enabled':return t('settings.pluginStatus_enabled');case 'pending':return t('settings.pluginStatus_pending');case 'disabled':return t('settings.pluginStatus_disabled');case 'failed':return t('settings.pluginStatus_failed');case 'needs_connection':return t('settings.pluginStatus_needs_connection');case 'update_available':return t('settings.pluginStatus_update_available');case 'unavailable':return t('settings.pluginOAuthUnavailableShort');default:return t('settings.pluginStatus_available')}
@@ -39,11 +41,13 @@ function ToolEntry({tool,t}:{tool:Tool;t:ReturnType<typeof useI18n>['t']}){
 
 export function PluginSettings({visible:windowVisible=true}:{visible?:boolean}={}){
  const {locale,t}=useI18n();
- const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[selected,setSelected]=useState<string|null>(null),[view,setView]=useState<View>('browse');
+ const [snapshot,setSnapshot]=useState<Snapshot|null>(null),[selected,setSelected]=useState<string|null>(null),[installedOnly,setInstalledOnly]=useState(false);
  const [busy,setBusy]=useState<{id:string;action:Action}|null>(null),[error,setError]=useState(''),[actionError,setActionError]=useState<{id:string;action:Action}|null>(null),[confirmRemove,setConfirmRemove]=useState(false);
  const [connectionInput,setConnectionInput]=useState(''),[caInput,setCAInput]=useState(''),[connectionOpen,setConnectionOpen]=useState(false),[connectionBusy,setConnectionBusy]=useState(false),[connectionError,setConnectionError]=useState(false);
- const [more,setMore]=useState(false),[detail,setDetail]=useState<{kind:'skill'|'server';entry:Contribution}|null>(null),[detailData,setDetailData]=useState<ServerDetail|SkillDetail|null>(null),[detailError,setDetailError]=useState(false),[detailBusy,setDetailBusy]=useState(false),[pendingChecks,setPendingChecks]=useState(0);
+ const [more,setMore]=useState<HTMLButtonElement|null>(null),[detail,setDetail]=useState<{kind:'skill'|'server';entry:Contribution}|null>(null),[detailData,setDetailData]=useState<ServerDetail|SkillDetail|null>(null),[detailError,setDetailError]=useState(false),[detailBusy,setDetailBusy]=useState(false),[pendingChecks,setPendingChecks]=useState(0);
  const titleRef=useRef<HTMLHeadingElement>(null),connectionButtonRef=useRef<HTMLButtonElement>(null),detailOrigin=useRef<HTMLElement|null>(null),detailSequence=useRef(0),keyboardNav=useRef(false);
+ const root=useRef<HTMLElement>(null),origin=useRef<{id:string;top:number}|null>(null);
+ const filter=useRef<HTMLInputElement>(null);
  const readSequence=useRef(0),mutating=useRef(false);
  const accept=(next:Snapshot)=>setSnapshot(current=>!current||next.revision>=current.revision?next:current);
  useEffect(()=>{const guard=(event:Event)=>{if(busy||connectionBusy||connectionOpen||detail||confirmRemove)event.preventDefault()};window.addEventListener('settings-navigate',guard);return()=>window.removeEventListener('settings-navigate',guard)},[busy,connectionBusy,connectionOpen,detail,confirmRemove]);
@@ -51,20 +55,44 @@ export function PluginSettings({visible:windowVisible=true}:{visible?:boolean}={
  useEffect(()=>()=>{readSequence.current++},[]);
  useEffect(()=>{if(windowVisible)void load()},[t,windowVisible]);
  useEffect(()=>{if(!windowVisible||snapshot?.syncState!=='pending')return;const timer=window.setTimeout(()=>{void load()},3000);return()=>window.clearTimeout(timer)},[windowVisible,snapshot]);
- useEffect(()=>{if(keyboardNav.current){titleRef.current?.focus()}},[selected]);
- useEffect(()=>{const onKey=(event:KeyboardEvent)=>{if(event.key==='Escape'&&detail)return;if(event.key==='Escape'&&connectionOpen){event.stopImmediatePropagation();event.preventDefault();if(connectionInput||caInput||connectionBusy)return;setConnectionOpen(false);setConnectionInput('');setCAInput('');connectionButtonRef.current?.focus()}else if(event.key==='Escape'&&selected){event.stopImmediatePropagation();event.preventDefault();keyboardNav.current=true;setSelected(null);setConfirmRemove(false);setMore(false)}};window.addEventListener('keydown',onKey,true);return()=>window.removeEventListener('keydown',onKey,true)},[selected,detail,connectionOpen,connectionInput,caInput,connectionBusy]);
- const change=async(id:string,action:Action)=>{if(mutating.current)return;mutating.current=true;readSequence.current++;setBusy({id,action});setActionError(null);try{const next=await desktop<Snapshot>('PluginAction',id,action);accept(next);setConfirmRemove(false);setMore(false);setDetail(null);setConnectionOpen(false);setConnectionInput('');setCAInput('');if(action==='uninstall'){keyboardNav.current=false;setSelected(null);setView('browse')}}catch{setActionError({id,action});try{accept(await desktop<Snapshot>('Plugins'))}catch{ /* Keep the last confirmed snapshot. */ }}finally{mutating.current=false;readSequence.current++;setBusy(null)}};
+ useLayoutEffect(()=>{
+  const content=root.current?.closest('.settings-content');
+  if(!content||!origin.current)return;
+  content.scrollTop=selected?0:origin.current.top;
+  if(selected){
+   if(keyboardNav.current)titleRef.current?.focus({preventScroll:true});
+  }else{
+   const row=Array.from(root.current!.querySelectorAll<HTMLButtonElement>('.plugin-row-open')).find(node=>node.dataset.id===origin.current?.id);
+   (row??filter.current)?.focus({preventScroll:true});
+   if(!row)content.scrollTop=0;
+   origin.current=null;
+  }
+ },[selected]);
+ useEffect(()=>{
+  const onKey=(event:KeyboardEvent)=>{
+   if(event.key!=='Escape'||event.isComposing||detail||more||confirmRemove||!selected)return;
+   event.stopImmediatePropagation();event.preventDefault();
+   if(connectionBusy||busy)return;
+   if(connectionOpen){
+    if(!connectionInput&&!caInput)cancelConnection();
+   }else goBack();
+  };
+  window.addEventListener('keydown',onKey,true);
+  return()=>window.removeEventListener('keydown',onKey,true);
+ });
+ const change=async(id:string,action:Action)=>{if(mutating.current)return;mutating.current=true;readSequence.current++;setBusy({id,action});setActionError(null);try{const next=await desktop<Snapshot>('PluginAction',id,action);accept(next);setConfirmRemove(false);setMore(null);setDetail(null);setConnectionOpen(false);setConnectionInput('');setCAInput('');if(action==='uninstall'){setSelected(null)}}catch{setConfirmRemove(false);setActionError({id,action});try{accept(await desktop<Snapshot>('Plugins'))}catch{ /* Keep the last confirmed snapshot. */ }}finally{mutating.current=false;readSequence.current++;setBusy(null)}};
  const openLink=async(url:string)=>{try{await backend('OpenMessageLink',url)}catch{setError(t('settings.pluginOpenLinkFailed'))}};
  const items=snapshot?.items||[];
  const active=items.find(item=>item.id===selected);
  const installedCount=items.filter(item=>item.installed).length;
- const visible=view==='browse'?items:items.filter(item=>item.installed);
- const goBack=(keyboard:boolean)=>{keyboardNav.current=keyboard;setSelected(null);setConfirmRemove(false);setMore(false);setDetail(null);setConnectionOpen(false);setConnectionInput('');setCAInput('');setConnectionError(false);setError('')};
- const open=(item:Plugin,keyboard:boolean)=>{keyboardNav.current=keyboard;setSelected(item.id);setConfirmRemove(false);setMore(false);setDetail(null);setConnectionOpen(false);setConnectionInput('');setCAInput('');setConnectionError(false);setError('')};
+ const visible=installedOnly?items.filter(item=>item.installed):items;
+ const goBack=()=>{setSelected(null);setConfirmRemove(false);setMore(null);setDetail(null);setConnectionOpen(false);setConnectionInput('');setCAInput('');setConnectionError(false);setError('')};
+ const open=(item:Plugin,keyboard:boolean)=>{origin.current={id:item.id,top:root.current?.closest('.settings-content')?.scrollTop??0};keyboardNav.current=keyboard;setSelected(item.id);setConfirmRemove(false);setMore(null);setDetail(null);setConnectionOpen(false);setConnectionInput('');setCAInput('');setConnectionError(false);setError('')};
  const mainAction=(item:Plugin):Action|null=>item.status==='failed'&&item.issues?.some(i=>i.component==='runtime')?'retry':item.builtin?(item.enabled?'disable':'enable'):item.status==='update_available'?'update':!item.installed||!item.enabled?'install':null;
  const actionLabel=(action:Action)=>({retry:t('settings.pluginRetry'),install:t('settings.pluginInstall'),update:t('settings.pluginUpdate'),uninstall:t('settings.pluginRemove'),enable:t('settings.pluginEnable'),disable:t('settings.pluginDisable')})[action];
  const busyLabel=(action:Action)=>({retry:t('settings.pluginStatus_pending'),install:t('settings.pluginBusy_install'),update:t('settings.pluginBusy_update'),uninstall:t('settings.pluginBusy_uninstall'),enable:t('settings.pluginEnable'),disable:t('settings.pluginDisable')})[action];
- const actionButton=(item:Plugin,compact=false)=>{const action=mainAction(item);if(!action)return null;const working=busy?.id===item.id&&busy.action===action,unsupported=item.connection?.state==='unsupported';return <button type="button" className={compact?'plugin-row-action':item.installed?'plugin-secondary':'plugin-primary primary'} disabled={!!busy||connectionBusy||unsupported} aria-busy={working} onClick={()=>void change(item.id,action)}>{unsupported?t('settings.pluginOAuthUnavailableShort'):working?busyLabel(action):actionLabel(action)}</button>};
+ const actionButton=(item:Plugin,compact=false)=>{const action=mainAction(item);if(!action)return null;const working=busy?.id===item.id&&busy.action===action,unsupported=item.connection?.state==='unsupported';return <button type="button" className={compact?'plugin-row-action':item.installed?'plugin-secondary':'plugin-primary primary channel-setup-primary'} disabled={!!busy||connectionBusy||unsupported} aria-busy={working} onClick={()=>void change(item.id,action)}>{unsupported?t('settings.pluginOAuthUnavailableShort'):working?busyLabel(action):actionLabel(action)}</button>};
+ const cancelConnection=()=>{setConnectionOpen(false);setConnectionInput('');setCAInput('');setConnectionError(false);requestAnimationFrame(()=>{if(document.activeElement===document.body)connectionButtonRef.current?.focus()})};
  const beginConnection=()=>{setConnectionOpen(true);setConnectionError(false)};
  const saveConnection=async(item:Plugin,clear:boolean)=>{if(mutating.current)return;mutating.current=true;readSequence.current++;setConnectionBusy(true);setConnectionError(false);try{const next=await desktop<Snapshot>('PluginConnection',item.id,clear?'':connectionInput,clear?'':caInput,clear);accept(next);setConnectionInput('');setCAInput('');setConnectionOpen(false);setPendingChecks(0);detailSequence.current++;setDetail(null);if(!clear&&item.enabled&&item.mcpServers?.length){detailOrigin.current=titleRef.current;setDetailData(null);setDetail({kind:'server',entry:item.mcpServers[0]})}}catch{setConnectionError(true)}finally{mutating.current=false;readSequence.current++;setConnectionBusy(false)}};
  const oauthAction=async(item:Plugin,action:'PluginOAuthStart'|'PluginOAuthCancel')=>{if(mutating.current)return;mutating.current=true;readSequence.current++;setConnectionBusy(true);setConnectionError(false);try{accept(await desktop<Snapshot>(action,item.id))}catch{setConnectionError(true);try{accept(await desktop<Snapshot>('Plugins'))}catch{ /* Keep confirmed snapshot. */ }}finally{mutating.current=false;readSequence.current++;setConnectionBusy(false)}};
@@ -72,7 +100,7 @@ export function PluginSettings({visible:windowVisible=true}:{visible?:boolean}={
  const contribution=(item:Contribution)=>{const zh=locale==='zh-CN';return {name:(zh&&item.nameZh)||item.name,description:(zh&&item.descriptionZh)||item.description}};
  const title=(item:Plugin)=>(locale==='zh-CN'&&item.titleZh)||item.title;
  const showDetail=(kind:'skill'|'server',entry:Contribution,event:React.MouseEvent<HTMLButtonElement>)=>{detailSequence.current++;detailOrigin.current=event.currentTarget;setDetail({kind,entry});setDetailData(null);setDetailError(false);setPendingChecks(0)};
- const section=(label:string,kind:'skill'|'server',entries:Contribution[])=>entries.length>0&&<section className="plugin-contributions" aria-label={label}><h2>{label}</h2><div className="plugin-contribution-list">{entries.map(entry=>{const copy=contribution(entry);return <button type="button" className="plugin-contribution" key={entry.id} onClick={event=>showDetail(kind,entry,event)}><span><strong>{copy.name}</strong>{copy.description&&<small>{copy.description}</small>}</span><CaretRightIcon size={15} aria-hidden="true"/></button>})}</div></section>;
+ const section=(label:string,kind:'skill'|'server',entries:Contribution[])=>entries.length>0&&<section className="plugin-contributions" aria-label={label}><h2>{label}</h2><div className="plugin-contribution-list">{entries.map(entry=>{const copy=contribution(entry);return <button type="button" className="plugin-contribution" key={entry.id} onClick={event=>showDetail(kind,entry,event)}><span><strong>{copy.name}</strong>{copy.description&&copy.description.trim()!==active?.description.trim()&&<small>{copy.description}</small>}</span><CaretRightIcon size={15} aria-hidden="true"/></button>})}</div></section>;
  const fetchDetail=async(kind:'skill'|'server',entry:Contribution,refresh=false)=>{if(!active)return;const sequence=++detailSequence.current;setDetailBusy(true);setDetailError(false);try{const data=kind==='skill'?await desktop<SkillDetail>('PluginSkillDetail',active.id,entry.id):await desktop<ServerDetail>('PluginServerDetail',active.id,entry.id,refresh);if(sequence===detailSequence.current)setDetailData(data)}catch{if(sequence===detailSequence.current)setDetailError(true)}finally{if(sequence===detailSequence.current)setDetailBusy(false)}};
  useEffect(()=>{if(!detail||!active)return;void fetchDetail(detail.kind,detail.entry)},[detail?.kind,detail?.entry.id,active?.id,active?.version,active?.status,snapshot?.revision]);
  useEffect(()=>{if(!windowVisible||detail?.kind!=='server'||!detailData||!('state' in detailData)||detailData.state!=='pending'||pendingChecks>=4||detailBusy)return;const timer=window.setTimeout(()=>{setPendingChecks(n=>n+1);void fetchDetail('server',detail.entry,true)},2000);return()=>window.clearTimeout(timer)},[windowVisible,detail?.entry.id,detailData,detailBusy,pendingChecks]);
@@ -83,32 +111,123 @@ export function PluginSettings({visible:windowVisible=true}:{visible?:boolean}={
   if(server)return t('settings.pluginIssueServer',{name:contribution(server).name});
   return '';
  }).filter(Boolean))];
- useSettingsTrail(active?[{label:t('settings.plugins'),open:()=>goBack(false)},{label:title(active)}]:[],windowVisible);
+ useSettingsTrail(active?[{label:t('settings.plugins'),open:goBack},{label:title(active)}]:[],windowVisible);
  const activeIssueLabels=active?issueLabels(active):[];
- return <section className="plugin-settings">
-  {active?<>
-   <header className="plugin-detail-head"><PluginIcon title={title(active)} icon={active.icon}/><div className="plugin-detail-identity"><h1 ref={titleRef} tabIndex={-1}>{title(active)}</h1>{active.publisher&&<p>{active.publisherUrl?<button type="button" className="plugin-link" onClick={()=>void openLink(active.publisherUrl!)}>{active.publisher}</button>:active.publisher}</p>}</div><div className="plugin-head-actions">{actionButton(active)}{active.installed&&!active.builtin&&<div className="plugin-more-wrap"><button type="button" className="plugin-more" aria-label={t('settings.pluginMore')} aria-expanded={more} onClick={()=>{setMore(!more);setConfirmRemove(false)}} disabled={!!busy}><DotsThreeIcon size={18} weight="bold" aria-hidden="true"/></button>{more&&<div className="plugin-more-menu">{confirmRemove?<><span>{t('settings.pluginConfirmRemove')}</span><button type="button" disabled={!!busy} onClick={()=>void change(active.id,'uninstall')}>{busy?.action==='uninstall'?busyLabel('uninstall'):actionLabel('uninstall')}</button><button type="button" disabled={!!busy} onClick={()=>setConfirmRemove(false)}>{t('settings.pluginCancelRemove')}</button></>:<button type="button" disabled={!!busy} onClick={()=>setConfirmRemove(true)}>{actionLabel('uninstall')}</button>}</div>}</div>}</div></header>
-   <p className="plugin-description">{active.description}</p>
-   <div className="plugin-facts"><span>{t('settings.pluginVersion')} {active.version}</span>{(active.bundled||active.sourceUrl)&&<span>{active.bundled?t('settings.pluginBundledSource'):<button type="button" className="plugin-link" onClick={()=>void openLink(active.sourceUrl!)}>{t('settings.pluginSourceLink')}</button>}</span>}<span className={active.status==='failed'?'plugin-status-failed':''} data-status={active.status}>{statusLabel(active.status,t)}</span></div>
-   {active.connection&&<section className="plugin-connect" aria-label={t('settings.pluginConnection')}><h2>{t('settings.pluginConnection')}</h2>{active.connection.kind==='oauth'?<>
-    <p>{t('settings.pluginOAuthIntro')}</p>
-    {active.connection.state==='unsupported'?<p>{t('settings.pluginOAuthUnavailable')}</p>:active.connection.state==='pending'?<div className="plugin-credential-row"><span>{t('settings.pluginOAuthPending')}</span><button type="button" disabled={connectionBusy} onClick={()=>void oauthAction(active,'PluginOAuthCancel')}>{t('common.cancel')}</button></div>:active.installed&&<div className="plugin-credential-row"><span>{active.connection.state==='configured'?t('settings.pluginOAuthConnected'):active.connection.state==='authentication_required'?t('settings.pluginOAuthReauthorize'):t('settings.pluginConnection_not_configured')}</span><div><button type="button" disabled={connectionBusy} onClick={()=>void oauthAction(active,'PluginOAuthStart')}>{active.connection.stored?t('settings.pluginChangeConnection'):t('settings.pluginConnect')}</button>{active.connection.stored&&<button type="button" className="plugin-clear" disabled={connectionBusy} onClick={()=>void saveConnection(active,true)}>{t('settings.pluginClearConnection')}</button>}</div></div>}
-    {connectionError&&<p role="alert">{t('settings.pluginConnectionSaveFailed')}</p>}
-   </>:<>
-    {active.connection.kind==='oauth-or-token'&&<div className="plugin-device-oauth"><p>{t('settings.pluginGitHubOAuthIntro')}</p>{active.connection.installUrl&&<button type="button" className="plugin-link" onClick={()=>void openLink(active.connection!.installUrl!)}>{t('settings.pluginGitHubSelectRepositories')}</button>}{!active.connection.oauthAvailable?<p role="status">{t('settings.pluginGitHubOAuthSetup')}</p>:active.connection.state==='pending'?<div className="plugin-credential-row"><span>{t('settings.pluginGitHubOAuthCode')} <strong className="plugin-device-code">{active.connection.userCode}</strong></span><button type="button" disabled={connectionBusy} onClick={()=>void oauthAction(active,'PluginOAuthCancel')}>{t('common.cancel')}</button></div>:active.installed&&<div className="plugin-credential-row"><span>{active.connection.mode==='oauth'&&active.connection.state==='configured'?t('settings.pluginGitHubOAuthConnected'):active.connection.state==='authentication_required'?t('settings.pluginOAuthReauthorize'):t('settings.pluginGitHubOAuthReady')}</span><div><button type="button" disabled={connectionBusy} onClick={()=>void oauthAction(active,'PluginOAuthStart')}>{active.connection.mode==='oauth'&&active.connection.state==='authentication_required'?t('settings.pluginOAuthReauthorize'):active.connection.mode==='oauth'?t('settings.pluginGitHubOAuthAuthorizeAgain'):t('settings.pluginGitHubOAuthStart')}</button>{active.connection.mode==='oauth'&&active.connection.stored&&<button type="button" className="plugin-clear" disabled={connectionBusy} onClick={()=>void saveConnection(active,true)}>{t('settings.pluginClearConnection')}</button>}</div></div>}{active.connection.oauthError&&<p role="alert">{t('settings.pluginGitHubOAuthFailed')}</p>}</div>}
-    {active.connection.mode!=='oauth'&&active.connection.state==='configured'?<div className="plugin-credential-row"><span><strong>{active.connection.kind==='api-key'?t('settings.pluginAPIKey'):t('settings.pluginToken')}</strong><small aria-label={t('settings.pluginCredentialSaved')}>•••••••• · {t('settings.pluginCredentialSaved')}</small></span><div><button ref={connectionButtonRef} type="button" disabled={connectionBusy} onClick={beginConnection}>{t('settings.pluginChangeConnection')}</button><button type="button" className="plugin-clear" disabled={connectionBusy} onClick={()=>void saveConnection(active,true)}>{t('settings.pluginClearConnection')}</button></div></div>:active.installed&&active.connection.state!=='pending'&&<button ref={connectionButtonRef} type="button" className="plugin-connect-start" disabled={connectionBusy} onClick={beginConnection}>{active.connection.kind==='oauth-or-token'?t('settings.pluginGitHubTokenOption'):t('settings.pluginConnect')}</button>}
-    {connectionOpen&&active.installed&&<div className="plugin-connect-editor"><label><span>{active.connection.kind==='api-key'?t('settings.pluginAPIKey'):t('settings.pluginToken')}</span><input type="password" autoComplete="off" autoFocus value={connectionInput} onChange={event=>setConnectionInput(event.target.value)} disabled={connectionBusy} /></label>{active.connection.trustCA&&<label className="plugin-ca-input"><span>{t('settings.pluginTrustedCA')}{active.connection.hasCA&&` · ${t('settings.pluginCASaved')}`}</span><textarea rows={3} value={caInput} onChange={event=>setCAInput(event.target.value)} disabled={connectionBusy} /></label>}<div className="plugin-connect-editor-actions"><button type="button" disabled={connectionBusy} onClick={()=>{setConnectionOpen(false);setConnectionInput('');setCAInput('');connectionButtonRef.current?.focus()}}>{t('common.cancel')}</button><button type="button" className="primary" disabled={connectionBusy||!connectionInput.trim()} onClick={()=>void saveConnection(active,false)}>{connectionBusy?t('settings.pluginSaving'):t('settings.pluginSaveConnection')}</button></div></div>}
-    {connectionError&&<p role="alert">{t('settings.pluginConnectionSaveFailed')}</p>}
-   </>}{active.connection.helpUrl&&<button type="button" className="plugin-link plugin-credential-help" onClick={()=>void openLink(active.connection!.helpUrl!)}>{t(active.connection.kind==='oauth'?'settings.pluginOAuthHelp':'settings.pluginConnectionHelp')}</button>}</section>}
+ const connection=active?.connection;
+ const device=connection?.kind==='oauth-or-token';
+ const canOAuth=connection?.kind==='oauth'||(device&&connection.oauthAvailable);
+ const pending=connection?.state==='pending';
+ const configured=connection?.state==='configured';
+ const usingOAuth=connection?.kind==='oauth'||connection?.mode==='oauth';
+ const savedToken=configured&&!usingOAuth;
+ const locked=!!busy||connectionBusy;
+ const repository=device?connection?.installUrl:undefined;
+ const help=connection?.helpUrl!==repository?connection?.helpUrl:undefined;
+ const showHelp=active?.installed&&!pending&&help&&(!configured||connectionOpen)&&(!device||connectionOpen||!canOAuth);
+ const manage=[];
+ if(active?.installed&&!connectionOpen){
+  if(repository&&configured)manage.push({label:t('settings.pluginGitHubSelectRepositories'),action:()=>void openLink(repository)});
+  if(connection?.stored&&!pending)manage.push({label:t(usingOAuth?'settings.pluginRemoveAuthorization':'settings.pluginClearConnection'),action:()=>void saveConnection(active,true)});
+  if(!active.builtin)manage.push({label:actionLabel('uninstall'),action:()=>setConfirmRemove(true)});
+ }
+ const source=active?.sourceUrl;
+ const publisher=active?.publisherUrl;
+ const link=(url:string,label:string)=><button type="button" className="plugin-link" onClick={()=>void openLink(url)}>{label}</button>;
+ const stateText=!connection||savedToken?'':connection.state==='unsupported'?t('settings.pluginOAuthUnavailable')
+  :!active?.installed?t('settings.pluginInstallFirst')
+  :pending?t('settings.pluginOAuthPending')
+  :configured?t(device?'settings.pluginGitHubOAuthConnected':'settings.pluginOAuthConnected')
+  :connection.state==='authentication_required'?t('settings.pluginOAuthReauthorize')
+  :connectionLabel(connection.state,t);
+ const routineStatus=(item:Plugin)=>item.status==='ready'||item.status==='enabled';
+ const rowStatus=(item:Plugin)=>{
+  if(!item.installed||((installedOnly||installedCount===items.length)&&routineStatus(item)))return '';
+  return statusLabel(item.status,t);
+ };
+ const showPackageStatus=active&&(!connection||(!routineStatus(active)&&!['needs_connection','available','unavailable'].includes(active.status)));
+ const helpLabel=t(connection?.kind==='oauth'?'settings.pluginOAuthHelp':'settings.pluginConnectionHelp');
+ return <section ref={root} className="plugin-settings">
+  {active?<div className="channel-setup-page plugin-detail">
+   {!!manage.length&&<SettingsPageActions>
+    <button type="button" className="plugin-more" aria-label={t('settings.pluginMore')} aria-expanded={!!more} onClick={event=>setMore(event.currentTarget)} disabled={locked}><DotsThreeIcon size={18} weight="bold" aria-hidden="true"/></button>
+    {more&&<SettingsActionMenu anchor={more} title={t('settings.pluginMore')} items={manage} onClose={()=>setMore(null)}/>}
+   </SettingsPageActions>}
+   {confirmRemove&&<SettingsDialog title={t('settings.pluginConfirmRemove')} busy={!!busy} onClose={()=>setConfirmRemove(false)}>
+    <p>{title(active)}</p>
+    <button type="button" disabled={!!busy} onClick={()=>setConfirmRemove(false)}>{t('settings.pluginCancelRemove')}</button>
+    <button type="button" disabled={!!busy} onClick={()=>void change(active.id,'uninstall')}>{busy?.action==='uninstall'?busyLabel('uninstall'):actionLabel('uninstall')}</button>
+   </SettingsDialog>}
+   <div className="plugin-detail-head channel-setup">
+    <PluginIcon title={title(active)} icon={active.icon}/>
+    <h1 ref={titleRef} tabIndex={-1}>{title(active)}</h1>
+    <p className="channel-setup-description">{active.description}</p>
+    {showPackageStatus&&<div className="plugin-facts"><span data-status={active.status}>{statusLabel(active.status,t)}</span></div>}
+    {!connectionOpen&&!pending&&mainAction(active)!=='retry'&&actionButton(active)}
+    {connection&&<section className="plugin-connect" aria-label={t('settings.pluginConnection')}>
+     <div className="plugin-credential-row" data-saved={configured} role="status">
+      {savedToken?<><strong>{t(connection.kind==='api-key'?'settings.pluginAPIKey':'settings.pluginToken')}</strong> <small>•••••••• · {t('settings.pluginCredentialSaved')}</small></>:stateText}
+     </div>
+     {pending?<div>
+      {device&&connection.userCode&&<p>{t('settings.pluginGitHubOAuthCode')} <strong className="plugin-device-code">{connection.userCode}</strong></p>}
+      <button type="button" disabled={locked} onClick={()=>void oauthAction(active,'PluginOAuthCancel')}>{t('common.cancel')}</button>
+     </div>:active.installed&&connection.state!=='unsupported'&&<>
+      {!connectionOpen&&<>
+       {canOAuth&&!configured&&<p>{t(device?'settings.pluginGitHubOAuthIntro':'settings.pluginOAuthIntro')}</p>}
+       {device&&!canOAuth&&!savedToken&&<p>{t('settings.pluginGitHubOAuthSetup')}</p>}
+       {repository&&!configured&&<div>{link(repository,t('settings.pluginGitHubSelectRepositories'))}</div>}
+       {canOAuth&&<button type="button" className={savedToken?'text-action':configured?'':'primary channel-setup-primary'} disabled={locked} onClick={()=>void oauthAction(active,'PluginOAuthStart')}>
+        {usingOAuth&&connection.stored?t('settings.pluginAuthorizeAgain'):t(device?'settings.pluginGitHubOAuthStart':'settings.pluginConnect')}
+       </button>}
+      </>}
+      {connection.kind!=='oauth'&&<>
+       <button ref={connectionButtonRef} type="button" hidden={connectionOpen} className={'plugin-connect-start '+(!canOAuth&&!configured?'primary channel-setup-primary':canOAuth&&!savedToken?'text-action':'')} disabled={locked} onClick={beginConnection}>
+        {savedToken?t('settings.pluginChangeConnection'):device?t(canOAuth?'settings.pluginGitHubTokenOption':'settings.pluginUseToken'):t('settings.pluginConnect')}
+       </button>
+       {connectionOpen&&<div className="plugin-connect-editor">
+        <label><span>{connection.kind==='api-key'?t('settings.pluginAPIKey'):t('settings.pluginToken')}</span><input type="password" autoComplete="off" autoFocus value={connectionInput} onChange={event=>setConnectionInput(event.target.value)} disabled={connectionBusy} /></label>
+        {connection.trustCA&&<label className="plugin-ca-input"><span>{t('settings.pluginTrustedCA')}{connection.hasCA&&` · ${t('settings.pluginCASaved')}`}</span><textarea rows={3} value={caInput} onChange={event=>setCAInput(event.target.value)} disabled={connectionBusy} /></label>}
+        <div className="plugin-connect-editor-actions">
+         <button type="button" disabled={connectionBusy} onClick={cancelConnection}>{t('common.cancel')}</button>
+         <button type="button" className="primary" disabled={connectionBusy||!connectionInput.trim()} onClick={()=>void saveConnection(active,false)}>{connectionBusy?t('settings.pluginSaving'):t('settings.pluginSaveConnection')}</button>
+        </div>
+       </div>}
+      </>}
+     </>}
+     {help&&showHelp&&<div>{link(help,helpLabel)}</div>}
+     {connection.oauthError&&<p role="alert">{t('settings.pluginGitHubOAuthFailed')}</p>}
+     {connectionError&&<p role="alert">{t('settings.pluginConnectionSaveFailed')}</p>}
+    </section>}
+   </div>
    {section(t('settings.pluginSkills'),'skill',active.skills||[])}
    {section(t('settings.pluginMCPServers'),'server',active.mcpServers||[])}
    {!!active.issues?.length&&<div className="plugin-issues" role="status"><span>{activeIssueLabels.length?activeIssueLabels.join(' · '):t('settings.pluginIssue')}</span><button type="button" onClick={()=>void (active.issues?.some(i=>i.component==='runtime')?change(active.id,'retry'):load())} disabled={!!busy}>{t('settings.pluginRetry')}</button></div>}
-  </>:<>
-   <h1 ref={titleRef} tabIndex={-1}>{t('settings.plugins')}</h1>
-   <div className="plugin-tabs" role="group" aria-label={t('settings.pluginViews')}><button type="button" aria-pressed={view==='browse'} onClick={()=>setView('browse')}>{t('settings.pluginsBrowse')}</button><button type="button" aria-pressed={view==='installed'} onClick={()=>setView('installed')}>{t('settings.pluginsInstalled')}{installedCount>0&&<span className="plugin-count">{installedCount}</span>}</button></div>
-   {visible.length?<div className="plugin-list">{visible.map(item=><div className="plugin-row" key={item.id}><button type="button" className="plugin-row-open" onClick={event=>open(item,event.detail===0)} aria-label={`${t('settings.pluginOpenDetails',{name:title(item)})} ${item.installed?statusLabel(item.status,t):''}`}><PluginIcon title={title(item)} icon={item.icon}/><span className="plugin-row-main"><strong>{title(item)}</strong><small>{item.description}</small></span>{item.installed&&<span className="plugin-row-status" data-status={item.status}>{statusLabel(item.status,t)}</span>}</button>{(!item.installed||item.status==='failed')&&actionButton(item,true)}{actionError?.id===item.id&&<span className="plugin-action-error" role="alert">{t('settings.pluginsChangeFailed')} <button onClick={()=>void change(item.id,actionError.action)}>{t('settings.pluginRetry')}</button></span>}</div>)}</div>:<p className="plugin-empty">{view==='installed'?t('settings.pluginsNoneInstalled'):t('settings.pluginsNoneAvailable')}</p>}
+   <details className="plugin-info" key={active.id}>
+    <summary><SettingsChevron/>{t('settings.pluginInfo')}</summary>
+    {!showPackageStatus&&active.installed&&<span>{t('settings.pluginsInstalled')}</span>}
+    {help&&!showHelp&&link(help,helpLabel)}
+    <span>{t('settings.pluginVersion')} {active.version}</span>
+    {active.publisher&&active.publisher!==title(active)&&(!publisher||publisher===source||publisher===help||publisher===repository)&&<span>{active.publisher}</span>}
+    {active.bundled&&<span>{t('settings.pluginBundledSource')}</span>}
+    {source&&source!==repository&&source!==help&&link(source,t('settings.pluginSourceLink'))}
+    {publisher&&publisher!==source&&publisher!==repository&&publisher!==help&&link(publisher,active.publisher||title(active))}
+   </details>
+  </div>:<>
+   <SettingsPageActions><label className="plugin-filter"><input type="checkbox" ref={filter} checked={installedOnly} onChange={event=>setInstalledOnly(event.target.checked)}/>{t('settings.pluginsInstalledOnly')} ({installedCount})</label></SettingsPageActions>
+   {visible.length?<div className="plugin-list">{visible.map(item=>{
+    const status=rowStatus(item);
+    return <div className="plugin-row" key={item.id}>
+     <button type="button" className="plugin-row-open" data-id={item.id} onClick={event=>open(item,event.detail===0)} aria-label={`${t('settings.pluginOpenDetails',{name:title(item)})} ${status}`}>
+      <PluginIcon title={title(item)} icon={item.icon}/>
+      <span className="plugin-row-main"><strong>{title(item)}</strong><small>{item.description}</small></span>
+      {status&&<span className="plugin-row-status" data-status={item.status}>{status}</span>}
+      {item.installed&&<CaretRightIcon className="plugin-chevron" size={15} aria-hidden="true"/>}
+     </button>
+     {(!item.installed||item.status==='failed')&&actionButton(item,true)}
+     {actionError?.id===item.id&&<span className="plugin-action-error" role="alert">{t('settings.pluginsChangeFailed')} <button onClick={()=>void change(item.id,actionError.action)}>{t('settings.pluginRetry')}</button></span>}
+    </div>;
+   })}</div>:<p className="plugin-empty">{installedOnly?t('settings.pluginsNoneInstalled'):t('settings.pluginsNoneAvailable')}</p>}
   </>}
-  {active&&actionError?.id===active.id&&<p role="alert">{t('settings.pluginsChangeFailed')} <button onClick={()=>void change(active.id,actionError.action)}>{t('settings.pluginRetry')}</button></p>}
+  {active&&actionError?.id===active.id&&<p className="plugin-error" role="alert">{t('settings.pluginsChangeFailed')} <button onClick={()=>actionError.action==='uninstall'?setConfirmRemove(true):void change(active.id,actionError.action)}>{t('settings.pluginRetry')}</button></p>}
   {error&&<Recovery message={error} onRetry={()=>void load()}/>}
   {snapshot?.syncState==='failed'&&!snapshot.items.some(item=>item.installed&&item.status==='failed')&&<div className="plugin-error" role="status"><span>{t('settings.pluginSyncFailed')}</span><button type="button" onClick={()=>void load()}>{t('settings.pluginRefresh')}</button></div>}
   {snapshot?.syncState==='pending'&&!snapshot.items.some(item=>item.installed&&item.status==='pending')&&<p className="plugin-sync" role="status">{t('settings.pluginSyncPending')}</p>}

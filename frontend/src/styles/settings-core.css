@@ -135,8 +135,18 @@
   min-width: 174px;
 }
 
-.shortcut-setting {
-  border: 0;
+.capture-options {
+  margin-inline-start: 18px;
+}
+
+.settings-window .capture-options .setting-row {
+  min-height: 56px;
+  padding-block: 11px;
+  gap: 12px;
+}
+
+.capture-options .shortcut-setting + .shortcut-setting {
+  border-top: 1px solid var(--caelis-border-subtle);
 }
 
 .settings-window .shortcut-editor {
