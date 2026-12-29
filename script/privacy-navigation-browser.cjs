@@ -3,11 +3,12 @@ async(page)=>{
  await page.unroute('**/api/v1/**');
 
  await page.goto(base+'/desktop-settings-preview.html?section=permissions');
- await page.getByText('终端预览',{exact:false}).waitFor();
+ await page.locator('#permission-screenCapture').waitFor();
+ if(await page.locator('#permission-automation,#permission-accessibility').count())throw Error('retired permissions');
  const results=[];
  for(const width of [1040,680,520]){
   await page.setViewportSize({width,height:800});
-  const alignment=await page.evaluate(()=>{const sels=['.permission-intro','.permission-list','.permission-system-note','.permission-privacy','.permission-repair-entry'];return {width:innerWidth,left:sels.map(s=>Math.round(document.querySelector(s).getBoundingClientRect().left)),overflow:document.documentElement.scrollWidth>innerWidth,requests:fixtureCalls.filter(c=>/RequestSystem|ResetSystem|OpenSystem/.test(c))}});
+  const alignment=await page.evaluate(()=>{const sels=['.permission-list','.permission-footer'];return {width:innerWidth,left:sels.map(s=>Math.round(document.querySelector(s).getBoundingClientRect().left)),overflow:document.documentElement.scrollWidth>innerWidth,requests:fixtureCalls.filter(c=>/RequestSystem|ResetSystem|OpenSystem/.test(c))}});
   if(alignment.overflow||new Set(alignment.left).size!==1||alignment.requests.length)throw Error(JSON.stringify(alignment));
   results.push(alignment);await page.screenshot({path:out+'/privacy-'+width+'.png'});
  }

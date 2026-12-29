@@ -51,18 +51,15 @@ type Service struct {
 	capture                 captureState
 	permissionGuide         permissionGuide
 	featureGuide            permissionGuide
-	workerTaskView          func(context.Context, string) (bool, error)
 	workerTaskSelection     string
 	workerTasks             func() []api.Task
 	openWorkerHistory       func(id string, toggle bool)
-	workerTerminalAvailable func(context.Context, string) bool
 	openWorkerTask          func(api.Task) error
 	closeWorkerWindow       func(string)
 	updateWorkerWindowTitle func(string, string)
 	closeWorkerContext      func() bool
 	workerWindowsOpen       func() bool
 	workerWindowsChanged    func(string)
-	terminalChoices         func() []taskterminal.Choice
 	taskWindows             taskWindowController
 	taskWindowEvents        map[string]taskterminal.WindowEvent
 	taskWindowPrompt        string
@@ -494,8 +491,4 @@ func (s *Service) Gesture(action string) error {
 		return nil
 	}
 	return errors.New("角色动作暂不可用")
-}
-
-func (s *Service) OpenTaskTerminal(id string) error {
-	return s.openTask(context.Background(), id)
 }

@@ -316,17 +316,6 @@ func (d *macDriver) tasks(data string) {
 	defer C.free(unsafe.Pointer(value))
 	application.InvokeSync(func() { C.bot_tasks(d.pointer, value) })
 }
-func (d *macDriver) taskFailure(message string) {
-	value := C.CString(message)
-	defer C.free(unsafe.Pointer(value))
-	application.InvokeSync(func() { C.bot_task_failure(d.pointer, value) })
-}
-func (d *macDriver) taskOpening(id, message string) {
-	identifier, value := C.CString(id), C.CString(message)
-	defer C.free(unsafe.Pointer(identifier))
-	defer C.free(unsafe.Pointer(value))
-	application.InvokeSync(func() { C.bot_task_opening(d.pointer, identifier, value) })
-}
 
 func (d *macDriver) expandBubble(expanded bool) {
 	application.InvokeSync(func() {
@@ -530,12 +519,6 @@ func (d *macDriver) language(locale i18n.Locale) {
 	value := C.CString(string(data))
 	defer C.free(unsafe.Pointer(value))
 	application.InvokeSync(func() { C.bot_language(d.pointer, value) })
-}
-
-func (d *macDriver) taskTransitions(data string) {
-	value := C.CString(data)
-	defer C.free(unsafe.Pointer(value))
-	application.InvokeSync(func() { C.bot_task_transitions(d.pointer, value) })
 }
 
 func resizeMacContextWindow(window *application.WebviewWindow, width, height int) {

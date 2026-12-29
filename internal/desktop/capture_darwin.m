@@ -1353,7 +1353,7 @@ static NSImage *botCaptureSaveIcon(void) {
     [self refresh];
     self.previousApp=NSWorkspace.sharedWorkspace.frontmostApplication;
     if(bot_screen_capture_denied()) {
-        NSAlert *alert=[NSAlert new];alert.messageText=[self text:@"capture.permission" fallback:@"Allow screen capture in Settings → Permissions, then try again."];
+        NSAlert *alert=[NSAlert new];alert.messageText=[self text:@"capture.permission" fallback:@"Allow screen capture in Settings → Privacy & permissions, then try again."];
         [alert addButtonWithTitle:[self text:@"capture.ok" fallback:@"OK"]];[alert runModal];return;
     }
     if(@available(macOS 14.0,*)) {

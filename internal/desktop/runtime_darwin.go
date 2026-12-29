@@ -23,7 +23,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/diagnosticlog"
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/runtimeenv"
-	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -76,16 +75,6 @@ func Run(assets fs.FS) error {
 	} else {
 		diagnostics.Write(diagnosticlog.Record{Level: "info", Component: "environment", Code: "shell_environment_loaded", Reason: "user login and interactive shell exports loaded for native runtimes"})
 	}
-	s.terminalChoices = func() []taskterminal.Choice { return taskterminal.Choices(terminalInstalled) }
-	terminalWindows := taskterminal.NewWindowManager(filepath.Join(root, "Terminal"), func(ctx context.Context, path, terminal string) (taskterminal.Window, error) {
-		return s.openManagedTerminal(ctx, terminal, path)
-	}, core.WorkTerminal, s.taskWindowChanged, taskterminal.InputEpoch)
-
-	defer terminalWindows.Close()
-	s.taskWindows = terminalWindows
-	s.taskError = func(id string, err error) {
-		diagnostics.Write(diagnosticlog.Record{Level: "error", Component: "terminal", Code: "task_open_failed", Item: id, Reason: diagnosticlog.Reason(err.Error()), Fingerprint: diagnosticlog.Fingerprint([]byte(err.Error()))})
-	}
 	s.readClipboard = readMacClipboard
 	var nativeApp *application.App
 	var closeContextWindow func()
@@ -97,8 +86,6 @@ func Run(assets fs.FS) error {
 				// Drain/stop native surfaces while the AppKit loop is still alive.
 				// A permission poll can hold s.mu while awaiting InvokeSync; doing
 				// the first shutdown only on AppKit's OnShutdown can invert that wait.
-				terminalWindows.CancelAll()
-				terminalWindows.Close()
 				s.shutdown()
 				finished.Store(true)
 				nativeApp.Quit()
@@ -515,8 +502,6 @@ func Run(assets fs.FS) error {
 		startMacUpdater(s, core.PrepareUpdate, core.CancelUpdate, func() error {
 			quitting.Store(true)
 			err := core.Close()
-			terminalWindows.CancelAll()
-			terminalWindows.Close()
 			s.shutdown()
 			// Sparkle owns the following Apple quit event. Wails must permit
 			// that exact event after native shutdown, without sending its own

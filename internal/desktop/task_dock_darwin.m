@@ -265,12 +265,9 @@ static NSColor *dockColor(BOOL dark, uint32_t light, uint32_t night, CGFloat alp
 @property NSTimer *openTimer;
 @property NSTimer *closeTimer;
 @property NSTimer *promptTimer;
-@property NSTimer *openingTimer;
 @property NSUInteger hoverGeneration;
 @property NSArray<BotTaskButton *> *buttons;
-@property NSString *opening;
 @property(copy, nonatomic) NSDictionary *transitions;
-@property NSString *openingMessage;
 @property(nonatomic) BOOL shortcutHeld;
 @property BOOL shortcutPeek;
 @property id outsideMonitor;
@@ -429,10 +426,8 @@ static NSPanel *taskPanel(NSString *title) {
     BOOL reduced=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     for(BotTaskButton *button in self.buttons) {
         NSString *status=button.tag>=0 && (NSUInteger)button.tag<self.tasks.count ? self.tasks[button.tag][@"status"] : @"";
-        NSString *phase=button.tag>=0 ? self.transitions[self.tasks[button.tag][@"id"]] : nil;
-        BOOL opening=button.tag<0 ? (self.transitions.count>0 || self.opening.length>0) : (phase.length>0 || [self.tasks[button.tag][@"id"] isEqual:self.opening]);
         NSString *statusKey=[self activeStatus:status] ? @"taskRunning" : ([status isEqual:@"completed"] ? @"taskFinished" : ([status isEqual:@"approval"] || [status isEqual:@"waiting_approval"] || [status isEqual:@"awaiting_approval"] ? @"taskApproval" : ([status isEqual:@"unknown"] || [status isEqual:@"unconfirmed"] ? @"taskUnknown" : ([status isEqual:@"unavailable"] ? @"taskUnavailable" : ([status isEqual:@"failed"] ? @"taskFailed" : ([status isEqual:@"interrupted"] ? @"taskInterrupted" : @"taskIdle"))))));
-        button.statusText=opening?[self text:[phase isEqual:@"closing"]?@"taskClosing":([phase isEqual:@"opening"]?@"taskOpening":@"taskSwitching")]:[self text:statusKey];
+        button.statusText=[self text:statusKey];
         if(button.tag>=0) {
             button.detail=[self promptAt:button.tag];
             button.accessibilityLabel=button.detail;
@@ -445,7 +440,7 @@ static NSPanel *taskPanel(NSString *title) {
             else if([statusKey isEqual:@"taskApproval"]) button.statusSymbol=@"exclamationmark.circle";
             else button.statusSymbol=@"circle";
         }
-        button.loading=(self.visible || self.shortcutPeek) && (opening || (button.tag<0 ? anyActive : [self activeStatus:status]));
+        button.loading=(self.visible || self.shortcutPeek) && (button.tag<0 ? anyActive : [self activeStatus:status]);
         button.reducedMotion=reduced; [button updateProgress];
     }
     if(self.promptID) {
@@ -602,33 +597,11 @@ static NSPanel *taskPanel(NSString *title) {
     if(previewed)[self showPrompt:previewed];
     [self updateHitAt:NSEvent.mouseLocation];
 }
-- (void)showFailure:(NSString *)message {
-    if(self.notice)self.notice(@"",message,NO);
-}
-- (void)setTransitions:(NSDictionary *)transitions {
-    _transitions=[transitions copy];
-    [self updateActivity];
-}
-- (void)setOpening:(NSString *)identifier message:(NSString *)message {
-    [self.openingTimer invalidate];self.openingTimer=nil;
-    self.opening=identifier;self.openingMessage=message;
-    // Status changes must keep the actual mouse responder and hover target.
-    // Rebuilding the cards here loses a subsequent mouse-down/up mid-transition.
-    [self updateActivity];
-    if(self.notice)self.notice(@"",@"",YES);
-    if(identifier.length && message.length) {
-        __weak BotTaskDock *weak=self;
-        self.openingTimer=[NSTimer scheduledTimerWithTimeInterval:0.65 repeats:NO block:^(NSTimer *timer){
-            if(!weak.stopped && [weak.opening isEqual:identifier] && [weak.openingMessage isEqual:message] && weak.notice)weak.notice(identifier,message,YES);
-        }];
-    }
-}
 - (void)stop {
-    [self.openingTimer invalidate];self.openingTimer=nil;
     self.stopped=YES;
     [NSWorkspace.sharedWorkspace.notificationCenter removeObserver:self];
     self.visible=NO; [self collapse]; [self.window close];
     [self.promptWindow close];self.promptWindow=nil;
-    self.openTask=nil;self.gesture=nil;self.notice=nil;
+    self.openTask=nil;self.gesture=nil;
 }
 @end

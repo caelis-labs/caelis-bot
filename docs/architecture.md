@@ -20,7 +20,7 @@ renderer / browser → typed product operations and snapshots
 | `internal/backend/{codex,caelis,acp}` | Native protocol projection, execution bindings, policy, receipts and recovery |
 | `internal/bot`, `tasks`, `eventplan`, `eventcallback` | Identity, delegation, follow-ups, clock schedules and legacy callback recovery |
 | `internal/notebook`, `botskills` | Editable Markdown and application-scoped skill installation |
-| `internal/machines`, `taskterminal` | Peer routing and owned external task-observation lifecycles |
+| `internal/machines`, `taskterminal` | Peer routing and Windows terminal helper compatibility |
 | `internal/textchannel`, `telegram`, `weixin` | Shared interaction controls and independent authenticated channel ledgers |
 | `internal/plugins` | Reviewed portable packages, credentials and generation-fenced Runtime selection |
 | `internal/websurface`, `managedupdate` | Browser boundary and managed headless update boundary |
@@ -857,7 +857,7 @@ presentation state. Approvals and answers use the existing interaction owner
 and ledger. Explicit follow-ups use the same Task Manager and original request
 receipt. A stop is fenced by the observed execution. Web follow-up, receipt
 checks and stop require the browser's current editor lease. They use the
-Task Manager's receipts directly. Terminal attachment remains native.
+Task Manager's receipts directly.
 
 Manual workbench pastes share chat clipboard handling and previews. Each
 selection belongs to its Worker and runtime, separate from resident drafts.
@@ -930,11 +930,7 @@ or failed read alone cannot establish this condition. The original receipt,
 Bot history, execution reservation and reconciliation path remain intact.
 The renderer remembers the split and selected task. Observation,
 follow-up, stop and decisions continue through the original Manager and Runtime route.
-Closing the pane stops only observation. The terminal button checks the original local
-attach target and discovers available terminal apps on demand. The system default
-opens when there is a single choice. An existing window or uncertain launch keeps
-its original controller and identity. One-use attach receipts prove delivery,
-with launch and teardown bound to the original process identity. Browser task panes provide task observation and follow-up. The original Runtime
+Closing the pane stops only observation. Browser task panes provide task observation and follow-up. The original Runtime
 owns its own capacity feedback and retry behavior for each Worker.
 
 [machines](../internal/machines/service.go) keeps A's product task and B's isolated work
@@ -1253,7 +1249,12 @@ schedules no background work.
 Chat/settings retain independent windows and drafts; closing a native sheet/window grants
 no action. Capture owns immutable bytes, opaque handles and independent receipts; only
 confirmed annotated selections send, with negotiated image support checked at dispatch.
-Permission reads never prompt; ordinary enable never resets TCC. Explicit permission
+Caelis includes Desktop World and owns its macOS Accessibility and Screen
+Recording checks. Bot supplies no separate Desktop World installation or
+permission proxy. Bot uses ScreenCaptureKit for manual screenshots. A declined
+Settings request leaves navigation to the user. Notification consent follows an explicit request or an eligible alert.
+Startup and permission reads never request access. Enabling a feature never resets TCC.
+Explicit permission
 repair targets one category/current bundle, without Full Disk Access or database edits.
 Streaming/reduced-motion/visibility policies affect presentation only. Final text stays
 exact; controls and approval/Stop facts never wait for animation. Safe Markdown disables

@@ -20,12 +20,10 @@
   pointer-events: none;
 }
 
-.desktop-window-tools > button,
-.desktop-window-tools .worker-terminal-action {
+.desktop-window-tools > button {
   pointer-events: auto;
 }
 
-.worker-terminal-slot:empty { display: none; }
 
 .desktop-window-tools .chat-settings {
   border: 1px solid color-mix(in oklab, var(--caelis-border) 72%, transparent);
@@ -548,41 +546,6 @@
 .desktop-chat-pane[data-inactive] .history-surface { --chat-gutter: 14px; }
 .desktop-chat-pane[data-inactive] .chat-scroll { padding-block-end: 20px; }
 .desktop-chat-pane[data-inactive] .history-surface footer { padding-block-end: 12px; }
-
-.worker-terminal-action {
- position: relative;
- flex: none;
-}
-
-.worker-terminal-menu {
- position: absolute;
- z-index: 6;
- inset-block-start: calc(100% + 4px);
- inset-inline-end: 0;
- min-width: 164px;
- padding: 4px;
- border: 1px solid var(--line);
- border-radius: var(--radius-sm);
- background: var(--caelis-content);
- box-shadow: 0 8px 24px #0003;
-}
-
-.worker-terminal-menu button {
- display: block;
- width: 100%;
- padding: 6px 9px;
- border: 0;
- border-radius: 5px;
- background: transparent;
- color: var(--ink);
- text-align: start;
- white-space: nowrap;
-}
-
-.worker-terminal-menu button:hover,
-.worker-terminal-menu button:focus-visible {
- background: var(--caelis-hover);
-}
 
 /* A task with no timestamp should still sit under its tab, even in English. */
 :is(.worker-tab-tooltip,.worker-row-tip):not(:has(time)) {

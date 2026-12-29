@@ -156,7 +156,6 @@ export type DesktopMethod =
   | "OpenSystemPermissionSettings"
   | "OpenTelegramSetup"
   | "OpenWorkerTask"
-  | "OpenWorkerTerminal"
   | "PasteAttachments"
   | "PasteShortcutSettings"
   | "PasteWorkerAttachments"
@@ -229,9 +228,7 @@ export type DesktopMethod =
   | "WindowsCaptureReady"
   | "WindowsCaptureSlot"
   | "WindowsTaskDockState"
-  | "WindowsUIPerformance"
-  | "WorkerTerminalAvailable"
-  | "WorkerTerminalChoices";
+  | "WindowsUIPerformance";
 export interface Activity {
   kind: string;
   target: string;

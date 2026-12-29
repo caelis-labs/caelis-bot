@@ -7,13 +7,10 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 	"log"
-	"slices"
 )
 
 // Platform-specific operations such as placement remain in the native adapter.
 type taskWindowController interface {
-	Click(context.Context, string) error
-	ClickWithTerminal(context.Context, string, string) error
 	CancelAll()
 }
 
@@ -21,12 +18,6 @@ func (s *Service) taskSurfaceActive() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.started && !s.stopped
-}
-
-func (s *Service) taskWindowAllowed(id string) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.started && !s.stopped && slices.ContainsFunc(s.taskPreviews, func(t api.TaskPreview) bool { return t.ID == id })
 }
 
 // Projection only: callbacks cannot issue window mutations. Sequence fencing
@@ -87,7 +78,10 @@ func (s *Service) taskWindowChanged(id string, event taskterminal.WindowEvent) {
 		data, _ := json.Marshal(busy)
 		d.taskTransitions(string(data))
 	}
-	if d, ok := s.native.(taskDriver); ok {
+	if d, ok := s.native.(interface {
+		taskFailure(string)
+		taskOpening(string, string)
+	}); ok {
 		promptKey := opening
 		if closing {
 			promptKey += "/closing"
@@ -127,8 +121,6 @@ func taskWindowErrorKey(err error) string {
 		return "native.taskTerminalClosePending"
 	case errors.Is(err, taskterminal.ErrUnconfirmed):
 		return "native.taskTerminalUnconfirmed"
-	case errors.Is(err, taskterminal.ErrUnsupportedDefault):
-		return "native.defaultTerminalUnsupported"
 	case errors.Is(err, taskterminal.ErrWindowPermission):
 		return "native.taskTerminalPermission"
 	case errors.Is(err, taskterminal.ErrWindowUnsupported):

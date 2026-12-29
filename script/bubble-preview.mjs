@@ -1001,7 +1001,7 @@ export const Call={ByName:async(name,...args)=>{
    if(window.fixtureWorkerUnavailable)throw Error('fixture task unavailable');
    return;
   }
-  if(['OpenHistory','OpenMessageLink','DismissPreview','Interrupt','ToggleTaskDock','ToggleWorkerTask','OpenTaskTerminal','OpenWorkerTerminal'].includes(method))window.fixtureBubbleCalls.push(method);
+  if(['OpenHistory','OpenMessageLink','DismissPreview','Interrupt','ToggleTaskDock','ToggleWorkerTask'].includes(method))window.fixtureBubbleCalls.push(method);
  }
  if(method==='Interrupt')window.fixtureSet('stop');
  if(method==='DismissPreview')snapshot.previewDismissed=true;

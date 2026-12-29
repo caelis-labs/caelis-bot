@@ -1387,8 +1387,7 @@ dialog.runtime-model-compact.runtime-popover-dialog[open]::backdrop {
   .settings-window .general-settings .settings-select,
   .settings-window .general-settings .runtime-segments,
   .settings-window .general-settings .size-control,
-  .settings-window .settings-select:has(#interface-language),
-  .settings-window .terminal-choice {
+  .settings-window .settings-select:has(#interface-language) {
     max-width: none;
   }
 

@@ -22,10 +22,3 @@ func validLocalEndpoint(endpoint string) bool {
 	volume := filepath.VolumeName(path)
 	return filepath.IsAbs(path) && len(volume) == 2 && volume[1] == ':'
 }
-func NativeTerminalPreference(id string) bool {
-	return id == "windows-console" || id == "windows-terminal"
-}
-func ValidateCustomCommand(command string) error {
-	_, err := WindowsTemplateArgs(command, `C:\Bot\caelis-terminal.exe`, `C:\Bot\launch.command`)
-	return err
-}

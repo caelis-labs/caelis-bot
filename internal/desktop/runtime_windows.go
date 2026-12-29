@@ -158,7 +158,6 @@ func runWindows(assets fs.FS, showError func(string)) (result error) {
 	defer core.Close()
 	s.loginAtLogin = newWindowsLoginAtLogin()
 	s.readClipboard = readWindowsClipboard
-	s.terminalChoices = taskterminal.WindowsChoices
 	terminalGate := &windowsTerminalGate{}
 	openConsole := func(ctx context.Context, path, terminal string) (taskterminal.Window, error) {
 		return terminalGate.launch(ctx, func() (taskterminal.Window, error) {

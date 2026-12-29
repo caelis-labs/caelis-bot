@@ -15,6 +15,5 @@
   <key>LSUIElement</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>NSHighResolutionCapable</key><true/>
-  <key>NSScreenCaptureUsageDescription</key><string>Cache a local still preview of an explicitly opened task terminal. No continuous recording.</string>
-  <key>NSAppleEventsUsageDescription</key><string>Caelis Bot uses automation to open and manage the task terminal connections you choose.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Caelis Bot takes a screenshot when you start a capture. You choose what to send.</string>
 </dict></plist>

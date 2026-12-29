@@ -9,7 +9,6 @@ import (
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 	"github.com/caelis-labs/caelis-bot/internal/contentpack"
 	"github.com/caelis-labs/caelis-bot/internal/plugins"
-	"github.com/caelis-labs/caelis-bot/internal/taskterminal"
 	"github.com/caelis-labs/caelis-bot/internal/telegram"
 	"github.com/caelis-labs/caelis-bot/internal/updates"
 	"github.com/caelis-labs/caelis-bot/internal/weixin"
@@ -47,9 +46,6 @@ type rendererMethods interface {
 	OpenWorkerTask(id string) error
 	ToggleWorkerTask(id string) error
 	UpdateWorkerTaskWindowTitle(id, title string)
-	WorkerTerminalAvailable(ctx context.Context, id string) bool
-	OpenWorkerTerminal(ctx context.Context, id, terminal string) error
-	WorkerTerminalChoices(id string) ([]taskterminal.Choice, error)
 	PreviewWorkerRead(id string) (ArtifactPreview, error)
 	PasteWorkerAttachments(task string) (PasteResult, error)
 	RemoveWorkerFiles(task string, ids []string)

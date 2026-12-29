@@ -46,7 +46,7 @@ node script/configure-updates.mjs "$BOT_BUNDLE/Contents/Info.plist"
 python3 script/caelis-runtime.py stage "$BOT_BUNDLE"
 bash script/sign-caelis-runtime.sh "$BOT_BUNDLE" "$BOT_BUILD_SIGN_IDENTITY" "$BOT_BUILD_SIGN_MODE"
 bash script/sign-sparkle.sh "$BOT_BUNDLE" "$BOT_BUILD_SIGN_IDENTITY" "$BOT_BUILD_SIGN_MODE"
-BOT_BUILD_SIGN_ARGS=(--force --sign "$BOT_BUILD_SIGN_IDENTITY" --identifier "$BOT_APP_ID" --entitlements "$BOT_ROOT/resources/macos/entitlements.plist")
+BOT_BUILD_SIGN_ARGS=(--force --sign "$BOT_BUILD_SIGN_IDENTITY" --identifier "$BOT_APP_ID")
 if [[ "$BOT_BUILD_SIGN_MODE" == development ]]; then BOT_BUILD_SIGN_ARGS+=(--options runtime --timestamp=none); fi
 codesign "${BOT_BUILD_SIGN_ARGS[@]}" "$BOT_BUNDLE"
 bash script/verify-signature.sh "$BOT_BUNDLE" "$BOT_BUILD_SIGN_MODE" app "$BOT_APP_ID"

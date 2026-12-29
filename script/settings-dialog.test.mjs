@@ -229,6 +229,7 @@ function matchesSelector(el, selector) {
  if (trimmed === '[data-select-open="true"]') {
   return el.getAttribute('data-select-open') === 'true';
  }
+ if (trimmed.startsWith('#')) return el.id === trimmed.slice(1);
  if (trimmed.startsWith('.')) {
   const cls = trimmed.slice(1);
   return (el.className || '').split(/\s+/).includes(cls);
@@ -794,8 +795,10 @@ test('PermissionSettings renders footer repair trigger, icon manage action witho
  });
 
  const calls = [];
+ let notificationStatus = 'authorized';
  const mockCall = async (method, ...args) => {
   calls.push([method, ...args]);
+  if (method === 'RequestSystemPermission') return {state:args[0]==='notifications'?'requested':'settingsRequired'};
   if (method === 'SystemPermissions') {
    return {
     supported: true,
@@ -804,8 +807,8 @@ test('PermissionSettings renders footer repair trigger, icon manage action witho
     permissions: [
      { id: 'accessibility', status: 'authorized' },
      { id: 'screenCapture', status: 'permissionRequired' },
-     { id: 'automation', status: 'notRunning', target: 'Terminal' },
-     { id: 'notifications', status: 'authorized' },
+     { id: 'automation', status: 'managed' },
+     { id: 'notifications', status: notificationStatus },
     ],
    };
   }
@@ -816,7 +819,11 @@ test('PermissionSettings renders footer repair trigger, icon manage action witho
   root.render(React.createElement(React.StrictMode, null, React.createElement(PermissionSettings, { embedded: true, call: mockCall })));
  });
 
- const authorizedBtn = host.querySelector('#permission-accessibility') ?? host.querySelectorAll('button.permission-icon-action')[0];
+ assert.ok(calls.every(([method])=>method==='SystemPermissions'), 'opening settings only reads permissions');
+ assert.equal(host.querySelector('#permission-accessibility'), null, 'ignore a stale host row');
+ assert.equal(host.querySelectorAll('.permission-row').length, 2);
+ assert.equal(host.querySelector('#permission-automation'), null);
+ const authorizedBtn = host.querySelector('#permission-notifications');
  assert.ok(authorizedBtn, 'authorized permission row should use icon action button');
  assert.equal(authorizedBtn.textContent.trim(), '', 'icon action button should not render Manage text');
 
@@ -825,9 +832,27 @@ test('PermissionSettings renders footer repair trigger, icon manage action witho
   authorizedBtn.dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true }));
   await flushMacrotasks();
  });
- assert.ok(calls.some(([method, id]) => method === 'OpenSystemPermissionSettings' && id === 'accessibility'));
+ assert.ok(calls.some(([method, id]) => method === 'OpenSystemPermissionSettings' && id === 'notifications'));
  assert.equal(host.querySelector('.permission-feedback'), null, 'authorized row should not show turn-off hint');
 
+ const actOn = async button => React.act(async () => {
+  button.dispatchEvent(new FakeEvent('click', { bubbles: true, cancelable: true }));
+  await flushMacrotasks();
+ });
+ calls.length = 0;
+ notificationStatus = 'unavailable';
+ await actOn(host.querySelector('#permission-screenCapture'));
+ const actions = () => calls.filter(([method])=>method!=='SystemPermissions');
+ assert.deepEqual(actions(), [['RequestSystemPermission','screenCapture']]);
+ await actOn(host.querySelector('.permission-feedback').querySelector('button'));
+ assert.deepEqual(actions().at(-1), ['OpenSystemPermissionSettings','screenCapture']);
+ calls.length = 0;
+ notificationStatus = 'denied';
+ await actOn(host.querySelector('#permission-notifications')); // Only refresh.
+ notificationStatus = 'notDetermined';
+ await actOn(host.querySelector('#permission-notifications'));
+ await actOn(host.querySelector('#permission-notifications'));
+ assert.deepEqual(actions(), [['OpenSystemPermissionSettings','notifications'],['RequestSystemPermission','notifications']]);
  const footer = host.querySelector('.permission-footer');
  const trigger = footer?.querySelector('button.permission-repair-trigger');
  assert.ok(trigger, 'repair trigger button should be rendered in permission footer');
@@ -844,7 +869,7 @@ test('PermissionSettings renders footer repair trigger, icon manage action witho
  assert.equal(dialog.open, true, 'repair dialog must stay open under StrictMode');
  const text = dialog.textContent;
  assert.match(text, /\/Applications\/Caelis Bot\.app/);
- assert.doesNotMatch(text, /Send test notification/);
+ assert.doesNotMatch(text, /Send test notification|Accessibility|辅助功能|Automation|自动化/);
  assert.equal(dialog.querySelectorAll('p.settings-note').length, 0);
  assert.equal(dialog.querySelector('.settings-select-centered'), null, 'repair category select should align left');
  assert.ok(dialog.querySelector('button.permission-reveal-link'), 'reveal link button should exist');

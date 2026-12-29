@@ -112,3 +112,13 @@ test('native dependency gate permits build-time self IDs but rejects external lo
   result=verify(consumer);assert.equal(result.status,0,result.stderr);
  } finally {rmSync(directory,{recursive:true,force:true});}
 });
+
+test('macOS packaging omits retired external terminal permissions', () => {
+  const source = path => readFileSync(resolve(path), 'utf8');
+  const plist = source('resources/macos/Info.plist');
+  assert.doesNotMatch(plist, /NSAppleEventsUsageDescription/);
+  assert.match(plist, /NSScreenCaptureUsageDescription/);
+  for (const path of ['script/build.sh', 'script/sign-release.sh']) {
+    assert.doesNotMatch(source(path), /com\.apple\.security\.automation\.apple-events|resources\/macos\/entitlements\.plist/);
+  }
+});

@@ -169,7 +169,7 @@ unconfirmed and do not resend the message.
 Chat Stop does not stop independent Workers. Use `tasks` `stop` for obsolete
 running work even if a prompt is pending. Check the original task status
 before reporting it stopped or replacing it. A stop does not undo
-earlier effects. A hidden card or closed terminal is not cancellation. Finish
+earlier effects. A hidden card or closed pane is not cancellation. Finish
 resource cleanup or record what must wait using [Resources](resources.md).
 
 ## Read retained work
@@ -256,11 +256,10 @@ Web task cards also open the original task in the chat workbench. The workbench
 shows local and remote Workers and exposes their available controls. Closing the pane leaves the task running. Never create a task merely to
 view retained work.
 
-The workbench can attach a terminal when the original local task supports it.
-An unknown launch stays with its original attempt. Terminal preferences are in
-Settings → General → Advanced task settings. Change them only when requested.
-Routine task observation needs neither Screen Recording nor Accessibility. Use
-Settings → Privacy & permissions for an actual permission problem.
+Use the original task in the workbench to review output, continue work, stop
+a run or respond to an approval. Routine observation needs neither Screen
+Recording nor Accessibility. For computer interaction, follow the active
+Runtime's [plugin guidance](plugins.md).
 
 Browser tools run on the configured host or selected Worker, not the viewer's
 machine. Closing a browser does not stop work. Web has no terminal window;

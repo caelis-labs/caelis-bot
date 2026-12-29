@@ -20,7 +20,7 @@ void bot_screen_capture_set_denied(int denied) { atomic_store(&screenCaptureDeni
 void *bot_screen_permission_request(void) {
     BotScreenPermissionRequest *state=[BotScreenPermissionRequest new];
     if(@available(macOS 14.0,*)) {
-        // Explicit Settings action only. Use the same framework as task previews
+        // Explicit Settings action only. Use the same framework as manual screenshots
         // to register this running app with TCC. Legacy CGRequestScreenCaptureAccess
         // may return false without registering a request on newer systems.
         // Discard all returned metadata; do not create a filter, image or stream.
