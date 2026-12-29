@@ -1,7 +1,7 @@
 import { ColorManagement, DirectionalLight, Group, HemisphereLight, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PCFShadowMap, SRGBColorSpace, type Material, type Object3D, type Scene, type WebGLRenderer } from 'three';
 
 /** Asset-scoped profiles keep the original handoff and reviewed Blender source distinct. */
-export function characterProfile(renderer:WebGLRenderer,scene:Scene,root:Object3D,reference:boolean) {
+export function characterProfile(renderer:WebGLRenderer,scene:Scene,root:Object3D,reference:boolean,shadowSize=1024) {
  // Blender Standard / exposure 0 → linear lighting followed by sRGB output.
  // Broad area lights are approximated with a neutral fill and three bounded lights.
  ColorManagement.enabled=true;
@@ -9,7 +9,7 @@ export function characterProfile(renderer:WebGLRenderer,scene:Scene,root:Object3
  renderer.shadowMap.enabled=true;renderer.shadowMap.type=PCFShadowMap;renderer.shadowMap.autoUpdate=false;
  const lights=new Group();scene.add(lights);
  const key=new DirectionalLight(reference?0xffffff:0xfff7f2,reference?1.7:2.6);key.position.set(-3,reference?5:4.5,reference?4:5);key.target.position.set(0,1.1,0);key.castShadow=true;
- key.shadow.mapSize.set(1024,1024);Object.assign(key.shadow.camera,{left:-1.45,right:1.45,top:1.45,bottom:-1.45,near:.5,far:12});key.shadow.camera.updateProjectionMatrix();
+ key.shadow.mapSize.set(shadowSize,shadowSize);Object.assign(key.shadow.camera,{left:-1.45,right:1.45,top:1.45,bottom:-1.45,near:.5,far:12});key.shadow.camera.updateProjectionMatrix();
  key.shadow.bias=-.00012;key.shadow.normalBias=.0015;key.shadow.radius=4;key.shadow.intensity=reference?.30:.45;
  const fill=new DirectionalLight(reference?0xffffff:0xf0f4ff,reference?.8:.65);fill.position.set(3,reference?3:2,reference?3:4);fill.target.position.set(0,1.1,0);
  const rim=new DirectionalLight(reference?0xffffff:0xffedf5,reference?.8:.3);rim.position.set(reference?0:1,reference?4:3,reference?-3:-4);rim.target.position.set(0,1.2,0);

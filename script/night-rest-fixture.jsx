@@ -71,9 +71,10 @@ if(config.has('settings')){
   const raf=window.requestAnimationFrame.bind(window);
   const calls=[];
   window.requestAnimationFrame=fn=>raf(now=>{
-   const started=performance.now();
+   const started=performance.now(),before=info.frames;
    fn(now);
-   calls.push({at:now,cost:performance.now()-started,depth:info.depth,reads:info.readbacks,uploads:info.masks});
+   if(info.frames!==before)calls.push({frames:info.frames,phase:info.phase,dt:info.dt,action:info.action,
+    at:now,cost:performance.now()-started,depth:info.depth,reads:info.readbacks,uploads:info.masks});
   });
   window.timing=calls;
  }else{
@@ -84,13 +85,13 @@ if(config.has('settings')){
   window.requestAnimationFrame=fn=>{frames.set(++id,fn);return id;};
   window.cancelAnimationFrame=k=>frames.delete(k);
   performance.now=()=>info.now;
-  window.step=(ms,count=1)=>{
+  window.step=(ms,count=1,paint=true)=>{
    for(let i=0;i<count;i++){
     info.now+=ms;civil+=ms;
     for(const [id,[until,fn]] of [...callbacks]){
      if(until<=info.now&&callbacks.delete(id))fn();
     }
-    for(const [id,fn] of [...frames]){if(frames.delete(id))fn(info.now);}
+    if(paint)for(const [id,fn] of [...frames]){if(frames.delete(id))fn(info.now);}
    }
    info.next=[...callbacks.values()].map(([when])=>when-info.now);
   };
@@ -115,7 +116,11 @@ if(config.has('settings')){
   };
  }
  CharacterMotion.prototype.update=function(...args){
-  oldUpdate.apply(this,args);info.frames++;info.depth=args[4];info.activity=args[2];
+  oldUpdate.apply(this,args);
+  if(measured){
+   info.phase=this.character.player.progress;info.dt=args[0];info.action=this.rig?.director.behavior;
+  }
+  info.frames++;info.depth=args[4];info.activity=args[2];
  };
  const canvas=document.querySelector('#pet');
  const gl=canvas.getContext('webgl2',{alpha:true,antialias:true,preserveDrawingBuffer:!measured});

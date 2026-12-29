@@ -99,6 +99,7 @@ export class DesktopPerformance {
   this.interrupt();this.capture(true);
   this.face.rest();this.performance.reset();this.director.reset();
  }
+ get breathing(){return this.director.behavior==='breathe'&&!this.flight;}
  greet(){this.performance.greet();}
  touch(){this.director.touched();this.face.acknowledge();}
  preview(kind:PreviewKind,name:string,activity:Activity){

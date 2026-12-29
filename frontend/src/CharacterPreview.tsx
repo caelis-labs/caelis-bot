@@ -7,6 +7,8 @@ import {loadCharacter,type LoadedCharacter} from './character/load';
 import {characterProfile} from './character/profile';
 import {useI18n} from './i18n';
 import {modelQueue} from './character/model-queue';
+import {PoseLayer} from './character/behavior';
+import {fitSageSleeves} from './character/costume';
 import {ViewCorrectives} from './character/view-correctives';
 import {recoverRead} from './read-recovery';
 
@@ -75,7 +77,12 @@ export function CharacterPreview({appearance,onReady}:{appearance:Appearance;onR
    character=loaded;
    if(!renderer)throw Error('Missing renderer');
    const root=loaded.root;
-   if(loaded.presentation.rig){views=new ViewCorrectives(root);}
+   if(loaded.presentation.rig){
+    // Match the pet's first composed frame without starting a preview clock.
+    fitSageSleeves(root);
+    new PoseLayer(root).settle();
+    views=new ViewCorrectives(root);
+   }
    const bounds=new Box3().setFromObject(root,true);
    bounds.getCenter(center);bounds.getSize(size);
    if(!Number.isFinite(size.length())||size.y<.001||size.x<.001)throw new Error('Invalid character bounds');

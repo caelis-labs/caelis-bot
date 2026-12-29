@@ -15,6 +15,10 @@ import { createHitMaskEncoder } from './hit-mask';
 
 // Preserve the native 44-point foot anchor and the entire authored motion envelope.
 const viewHeight=2.8,bottom=-viewHeight*44/height;
+export function nextFrameDeadline(previous:number,now:number,period:number){
+ return previous>0&&Math.abs(previous-now)<period/2?previous+period:now+period;
+}
+
 export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
  const renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});renderer.setClearColor(0,0);
  const scene=new Scene(),camera=new OrthographicCamera(-viewHeight*width/height/2,viewHeight*width/height/2,bottom+viewHeight,bottom,.1,20);
@@ -41,23 +45,49 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    }
   }catch{if(!disposed)onError();}finally{maskBusy=false;}
  }
- function updateMask() {
-  const shadows=renderer.shadowMap.enabled;renderer.shadowMap.enabled=false;scene.overrideMaterial=maskMaterial;
-  try{renderer.setRenderTarget(target);renderer.render(scene,camera);renderer.readRenderTargetPixels(target,0,0,width,height,rgba);}
-  finally{renderer.setRenderTarget(null);scene.overrideMaterial=null;renderer.shadowMap.enabled=shadows;}
-  const encoded=encodeMask(rgba);
+ function publishMask(bytes:Uint8Array){
+  const encoded=encodeMask(bytes);
   if(maskBusy||encoded!==lastSent){pendingMask=encoded;void uploadMask();}
+ }
+ // Only one deferred read. A forced redraw, newer pose or lifecycle
+ // change supersedes it even if the GPU finishes out of order.
+ const deferred=new Uint8Array(rgba.length);
+ let maskRevision=0,reading=false,asyncSupported=true;
+ function updateMask(background:boolean) {
+  if(background&&reading)return;
+  const revision=++maskRevision;
+  const shadows=renderer.shadowMap.enabled;renderer.shadowMap.enabled=false;scene.overrideMaterial=maskMaterial;
+  try{
+   renderer.setRenderTarget(target);renderer.render(scene,camera);
+   if(background&&asyncSupported){
+    reading=true;
+    void renderer.readRenderTargetPixelsAsync(target,0,0,width,height,deferred).then(()=>{
+     if(canDraw()&&revision===maskRevision)publishMask(deferred);
+    }).catch(()=>{asyncSupported=false;}).finally(()=>{reading=false;});
+    return;
+   }
+   renderer.readRenderTargetPixels(target,0,0,width,height,rgba);
+  }
+  finally{renderer.setRenderTarget(null);scene.overrideMaterial=null;renderer.shadowMap.enabled=shadows;}
+  publishMask(rgba);
  }
  function draw(now=performance.now(),forceMask=false) {
   if(!canDraw())return;
   current!.motion.view();renderer.shadowMap.needsUpdate=true;renderer.render(scene,camera);
   // With only gentle breathing, the two-pixel hit tolerance covers the
   // intervening frame. Keep full precision on interaction and pose changes.
-  const maskInterval=rest.sleeping?180:1000/15;
-  if(forceMask||now-lastMask>=maskInterval){lastMask=now;updateMask();}
+  const {motion,character}=current!;
+  const idle=rest.depth===0&&activity==='idle'&&!!character.presentation.rig&&!character.player.oneShot
+   &&!interactionBusy(context)&&!context?.pointer.hovering;
+  const maskInterval=rest.sleeping?180:idle&&motion.gentleIdle?125:1000/15;
+  if(forceMask||now-lastMask>=maskInterval){
+   lastMask=now;
+   updateMask(!forceMask&&idle);
+  }
  }
  function tick(now:number) {
   frame=0;if(!animates())return;
+  now=Math.max(lastFrame,now);
   const dt=Math.min((now-lastFrame)/1000,.1);lastFrame=now;
   const {character,motion}=current!;
   const eligible=!!character.presentation.rig&&activity==='idle'&&!character.player.oneShot&&!interactionBusy(context)&&!context?.pointer.hovering;
@@ -67,6 +97,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
   // The still pose may be the last frame for hours. Always publish its mask.
   draw(now,asleep!==rest.sleeping);schedule();
  }
+ let deadline=0;
  function schedule() {
   // A reduced-motion nap is one still frame. The next local minute or
   // an interaction can wake it without animation or mask readbacks.
@@ -78,10 +109,14 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    },60000-Date.now()%60000);
    return;
   }
-  // Throttle requests themselves to avoid waking the compositor at display rate.
-  timer=window.setTimeout(()=>{timer=0;if(animates())frame=requestAnimationFrame(tick);},1000/(rest.sleeping?10:reduced.matches?20:30)-6);
+  // Charge drawing time against the budget. Keep the phase through
+  // vsync rounding, but never queue catch-up frames after a stall.
+  const period=1000/(rest.sleeping?10:reduced.matches?20:30);
+  deadline=nextFrameDeadline(deadline,lastFrame,period);
+  timer=window.setTimeout(()=>{timer=0;if(animates())frame=requestAnimationFrame(tick);},Math.max(0,deadline-performance.now()-6));
  }
  function stopFrames() {
+  maskRevision++;deadline=0;
   clearTimeout(timer);cancelAnimationFrame(frame);timer=0;frame=0;
  }
  function redraw() {
@@ -182,7 +217,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
     // Retain the entire live actor. Only the two garment layers change.
     current.motion.changeOutfit(character);
     current.profile.dispose();
-    current.profile=characterProfile(renderer,scene,current.character.root,current.character.referenceLighting);
+    current.profile=characterProfile(renderer,scene,current.character.root,current.character.referenceLighting,512);
     current.key=key;
     pendingMask=null;lastSent='';redraw();
     return;
@@ -201,7 +236,7 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    motion.rest(reduced.matches);
    motion.contextChanged(context);
    motion.setActivity(activity,visible&&!contextLost&&!document.hidden&&!reduced.matches&&!context?.interaction.dragging);
-   profile=characterProfile(renderer,scene,character.root,character.referenceLighting);
+   profile=characterProfile(renderer,scene,character.root,character.referenceLighting,character.presentation.rig?512:1024);
    rest.wake();stopFrames();releaseCurrent();pendingMask=null;lastSent='';
    scene.add(character.root);
    current={key,character,motion,profile};character=motion=profile=undefined;
