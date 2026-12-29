@@ -1195,63 +1195,13 @@ dialog.remote-bot-dialog .remote-bot-port label {
   min-width: 0;
 }
 
-.plugin-tabs {
-  display: flex;
-  gap: 20px;
-  margin: 0 0 16px;
-  border-bottom: 1px solid var(--line);
+.plugin-group + .plugin-group {
+  margin-top: 24px;
 }
 
-.settings-window .plugin-tabs button {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  min-height: 40px;
-  padding: 7px 2px 11px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
+.plugin-chevron {
+  flex: none;
   color: var(--muted);
-  font-size: 13.5px;
-  font-weight: 500;
-}
-
-.settings-window .plugin-tabs button:not(:disabled):hover {
-  background: transparent;
-  border-color: transparent;
-  color: var(--ink);
-}
-
-.settings-window .plugin-tabs button[aria-pressed="true"] {
-  color: var(--ink);
-  font-weight: 600;
-}
-
-.settings-window .plugin-tabs button[aria-pressed="true"]::after {
-  content: "";
-  position: absolute;
-  bottom: -1px;
-  left: 0;
-  right: 0;
-  height: 2px;
-  border-radius: 2px;
-  background: var(--accent);
-}
-
-.plugin-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 18px;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--caelis-hover);
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
 }
 
 .plugin-list {
@@ -1337,6 +1287,7 @@ dialog.remote-bot-dialog .remote-bot-port label {
 }
 
 .plugin-row-main strong {
+  overflow-wrap: anywhere;
   font-size: 13.5px;
   font-weight: 600;
   color: var(--ink);
@@ -1349,8 +1300,7 @@ dialog.remote-bot-dialog .remote-bot-port label {
   overflow-wrap: anywhere;
 }
 
-.plugin-row-status,
-.plugin-facts > span[data-status] {
+.plugin-row-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1365,22 +1315,22 @@ dialog.remote-bot-dialog .remote-bot-port label {
   white-space: nowrap;
 }
 
-:is(.plugin-row-status, .plugin-facts > span[data-status]):is([data-status="ready"], [data-status="enabled"]) {
+.plugin-row-status:is([data-status="ready"], [data-status="enabled"]) {
   background: var(--success-soft);
   color: var(--success);
 }
 
-:is(.plugin-row-status, .plugin-facts > span[data-status])[data-status="failed"] {
+.plugin-row-status[data-status="failed"] {
   background: var(--error-soft);
   color: var(--error);
 }
 
-:is(.plugin-row-status, .plugin-facts > span[data-status]):is([data-status="needs_connection"], [data-status="update_available"]) {
+.plugin-row-status:is([data-status="needs_connection"], [data-status="update_available"]) {
   background: var(--warning-soft);
   color: var(--warning);
 }
 
-:is(.plugin-row-status, .plugin-facts > span[data-status])[data-status="pending"] {
+.plugin-row-status[data-status="pending"] {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -1425,61 +1375,122 @@ dialog.remote-bot-dialog .remote-bot-port label {
   font-size: 12px;
 }
 
-.plugin-detail-head {
+.settings-main:has(.plugin-settings) .settings-toolbar {
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+}
+
+.web-settings .settings-main:has(.plugin-settings) .settings-toolbar {
+  scrollbar-gutter: stable both-edges;
+}
+
+@media (max-width: 680px) {
+  .web-settings .settings-main:has(.plugin-settings) .settings-toolbar {
+    scrollbar-gutter: auto;
+  }
+}
+
+.plugin-install {
   display: flex;
   align-items: center;
-  gap: 15px;
-  min-width: 0;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 24px;
+  color: var(--muted);
+  font-size: 13px;
 }
 
-.plugin-detail-head > .plugin-icon {
-  width: 52px;
-  height: 52px;
-  border-radius: 12px;
+/* Match the content gutter on desktop. Web reserves space for its close button. */
+.settings-main:has(.plugin-settings) .settings-toolbar:not(:has(.settings-navigation)) {
+  padding-right: max(32px, calc((100% - 760px) / 2));
 }
 
-.plugin-detail-head > .plugin-icon img {
-  width: 36px;
-  height: 36px;
+@media (max-width: 900px) {
+  .settings-main:has(.plugin-settings) .settings-toolbar:not(:has(.settings-navigation)) {
+    padding-right: 24px;
+  }
 }
 
-.plugin-detail-identity {
-  flex: 1;
-  min-width: 0;
+@media (max-width: 650px) {
+  .settings-main:has(.plugin-settings) .settings-toolbar:not(:has(.settings-navigation)) {
+    padding-right: 20px;
+  }
 }
 
-.plugin-detail-identity h1 {
-  margin: 0;
-  font-size: 20px;
-  line-height: 1.25;
+@media (max-width: 480px) {
+  .settings-main:has(.plugin-settings) .settings-toolbar:not(:has(.settings-navigation)) {
+    padding-right: 12px;
+  }
+}
+
+.plugin-detail .plugin-detail-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding-bottom: 20px;
+}
+
+.plugin-detail-head :is(h1, p) {
   overflow-wrap: anywhere;
-}
-
-.plugin-detail-identity h1:focus {
   outline: none;
 }
 
-.plugin-detail-identity p {
-  margin: 5px 0 0;
-  font-size: 12px;
+.plugin-detail-head p {
+  margin: 0;
+}
+
+.plugin-steps {
+  list-style: none;
+  counter-reset: step;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.plugin-steps li {
+  counter-increment: step;
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding-block: 12px;
+}
+
+.plugin-steps li + li {
+  border-top: 1px solid var(--caelis-border-subtle);
+}
+
+.plugin-steps li::before {
+  content: counter(step) ".";
   color: var(--muted);
 }
 
-.settings-window .plugin-primary {
-  flex: none;
-  min-width: 76px;
+.plugin-field {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
 }
 
-.plugin-head-actions {
+.plugin-info {
+  margin-top: 20px;
+  color: var(--muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.plugin-info summary {
   display: flex;
   align-items: center;
-  gap: 8px;
-  flex: none;
+  gap: 5px;
+  cursor: pointer;
+  padding-block: 6px;
 }
 
-.settings-window .plugin-secondary {
-  min-height: 34px;
-  padding: 5px 12px;
+.plugin-info > :is(span, button) {
+  margin-inline-end: 12px;
 }
 
 .settings-window .plugin-more {
@@ -1492,143 +1503,65 @@ dialog.remote-bot-dialog .remote-bot-port label {
   padding: 0;
 }
 
-.plugin-more-wrap {
-  position: relative;
+.settings-window .plugin-connect .setting-row {
+  width: 100%;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
 }
 
-.plugin-more-menu {
-  position: absolute;
-  z-index: 3;
-  right: 0;
-  top: calc(100% + 6px);
-  display: grid;
-  gap: 3px;
-  min-width: 164px;
-  padding: 6px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--caelis-popover);
-  box-shadow: var(--shadow-popover);
-  font-size: 12.5px;
+.settings-window .plugin-connect .setting-control {
+  width: auto;
 }
 
-.plugin-more-menu span {
-  padding: 6px 9px;
-  color: var(--muted);
+.plugin-connect:where(:not(:has(> .setting-row:only-child))) {
+  padding: 16px 20px;
 }
 
-.settings-window .plugin-more-menu button {
-  min-height: 32px;
-  padding: 6px 9px;
-  border: 0;
-  border-radius: 6px;
-  background: transparent;
-  color: var(--ink);
-  text-align: left;
-}
-
-.settings-window .plugin-more-menu button:not(:disabled):hover {
-  background: var(--caelis-hover);
-  border-color: transparent;
-}
-
-.plugin-description {
-  margin: 18px 0 10px;
-  font-size: 13px;
-  line-height: 1.6;
-  color: var(--ink);
-}
-
-.plugin-facts {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 10px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.plugin-facts > span + span:not([data-status])::before {
-  content: "·";
-  margin-right: 10px;
-  color: var(--muted);
-}
-
-.plugin-status-failed {
-  color: var(--error);
+.plugin-connect:has(> .plugin-steps) {
+  padding-top: 0;
+  row-gap: 2px;
 }
 
 .plugin-connect {
-  margin-top: 24px;
-  padding: 18px 20px;
-  border: 1px solid var(--line);
-  border-radius: var(--radius-md);
-  background: var(--caelis-raised);
-  box-shadow: var(--shadow-xs);
-}
-
-.plugin-connect h2 {
-  margin: 0 0 8px;
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
 }
 
 .plugin-connect p {
-  margin: 0 0 10px;
-  font-size: 12.5px;
+  width: 100%;
+  margin: 0;
+  font-size: 13px;
   line-height: 1.55;
   color: var(--muted);
 }
 
 .plugin-connect p[role="alert"] {
-  margin-top: 8px;
   color: var(--error);
 }
 
-.plugin-credential-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  padding: 8px 0;
-}
-
-.plugin-credential-row > span {
-  display: grid;
-  gap: 4px;
-  min-width: 0;
-}
-
-.plugin-credential-row strong {
-  font-size: 13px;
-  font-weight: 550;
-}
-
 .plugin-credential-row small {
+  color: var(--muted);
+}
+
+.plugin-connect-editor summary {
+  color: var(--muted);
+  cursor: pointer;
   font-size: 12px;
-  color: var(--muted);
 }
 
-.plugin-credential-row > div {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-
-.settings-window .plugin-credential-row .plugin-clear {
-  color: var(--muted);
+.plugin-ca-input {
+  margin-top: 12px;
 }
 
 .plugin-connect-editor {
+  box-sizing: border-box;
+  width: 100%;
+  text-align: start;
   display: grid;
   gap: 12px;
-  margin: 12px 0 4px;
-  padding: 16px;
-  border: 1px solid var(--caelis-border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--caelis-content);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .plugin-connect-editor label {
@@ -1649,24 +1582,6 @@ dialog.remote-bot-dialog .remote-bot-port label {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-}
-
-.settings-window .plugin-credential-help {
-  display: block;
-  width: max-content;
-  max-width: 100%;
-  margin-top: 10px;
-  text-align: left;
-}
-
-.plugin-device-oauth {
-  display: grid;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-
-.plugin-device-oauth p {
-  margin: 0;
 }
 
 .plugin-device-code {
@@ -1701,6 +1616,7 @@ dialog.remote-bot-dialog .remote-bot-port label {
   margin-top: 26px;
 }
 
+.plugin-group h2,
 .plugin-contributions h2 {
   margin: 0 0 8px 2px;
   font-size: 12px;
@@ -2232,21 +2148,14 @@ dialog.permission-repair-dialog button.permission-reset-submit:not(:disabled):ho
 }
 
 @media (max-width: 600px) {
-  .plugin-detail-head {
+  .settings-window .plugin-row-open {
+    gap: 8px;
+    padding-inline: 10px;
     flex-wrap: wrap;
   }
 
-  .plugin-detail-identity {
-    flex: 1 1 calc(100% - 68px);
-  }
-
-  .plugin-head-actions {
-    margin-left: 67px;
-  }
-
-  .plugin-credential-row {
-    align-items: flex-start;
-    flex-direction: column;
+  .plugin-row-main {
+    flex-basis: 90px;
   }
 
   .settings-window .plugin-row-action {
@@ -2318,13 +2227,8 @@ dialog.permission-repair-dialog button.permission-reset-submit:not(:disabled):ho
   .telegram-state,
   .machine-status,
   .plugin-row-status,
-  .plugin-facts > span[data-status],
   .settings-window .permission-toggle > span[data-status] {
     border: 1px solid CanvasText;
-  }
-
-  .settings-window .plugin-tabs button[aria-pressed="true"]::after {
-    background: Highlight;
   }
 
   dialog.remote-bot-dialog .remote-methods button[aria-pressed="true"],
