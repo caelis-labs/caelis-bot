@@ -72,13 +72,20 @@ async function shot(name){
  assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('.settings-content,.settings-toolbar,.setting-row,.plugin-row-open,.plugin-connect,.plugin-detail')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>el.className)),[],name);
 }
  await go('plugins');
- await click('.plugin-filter input');
+
  await shot('list');
  await click(row('github'));
  await shot('github');
+ const aligned=()=>page.evaluate(()=>{
+  const rect=s=>document.querySelector(s).getBoundingClientRect();
+  return Math.abs(rect('.plugin-more').right-rect('.plugin-detail-head').right)<1;
+ });
+ assert(await aligned());
+ assert.equal(await l('.plugin-row-status').innerText(),'已授权');
  await go('plugins','dark','zh-CN',640,680);
  await click(row('notion'));
  await shot('notion');
+ assert(await aligned());
  await click('.plugin-connect > button');
  await page.getByText('等待浏览器授权').waitFor();
  assert.equal(await l('.plugin-device-code').count(),0);
@@ -86,8 +93,10 @@ async function shot(name){
  await go('plugins','light','en',640,620);
  await click(row('brave-search'));
  await click('.plugin-connect-start');
- await l('.plugin-ca-input textarea').waitFor();
+ assert(!(await l('.plugin-ca-input textarea').isVisible()));
  await shot('key');
+ await click('.plugin-connect-editor summary');
+ await l('.plugin-ca-input textarea').waitFor();
  await l('input[type=password]').fill('fixture');
  await click('.plugin-connect-editor-actions .primary');
  await l('.plugin-connect [role=alert]').waitFor();
@@ -97,14 +106,25 @@ async function shot(name){
  await shot('capture');
  await go('extras','dark','en',600,620);
  await shot('narrow');
+ const rows=await l('[data-section=extras] .setting-row').evaluateAll(rows=>rows.map(row=>{
+  const label=row.querySelector('.setting-label').getBoundingClientRect();
+  const control=row.querySelector('.setting-control').getBoundingClientRect();
+  return [label.left,control.right,control.top<label.bottom&&label.right<control.left];
+ }));
+ assert(rows.every(([left,right,inline])=>inline&&left===rows[0][0]&&right===rows[0][1]));
+ await l('.shortcut-keycap').last().click();
+ await page.getByRole('textbox',{name:/Record Desktop pin shortcut/}).waitFor();
+ await shot('recording-dark');
+ assert(await l('.shortcut-setting').last().evaluate(row=>row.querySelector('.setting-label').clientHeight<30));
+ await key('Escape');
  const focus=selector=>l(selector).evaluate(e=>document.activeElement===e);
  const scroll=()=>l('.settings-content').evaluate(e=>e.scrollTop);
 
- // Both keyboard and breadcrumb returns preserve the originating filtered list.
+ // Both keyboard and breadcrumb returns preserve the originating group.
  await go('plugins','light','en',640,350);
- await l('.plugin-filter input').press('Space');
- assert.equal(await l('.plugin-row').count(),6);
- assert.equal(await l('.plugin-row-status').count(),3);
+
+ assert.equal(await l('.plugin-row').count(),7);
+ assert.equal(await l('.plugin-row-status').count(),6);
  const target=row('tencent-docs');
  await l(target).focus();const pos=await scroll();
  assert(pos>0);
@@ -116,7 +136,7 @@ async function shot(name){
  await l(target).waitFor();
  assert(await focus(target));
  assert.equal(await scroll(),pos);
- assert(await l('.plugin-filter input').isChecked());
+
  await click(target);
  await click('.settings-breadcrumbs li:nth-child(2) button');
  assert.equal(await scroll(),pos);
@@ -139,13 +159,15 @@ async function shot(name){
  assert(await l('input[type=password]').isVisible());
  await click('.plugin-connect-editor-actions button:first-child');
  await page.waitForSelector('.plugin-connect-start:focus');
- await click('.plugin-connect > button:not(.plugin-connect-start)');
+ await click('.plugin-more');
+ await page.getByRole('menuitem',{name:'重新授权'}).click();
  await l('.plugin-device-code').waitFor();
  await click('.plugin-connect button:not(.plugin-link)');
  await click('.plugin-info summary');
  await click('.plugin-more');
  await page.getByRole('menuitem',{name:'移除授权'}).click();
- await page.getByText('在浏览器中连接',{exact:true}).waitFor();
+ await page.getByText('在浏览器中授权',{exact:true}).waitFor();
+ assert.equal(await l('.plugin-row-status').getAttribute('data-status'),'needs_connection');
  await shot('github-setup');
  await click('.plugin-connect-start');
  await l('input[type=password]').fill('fixture');
@@ -165,6 +187,10 @@ async function shot(name){
  await click(row('demo'));
  assert.equal(await l('.plugin-connect button.primary').count(),0);
  await click('.plugin-primary');
+ await key('Escape');
+ await l(row('demo')).waitFor();
+ assert.equal(await l('.plugin-group').count(),1);
+ await click(row('demo'));
  await click('.plugin-connect .primary');
  await click('.plugin-connect button:not(.plugin-link)');
  await click('.plugin-more');
@@ -175,8 +201,11 @@ async function shot(name){
  // Rejected shortcut edits must leave both saved bindings intact.
  await go('extras');const edits=l('.shortcut-inline button:first-of-type');
  await edits.first().press('Enter');
+ await l('.shortcut-inline-recorder').waitFor();
+ await shot('recording');
  await key('Shift+Meta+p');
  await l('.shortcut-setting [role=status]').waitFor();
+ await shot('conflict');
  assert.deepEqual(await l('kbd').allTextContents(),['⇧⌘S','⇧⌘P']);
  await edits.first().press('Enter');
  await key('Shift+Meta+x');
@@ -199,12 +228,34 @@ async function shot(name){
  assert.equal(await l('#capture-include-bot').isChecked(),false);
  assert.deepEqual(await l('kbd').allTextContents(),['⇧⌘X','⇧⌘V']);
  await shot('custom');
- await l('.shortcut-inline button:last-child').last().press('Enter');
+ await l('.shortcut-clear').last().press('Enter');
  await l('.shortcut-unset').waitFor();
  await edits.first().press('Enter');
  await key('Escape');
- await page.waitForSelector('.shortcut-icon:focus');
- assert(!(await l('.capture-options').innerText()).match(/F[13]/));
+ await page.waitForSelector('.shortcut-keycap:focus');
+ await l('.shortcut-reset').last().press('Enter');
+ await page.getByText('F3',{exact:true}).waitFor();
+ assert.equal(await l('.shortcut-reset').count(),1);
+ assert(!(await l('[data-section=extras] .setting-label').allInnerTexts()).join('').match(/F[13]/));
+ // Render the Web settings shell with the same in-memory transport.
+ await page.route('**/desktop-settings-preview.html?*',async route=>{
+  const response=await route.fetch();
+  const html=(await response.text()).replace('<div id="root"></div>',`<div class="web-settings-panel web-settings" id="root"></div>
+   <script type="module">
+    import {installTransport} from '/src/transport.ts';
+    import {Call} from '/wails/runtime.js';
+    import '/src/web.css';
+    installTransport((service,method,args)=>Call.ByName(method,...args));
+   </script>`);
+  await route.fulfill({response,body:html});
+ });
+ await go('plugins','light','en',390,640);
+ await click(row('github'));
+ await l('.settings-navigation').waitFor();
+ await shot('web');
+ assert(await page.evaluate(()=>Math.abs(document.querySelector('.settings-breadcrumbs').getBoundingClientRect().left-document.querySelector('.plugin-detail-head').getBoundingClientRect().left)<1));
+ const close=await l('.settings-navigation').boundingBox(),more=await l('.plugin-more').boundingBox();
+ assert(more.x+more.width<=close.x&&close.x+close.width<=390);
  assert.deepEqual(errors,[]);
  console.log('Plugin and screenshot settings passed');
 }finally{await browser.close()}

@@ -1195,19 +1195,8 @@ dialog.remote-bot-dialog .remote-bot-port label {
   min-width: 0;
 }
 
-.plugin-filter {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  font-size: 12px;
-  cursor: pointer;
-  white-space: nowrap;
-}
-
-.plugin-filter input {
-  margin: 0;
-  accent-color: var(--accent);
+.plugin-group + .plugin-group {
+  margin-top: 24px;
 }
 
 .plugin-chevron {
@@ -1311,8 +1300,7 @@ dialog.remote-bot-dialog .remote-bot-port label {
   overflow-wrap: anywhere;
 }
 
-.plugin-row-status,
-.plugin-facts > span[data-status] {
+.plugin-row-status {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -1327,22 +1315,22 @@ dialog.remote-bot-dialog .remote-bot-port label {
   white-space: nowrap;
 }
 
-:is(.plugin-row-status, .plugin-facts > span[data-status]):is([data-status="ready"], [data-status="enabled"]) {
+.plugin-row-status:is([data-status="ready"], [data-status="enabled"]) {
   background: var(--success-soft);
   color: var(--success);
 }
 
-:is(.plugin-row-status, .plugin-facts > span[data-status])[data-status="failed"] {
+.plugin-row-status[data-status="failed"] {
   background: var(--error-soft);
   color: var(--error);
 }
 
-:is(.plugin-row-status, .plugin-facts > span[data-status]):is([data-status="needs_connection"], [data-status="update_available"]) {
+.plugin-row-status:is([data-status="needs_connection"], [data-status="update_available"]) {
   background: var(--warning-soft);
   color: var(--warning);
 }
 
-:is(.plugin-row-status, .plugin-facts > span[data-status])[data-status="pending"] {
+.plugin-row-status[data-status="pending"] {
   background: var(--accent-soft);
   color: var(--accent);
 }
@@ -1387,31 +1375,96 @@ dialog.remote-bot-dialog .remote-bot-port label {
   font-size: 12px;
 }
 
-.plugin-detail > :is(.plugin-contributions, .plugin-issues, .plugin-info) {
-  width: clamp(min(100%, 300px), 64%, 690px);
-  margin-inline: auto;
+.settings-main:has(.plugin-settings) .settings-toolbar {
+  overflow: hidden;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
 }
 
-.plugin-detail-head > .plugin-icon {
-  width: 64px;
-  height: 64px;
-  margin: 0 auto 14px;
-  border-radius: 16px;
+.web-settings .settings-main:has(.plugin-settings) .settings-toolbar {
+  scrollbar-gutter: stable both-edges;
 }
 
-.plugin-detail-head > .plugin-icon img {
-  width: 44px;
-  height: 44px;
+@media (max-width: 680px) {
+  .web-settings .settings-main:has(.plugin-settings) .settings-toolbar {
+    scrollbar-gutter: auto;
+  }
 }
 
-.settings-window .plugin-detail-head h1 {
-  margin-bottom: 6px;
+.plugin-detail-head .plugin-row-status {
+  max-width: 15ch;
+  white-space: normal;
+  text-align: center;
+}
+
+/* Match the content gutter on desktop. Web reserves space for its close button. */
+.settings-main:has(.plugin-settings) .settings-toolbar:not(:has(.settings-navigation)) {
+  padding-right: max(32px, calc((100% - 760px) / 2));
+}
+
+@media (max-width: 900px) {
+  .settings-main:has(.plugin-settings) .settings-toolbar:not(:has(.settings-navigation)) {
+    padding-right: 24px;
+  }
+}
+
+@media (max-width: 650px) {
+  .settings-main:has(.plugin-settings) .settings-toolbar:not(:has(.settings-navigation)) {
+    padding-right: 20px;
+  }
+}
+
+@media (max-width: 480px) {
+  .settings-main:has(.plugin-settings) .settings-toolbar:not(:has(.settings-navigation)) {
+    padding-right: 12px;
+  }
+}
+
+.plugin-detail .plugin-detail-head {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding-bottom: 20px;
+}
+
+.plugin-detail-head :is(h1, p) {
   overflow-wrap: anywhere;
   outline: none;
 }
 
-.plugin-facts {
-  margin: 12px 0;
+.plugin-detail-head p {
+  margin: 0;
+}
+
+.plugin-steps {
+  list-style: none;
+  counter-reset: step;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+.plugin-steps li {
+  counter-increment: step;
+  display: grid;
+  align-items: center;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 10px;
+  padding-block: 12px;
+  border-top: 1px solid var(--caelis-border-subtle);
+}
+
+.plugin-steps li::before {
+  content: counter(step) ".";
+  color: var(--muted);
+}
+
+.plugin-field {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
 }
 
 .plugin-info {
@@ -1444,14 +1497,14 @@ dialog.remote-bot-dialog .remote-bot-port label {
 }
 
 .plugin-connect {
-  margin-top: 22px;
-  display: grid;
-  justify-items: center;
-  gap: 12px;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
 }
 
 .plugin-connect p {
+  width: 100%;
   margin: 0;
   font-size: 13px;
   line-height: 1.55;
@@ -1462,21 +1515,18 @@ dialog.remote-bot-dialog .remote-bot-port label {
   color: var(--error);
 }
 
-.plugin-credential-row {
-  font-weight: 600;
-  font-size: 15px;
-}
-
-.plugin-credential-row[data-saved="true"] {
-  color: var(--success);
-}
-
 .plugin-credential-row small {
   color: var(--muted);
 }
 
-.settings-window .plugin-connect button.channel-setup-primary {
-  margin-top: 4px;
+.plugin-connect-editor summary {
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.plugin-ca-input {
+  margin-top: 12px;
 }
 
 .settings-window .plugin-connect button[hidden] {
@@ -1489,11 +1539,7 @@ dialog.remote-bot-dialog .remote-bot-port label {
   text-align: start;
   display: grid;
   gap: 12px;
-  margin: 12px 0 4px;
-  padding: 16px;
-  border: 1px solid var(--caelis-border-subtle);
-  border-radius: var(--radius-sm);
-  background: var(--caelis-content);
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .plugin-connect-editor label {
@@ -1548,6 +1594,7 @@ dialog.remote-bot-dialog .remote-bot-port label {
   margin-top: 26px;
 }
 
+.plugin-group h2,
 .plugin-contributions h2 {
   margin: 0 0 8px 2px;
   font-size: 12px;
@@ -2086,7 +2133,7 @@ dialog.permission-repair-dialog button.permission-reset-submit:not(:disabled):ho
   }
 
   .plugin-row-main {
-    flex-basis: 100px;
+    flex-basis: 90px;
   }
 
   .settings-window .plugin-row-action {
@@ -2158,7 +2205,6 @@ dialog.permission-repair-dialog button.permission-reset-submit:not(:disabled):ho
   .telegram-state,
   .machine-status,
   .plugin-row-status,
-  .plugin-facts > span[data-status],
   .settings-window .permission-toggle > span[data-status] {
     border: 1px solid CanvasText;
   }

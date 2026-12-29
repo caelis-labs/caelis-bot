@@ -1,6 +1,5 @@
 import {isWebSurface} from './transport';
-import { PencilSimpleIcon } from '@phosphor-icons/react/dist/csr/PencilSimple';
-import { TrashIcon } from '@phosphor-icons/react/dist/csr/Trash';
+import { XIcon, ArrowClockwiseIcon } from './SettingsIcons';
 import { useEffectEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { desktop } from './desktop';
 import { presentationWarning } from './presentation-warning';
@@ -53,7 +52,7 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
  return <div className="shortcut-setting">
   <SettingRow label={t(title)} description={message?<span role="status">{message}</span>:value.enabled&&(availability==='conflict'||availability==='unavailable')?<span className="shortcut-status" data-state={availability} role="status">{t(availability==='conflict'?'settings.shortcutConflictUnavailable':'settings.shortcutUnavailable')}</span>:undefined}>
    <div className="shortcut-inline" role="group" aria-label={t(title)} aria-busy={busy}>
-    {recording?<><input ref={recorder} className="shortcut-inline-recorder" readOnly value="" placeholder={t('settings.shortcutRecordingPlaceholder')} aria-label={t('settings.shortcutRecordingAria')} onBlur={()=>{setRecording(false);setMessage('');}} onKeyDown={event=>{
+    {recording?<><input ref={recorder} className="shortcut-inline-recorder" readOnly value="" placeholder={t('settings.shortcutRecordingPlaceholder')} aria-label={t('settings.shortcutRecordingAria',{title:t(title)})} onBlur={()=>{setRecording(false);setMessage('');}} onKeyDown={event=>{
      if(event.key==='Tab'){setRecording(false);return;}
      event.preventDefault();event.stopPropagation();
      if(event.key==='Escape'){cancel();return;}
@@ -61,9 +60,19 @@ function NativeShortcutSettings({paste=false}:{paste?:boolean}){
      if(!/^(Space|Key[A-Z]|Digit[0-9]|F([1-9]|1[0-2]))$/.test(event.code)||!(event.ctrlKey||event.altKey||event.metaKey||/^F([1-9]|1[0-2])$/.test(event.code))){setMessage(t('settings.captureShortcutInvalid'));return;}
      void save({enabled:true,key:event.code,control:event.ctrlKey,alt:event.altKey,shift:event.shiftKey,meta:event.metaKey});
     }}/><button className="shortcut-cancel" onMouseDown={event=>event.preventDefault()} onClick={cancel}>{t('common.cancel')}</button></>:<>
-     {!ready?null:value.enabled?<kbd className="shortcut-keycap">{label(value)}</kbd>:<span className="shortcut-unset">{t('settings.shortcutOff')}</span>}
-     <button ref={edit} className="shortcut-icon" disabled={!ready||busy} aria-label={t('settings.shortcutEdit',{title:t(title)})} title={t('settings.shortcutEdit',{title:t(title)})} onClick={()=>{readGeneration.current++;interacting.current=true;setMessage('');setRecording(true);}}><PencilSimpleIcon size={17}/></button>
-     {ready&&value.enabled&&<button className="shortcut-icon" disabled={!ready||busy} aria-label={t('settings.shortcutClear')} title={t('settings.shortcutClear')} onClick={()=>void save({...value,enabled:false})}><TrashIcon size={17}/></button>}
+     {ready&&<>
+      <button type="button" ref={edit} className={value.enabled?'shortcut-keycap':'shortcut-unset'} disabled={busy}
+       aria-label={t('settings.shortcutEdit',{title:t(title)})+' · '+(value.enabled?label(value):t('settings.shortcutOff'))}
+       onClick={()=>{readGeneration.current++;interacting.current=true;setMessage('');setRecording(true);}}>
+       {value.enabled?<kbd>{label(value)}</kbd>:t('settings.shortcutOff')}
+      </button>
+      {(!value.enabled||label(value)!==label(defaults))&&<button type="button" className="shortcut-icon shortcut-reset" disabled={busy}
+       aria-label={t('settings.shortcutResetDefault')+' · '+t(title)} title={t('settings.shortcutResetDefault')+' · '+label(defaults)}
+       onClick={()=>void save(defaults)}><ArrowClockwiseIcon size={15}/></button>}
+      {value.enabled&&<button type="button" className="shortcut-icon shortcut-clear" disabled={busy}
+       aria-label={t('settings.shortcutClear',{title:t(title)})} title={t('settings.shortcutClear',{title:t(title)})}
+       onClick={()=>void save({...value,enabled:false})}><XIcon size={14}/></button>}
+     </>}
     </>}
    </div>
   </SettingRow>

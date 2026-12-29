@@ -58,7 +58,7 @@
   gap: 8px;
 }
 
-.shortcut-keycap {
+.settings-window .shortcut-inline .shortcut-keycap {
   display: inline-flex;
   align-items: center;
   min-height: 28px;
@@ -135,8 +135,31 @@
   min-width: 174px;
 }
 
-.capture-options {
-  margin-inline-start: 18px;
+.settings-window [data-section="extras"] .setting-row {
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+}
+
+.settings-window [data-section="extras"] .setting-control {
+  width: auto;
+  justify-content: flex-end;
+}
+
+.capture-options .shortcut-inline {
+  gap: 3px;
+}
+
+.settings-window .capture-options .shortcut-inline .shortcut-icon {
+  width: 24px;
+}
+
+.shortcut-keycap kbd {
+  font: inherit;
+}
+
+.settings-window .capture-options input.shortcut-inline-recorder {
+  width: min(112px, 29vw);
+
 }
 
 .settings-window .capture-options .setting-row {
