@@ -16,14 +16,7 @@
  	// Window class name
 --- a/pkg/application/application_windows.go
 +++ b/pkg/application/application_windows.go
-@@ -45,5 +45,6 @@
- 	mainThreadID         w32.HANDLE
- 	mainThreadWindowHWND w32.HWND
-+	destroying           bool // Only accessed on the main thread.
-
- 	// Windows hidden by application.Hide()
- 	hiddenWindows []*windowsWebviewWindow
-@@ -236,7 +237,5 @@
+@@ -242,7 +242,5 @@
  	}
 
 -	_ = m.runMainLoop()
@@ -32,17 +25,7 @@
 +	return m.runMainLoop()
  }
 
-@@ -243,5 +242,8 @@
- func (m *windowsApp) destroy() {
--	if !globalApplication.shouldQuit() {
-+	// DestroyWindow synchronously calls wndProc(WM_DESTROY), which
-+	// requests Quit again. Only the outer call owns cleanup and WM_QUIT.
-+	if m.destroying || !globalApplication.shouldQuit() {
- 		return
- 	}
-+	m.destroying = true
- 	globalApplication.cleanup()
-@@ -302,5 +304,6 @@
+@@ -319,5 +317,6 @@
  	// Reprocess and cache screens when display settings change
  	if hwnd == m.mainThreadWindowHWND {
 -		if msg == w32.WM_ENDSESSION || msg == w32.WM_DESTROY || msg == w32.WM_CLOSE {
@@ -50,7 +33,7 @@
 +			reportWindowsHost(map[uint32]string{w32.WM_ENDSESSION: "wm_endsession", w32.WM_DESTROY: "wm_destroy", w32.WM_CLOSE: "wm_close"}[msg], 0, nil)
  			globalApplication.Quit()
  		}
-@@ -538,2 +541,8 @@
+@@ -584,2 +583,8 @@
  	return
  }
 +
@@ -122,7 +105,7 @@
 
 --- a/pkg/application/webview_window_windows.go
 +++ b/pkg/application/webview_window_windows.go
-@@ -501,5 +501,27 @@
+@@ -513,4 +513,15 @@
  }
 
 +func (w *windowsWebviewWindow) optionalRenderer() bool {
@@ -137,6 +120,11 @@
 +}
 +
  func (w *windowsWebviewWindow) run() {
+ 	// Creating one window handles messages, so the application can quit while
+@@ -518,4 +529,15 @@
+ 	if getNativeApplication().quitting {
+ 		return
++	}
 +	// The inner InvokeSync recovers before the calling goroutine can.
 +	if w.optionalRenderer() {
 +		defer func() {
@@ -147,10 +135,9 @@
 +				w.discardRenderer(errors.New("auxiliary renderer startup panic"))
 +			}
 +		}()
-+	}
+ 	}
 
- 	options := w.parent.options
-@@ -601,4 +623,8 @@
+@@ -618,4 +640,8 @@
 
  	if w.hwnd == 0 {
 +		if w.optionalRenderer() {
@@ -159,18 +146,17 @@
 +		}
  		globalApplication.fatal("unable to create window")
  	}
-@@ -618,5 +644,9 @@
- 	}
-
--	if !w.setupChromium(false) {
-+	if !w.setupChromium(w.optionalRenderer()) {
-+		if w.optionalRenderer() {
-+			w.discardRenderer(errors.New("controller unavailable"))
+@@ -646,4 +672,9 @@
+ 			globalApplication.Window.Remove(w.parent.id)
+ 			getNativeApplication().unregisterWindow(w)
 +			return
 +		}
- 		globalApplication.fatal("unable to initialise WebView2 for window %q", options.Title)
- 		return
-@@ -2498,4 +2528,10 @@
++		if w.optionalRenderer() {
++			w.chromium.Close()
++			w.discardRenderer(errors.New("controller unavailable"))
+ 			return
+ 		}
+@@ -2597,4 +2628,10 @@
  		err = reqHeaders.SetHeader(assetserver.HeaderUserAgent, useragent)
  		if err != nil {
 +			if w.optionalRenderer() {
@@ -181,7 +167,7 @@
 +			}
  			globalApplication.fatal("error setting UserAgent header: %w", err)
  		}
-@@ -2505,4 +2541,10 @@
+@@ -2604,4 +2641,10 @@
  		)
  		if err != nil {
 +			if w.optionalRenderer() {
@@ -192,21 +178,26 @@
 +			}
  			globalApplication.fatal("error setting WindowId header: %w", err)
  		}
-@@ -2564,5 +2606,5 @@
+@@ -2659,9 +2702,9 @@
+ // single failed settings COM call taking down the whole host (#6167).
+ func (w *windowsWebviewWindow) setupChromiumConfigError(recovering bool, err error) bool {
+-	if !recovering {
++	if !recovering && !w.optionalRenderer() {
+ 		globalApplication.handleFatalError(err)
  		return false
  	}
 -	globalApplication.error("webview2: controller recovery configuration failed: %v", err)
 +	reportWindowsHost("renderer_config", 0, err)
  	return false
  }
-@@ -2583,5 +2625,5 @@
+@@ -2682,5 +2725,5 @@
  	)
  	if err != nil {
 -		globalApplication.error("error getting WebView2 version: %w", err)
 +		reportWindowsHost("webview_version", 0, err)
  		return false
  	}
-@@ -2592,6 +2634,5 @@
+@@ -2691,6 +2734,5 @@
  	appOpts := globalApplication.options.Windows
 
 -	// We disable this by default. Can be overridden with the `EnableFraudulentWebsiteWarnings` option
@@ -214,7 +205,7 @@
 +	disabledFeatures := appOpts.DisabledFeatures
 
  	if len(disabledFeatures) > 0 {
-@@ -2616,5 +2657,9 @@
+@@ -2716,5 +2758,9 @@
  	// Apply the cross-platform Permissions map first; the WebView2-specific
  	// Windows.Permissions map below can override individual kinds.
 -	hasPermissionPolicy := len(w.parent.options.Permissions) > 0 || len(opts.Permissions) > 0
@@ -225,23 +216,19 @@
 +	}
  	for permission, state := range w.parent.options.Permissions {
  		chromium.SetPermission(crossPermissionToWebView2Kind(permission),
-@@ -2639,10 +2684,9 @@
- 	chromium.ProcessFailedCallback = w.processFailed
-
--	if recovering {
--		if err := chromium.EmbedWithError(w.hwnd); err != nil {
--			globalApplication.error("webview2: controller recovery failed: %v", err)
--			return false
--		}
--	} else if !chromium.Embed(w.hwnd) {
-+	if err := chromium.EmbedWithError(w.hwnd); err != nil {
-+		reportWindowsHost("renderer_embed", 0, err)
-+		if !recovering {
-+			globalApplication.handleFatalError(err)
-+		}
- 		return false
+@@ -2746,8 +2792,7 @@
  	}
-@@ -2812,13 +2856,5 @@
+ 	if err != nil {
+-		if recovering {
+-			globalApplication.error("webview2: controller recovery failed: %v", err)
+-		} else {
+-			chromium.Fatal(err)
++		reportWindowsHost("renderer_embed", 0, err)
++		if !recovering && !w.optionalRenderer() {
++			globalApplication.handleFatalError(err)
+ 		}
+ 		return false
+@@ -2918,13 +2963,5 @@
  	}
 
 -	// WebView2's PermissionRequested handler checks the global permission
@@ -256,7 +243,7 @@
 +	// Unlisted kinds retain WebView2 defaults. Never grant a blanket permission.
  	if err := chromium.AddWebResourceRequestedFilterWithError("*", edge.COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL); err != nil {
  		return w.setupChromiumConfigError(recovering, err)
-@@ -2856,4 +2892,9 @@
+@@ -2962,4 +2999,9 @@
  		startURL, err := assetserver.GetStartURL(w.parent.options.URL)
  		if err != nil {
 +			if w.optionalRenderer() {
@@ -266,7 +253,7 @@
 +			}
  			globalApplication.handleFatalError(err)
  		}
-@@ -2934,8 +2975,18 @@
+@@ -3040,8 +3082,18 @@
  	err := w.chromium.Hide()
  	if err != nil {
 +		if w.optionalRenderer() {
@@ -285,7 +272,7 @@
 +		}
  		globalApplication.handleFatalError(err)
  	}
-@@ -3360,4 +3411,5 @@
+@@ -3466,4 +3518,5 @@
  	}
  	kind, err := args.GetProcessFailedKind()
 +	reportWindowsHost("webview_process_failed", int(kind), err)
