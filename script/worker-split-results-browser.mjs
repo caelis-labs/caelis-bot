@@ -339,6 +339,12 @@ async page=>{
  await run.locator('img').first().waitFor();
  check(await toggle.getAttribute('aria-expanded')==='false','live run expanded');
  check(await page.evaluate(()=>window.images.length<20&&window.images.every(args=>args[1]===true)),'not lazy');
+ const strip=run.getByRole('group',{name:'关联文件'});
+ check(await strip.evaluate(el=>{
+  const first=el.querySelector('img').getBoundingClientRect();
+  const start=el.getBoundingClientRect().left+el.clientLeft+parseFloat(getComputedStyle(el).paddingLeft);
+  return !el.innerText.trim()&&Math.abs(first.left-start)<1;
+ }),'thumbnail strip reserved space for a label');
  await toggle.click();
  await at('cmd-0').locator('> button').click();
  await step(8);

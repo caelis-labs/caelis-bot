@@ -295,8 +295,7 @@ function ImageFiles({rows}:{rows:WorkerMessage[]}){
   }
  }
  if(!files.size)return null;
- return <div className="worker-image-files">
-  <small>{t('chat.workbenchImageFiles')}</small>
+ return <div className="worker-image-files" role="group" aria-label={t('chat.workbenchImageFiles')}>
   {[...files.values()].map(file=><ImageFile key={file.id} file={file}/>)}
  </div>;
 }
