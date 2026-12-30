@@ -24,17 +24,17 @@ type Header struct {
 }
 
 type wireReader struct {
-	r             *bufio.Reader
-	out           bytes.Buffer
-	overflow      bool
-	header        Header
-	path          []string
-	opaque        bool
-	line          bool
-	started       bool
-	limit         int
-	options       projection
-	commandOutput bool
+	r        *bufio.Reader
+	out      bytes.Buffer
+	overflow bool
+	header   Header
+	path     []string
+	opaque   bool
+	line     bool
+	started  bool
+	limit    int
+	options  projection
+	display  *wireReader
 }
 
 type projection struct {
@@ -65,19 +65,25 @@ func read(r *bufio.Reader, line bool, options projection) ([]byte, Header, error
 	if err := p.value(true, false, 0); err != nil {
 		return nil, p.header, err
 	}
-	if p.overflow {
+	// The ID can follow the result. Select the budget only after draining
+	// the envelope, even when the optional display projection overflowed.
+	selected := p
+	if p.display != nil && options.commandOutput(p.header) {
+		selected = p.display
+	}
+	if selected.overflow {
 		return nil, p.header, ErrTooLarge
 	}
-	if !json.Valid(p.out.Bytes()) {
+	if !json.Valid(selected.out.Bytes()) {
 		return nil, p.header, ErrInvalid
 	}
-	if p.commandOutput && !options.commandOutput(p.header) {
-		return read(bufio.NewReader(bytes.NewReader(p.out.Bytes())), line, projection{})
-	}
-	return p.out.Bytes(), p.header, nil
+	return selected.out.Bytes(), p.header, nil
 }
 
 func (p *wireReader) write(b byte, keep bool) {
+	if p.display != nil {
+		p.display.write(b, keep)
+	}
 	if !keep || p.overflow {
 		return
 	}
@@ -107,7 +113,6 @@ func (p *wireReader) next() (byte, error) {
 	}
 }
 func (p *wireReader) string(first byte, keep, key bool) ([]byte, error) {
-	p.write(first, keep)
 	var raw []byte
 	if key {
 		raw = append(raw, first)
@@ -149,10 +154,6 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 	p.write(b, keep)
 	switch b {
 	case '"':
-		// string writes the opening quote itself.
-		if keep && !p.overflow {
-			p.out.Truncate(p.out.Len() - 1)
-		}
 		_, err = p.string(b, keep, false)
 		return err
 	case '{':
@@ -165,7 +166,7 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 			return nil
 		}
 		_ = p.r.UnreadByte()
-		written := false
+		written, displayWritten := false, false
 		for {
 			b, err = p.next()
 			if err != nil {
@@ -201,7 +202,11 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 				}
 				if item && name == "aggregatedOutput" {
 					if retain && p.options.commandOutput != nil {
-						p.commandOutput = true
+						// Fork lazily. Both buffers have the same fixed frame cap.
+						if p.display == nil {
+							p.display = &wireReader{r: p.r, line: p.line, started: true}
+							p.display.out.Write(p.out.Bytes())
+						}
 						bounded = 32 << 10
 					} else {
 						retain = false
@@ -235,15 +240,22 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 				}
 			}
 
+			dst := p
 			if retain {
-				if written {
+				if bounded > 0 && name == "aggregatedOutput" {
+					dst = p.display
+				}
+				if dst == p && written {
 					p.write(',', true)
+				} else if displayWritten {
+					p.display.write(',', true)
 				}
-				written = true
+				written = written || dst == p
+				displayWritten = true
 				for _, c := range raw {
-					p.write(c, true)
+					dst.write(c, true)
 				}
-				p.write(':', true)
+				dst.write(':', true)
 			}
 			threadTarget := p.options.commandOutput != nil && depth == 1 && len(p.path) == 1 && p.path[0] == "params" && name == "threadId"
 			if depth == 0 && (name == "id" || name == "method") || threadTarget {
@@ -297,7 +309,7 @@ func (p *wireReader) value(keep, item bool, depth int) error {
 				p.path = append(p.path, name)
 				nativeItem := item || !p.opaque && (name == "item" || name == "items")
 				if retain && bounded > 0 && name == "aggregatedOutput" {
-					err = p.boundedCommandText(nativeItem, depth+1, bounded)
+					err = dst.boundedCommandText(nativeItem, depth+1, bounded)
 				} else if retain && bounded > 0 {
 					err = p.boundedValue(nativeItem, depth+1, bounded)
 				} else {

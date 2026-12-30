@@ -148,6 +148,8 @@ cursor becomes invalid and restart the read. Never mix versions.
 
 If `verified` is false, keep the result unconfirmed. Inspect `view:"history"`
 when useful. A preview, progress line or last message cannot prove the result.
+On `native_history_too_large`, keep the result unverified. Check available
+artifacts independently. Do not reconnect or resubmit to bypass the limit.
 Verify the artifacts and checks against the assignment. Report once or send a
 focused correction to the same Worker. Native terminal state needs no cleanup
 call. Pending questions and approvals keep their original lifetimes.
