@@ -255,36 +255,29 @@ export function workerLiveReplies(previous:readonly WorkerMessage[]|undefined,ne
 }
 
 
-// A read can carry a registered link to the same image. Keep other artifacts,
-// output and unresolved operations in their original tool row.
+// Only successful ordinary calls can disappear behind a count.
 export function workerInvocationKind(row:WorkerMessage) {
  const item=row.tool;
- if(!item)return;
+ if(!item||!['completed','success','succeeded'].includes(row.status||item.status))return;
  const data=item.workerTool;
  const kind=(data?.kind||item.activity?.kind)?.trim().toLowerCase();
- if(kind==='plan'||kind==='think'||kind==='compact')return;
- if(kind==='image'&&row.status==='completed'&&!item.text&&!item.details&&
-    row.artifacts.every(file=>file.name===item.activity?.target)&&
-    !data?.output&&!data?.diffs?.length&&!data?.plan?.length&&data?.exitCode==null)return 'image';
- // A generic execute title may describe an ACP tool or a Caelis script.
- // Keep those mixed activity groups intact unless there is a command payload.
- if(!data?.caelis&&!data?.diffs?.length&&!data?.plan?.length){
-  if(kind==='execute'&&data?.command||kind==='terminal'||kind==='command'||kind==='shell')return 'command';
- }
+ if(data?.exitCode||data?.diffs?.length||data?.plan?.length||
+    ['plan','think','compact','edit','move','delete','write','patch','delegate','task'].includes(kind??'')||
+    item.activity?.kind==='edit'||data?.caelis&&data.caelis.action!=='script')return;
+ // Codex also uses image for generation, without a view target.
+ if(kind==='image')return item.activity?.target?'image':undefined;
+ if(row.artifacts.length)return;
+ if(!data?.caelis&&(data?.command||['execute','terminal','command','shell'].includes(kind??'')))return 'command';
  return 'tool';
 }
 
-// Group adjacent like invocations only. A window cut, prose, input or request
-// ends a run, even if the next command has the same native turn key.
 export function groupWorkerTimeline(rows:WorkerMessage[]):WorkerMessage[][] {
  const groups:WorkerMessage[][]=[];
- let previousKind:ReturnType<typeof workerInvocationKind>,previousTurn:string|undefined;
+ let previousTurn:string|undefined;
  for(const row of rows){
-  const kind=workerInvocationKind(row);
-  const turn=row.turnKey||row.tool?.turnKey;
-  if(kind&&kind===previousKind&&turn&&turn===previousTurn&&!row.groupStart)groups.at(-1)!.push(row);
+  const turn=workerInvocationKind(row)&&(row.turnKey||row.tool?.turnKey);
+  if(turn&&turn===previousTurn&&!row.groupStart)groups.at(-1)!.push(row);
   else groups.push([row]);
-  previousKind=kind;
   previousTurn=turn;
  }
  return groups;

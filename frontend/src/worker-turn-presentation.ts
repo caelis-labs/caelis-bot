@@ -1,7 +1,7 @@
 import type {TaskFailure} from './backend/contract';
 import type {MessageKey} from './i18n/catalogs';
 import type {Parameters} from './i18n/core';
-import {workerItemActive,type WorkerMessage,type WorkerTurn} from './worker-messages.ts';
+import {workerInvocationKind,workerItemActive,type WorkerMessage,type WorkerTurn} from './worker-messages.ts';
 import {commandState} from './worker-command.ts';
 import {workerTerminal} from './worker-output-read.ts';
 
@@ -179,16 +179,14 @@ export function isVisibleWorkerBoundaryMessage(row: WorkerMessage): boolean {
  return false;
 }
 
-// Keep a running turn's tool group open across tool completion, thinking pauses,
-// status refreshes, and appended tools until a later standalone visible message
-// (or turn end) closes it.
+// Keep live standalone details visible. Runs use an explicit disclosure.
 export function workerToolGroupDefaultOpen(
  groups: readonly (readonly WorkerMessage[])[],
  index: number,
  options?: {turnRunning?: boolean; historic?: boolean},
 ): boolean {
  if (options?.historic || !options?.turnRunning) return false;
- if (!groups[index]?.[0]?.tool) return false;
+ if (!groups[index]?.[0]?.tool || groups[index].length > 1 || workerInvocationKind(groups[index][0])==='image') return false;
  for (let i = index + 1; i < groups.length; i++) {
   const first = groups[i]?.[0];
   if (first && isVisibleWorkerBoundaryMessage(first)) return false;
@@ -198,6 +196,21 @@ export function workerToolGroupDefaultOpen(
 
 export function workerToolGroupActionKinds(rows:readonly ToolRow[],runtime?:string) {
  return [...new Set(rows.map(row=>workerToolActionKind(row,runtime)))];
+}
+
+export function workerRunSummary(rows:readonly WorkerMessage[],t:WorkerTranslator) {
+ let commands=0,images=0;
+ for(const row of rows){
+  const kind=workerInvocationKind(row);
+  if(kind==='command')commands++;
+  if(kind==='image')images++;
+ }
+ const other=rows.length-commands-images;
+ return [
+  commands&&t('chat.workbenchCommands',{count:commands}),
+  images&&t('chat.workbenchImages',{count:images}),
+  other&&t('chat.workbenchToolCount',{count:other}),
+ ].filter(Boolean).join(' · ');
 }
 
 export function workerToolGroupSummary(rows:readonly ToolRow[],t:WorkerTranslator,runtime?:string) {

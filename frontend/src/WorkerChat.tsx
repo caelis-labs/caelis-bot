@@ -2,7 +2,7 @@ import {memo,useCallback,useLayoutEffect,useMemo,useRef,useState,type MouseEvent
 import {ArrowDownIcon} from '@phosphor-icons/react/dist/csr/ArrowDown';
 import type {Task,TaskConversation,TaskFailure} from './backend/contract';
 import {CopyText,MessageContent} from './MessageContent';
-import {ArtifactLink} from './ArtifactLink';
+import {ArtifactLink,WorkerArtifactScope} from './ArtifactLink';
 import {MessageImage} from './MediaMessage';
 import {SentAttachments} from './SentAttachments';
 import {UserMessageText} from './UserMessageText';
@@ -235,6 +235,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
     if(up)earlier();
    }}>
    <div ref={content} className="worker-chat-content">
+    <WorkerArtifactScope.Provider value>
     <WorkerToolRuntime.Provider value={workerTitleIdentity(task).relay?undefined:task?.runtime}>
     <WorkerDelivery.Provider key={id} value={delivery}>
      {earlierPages}
@@ -245,6 +246,7 @@ export function WorkerChat({id,task,output,active=true,canEdit=true,showRequests
      </div>
     </WorkerDelivery.Provider>
     </WorkerToolRuntime.Provider>
+    </WorkerArtifactScope.Provider>
     {!hasMessages&&<p className="worker-chat-empty" role="status">{t(output.conversation?'chat.taskHistoryEmpty':historyLoadFailed?'chat.taskHistoryLoadFailed':'chat.taskLoading')}</p>}
    </div>
   </div>
