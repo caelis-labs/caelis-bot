@@ -471,7 +471,7 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 		read := &workerread.Scope{Partial: partial}
 		conversation, err := reader.ReadTaskConversation(workerread.WithScope(bounded, read), str(q, "task"))
 		if err != nil {
-			return compactError("native_history_unreadable", errors.New("original Worker messages could not be read; retry this same task after the Runtime reconnects"))
+			return historyReadError(err, errors.New("original Worker messages could not be read; retry this same task after the Runtime reconnects"))
 		}
 		if id := str(q, "messageId"); id != "" {
 			for _, message := range conversation.Messages {
@@ -620,12 +620,19 @@ func (r *Runtime) callTasksV3(ctx context.Context, q map[string]any) api.ToolRes
 	return compactError("invalid_arguments", errors.New("unsupported task operation"))
 }
 
+func historyReadError(err, fallback error) api.ToolResult {
+	if errors.Is(err, workerread.ErrTurnTooLarge) {
+		return compactError("native_history_too_large", errors.New("One Worker turn exceeds the read limit. Keep the result unverified. Check available artifacts without resubmitting the task."))
+	}
+	return compactError("native_history_unreadable", fallback)
+}
+
 func (r *Runtime) readResult(ctx context.Context, reader api.TaskConversationReader, q map[string]any) api.ToolResult {
 	task := str(q, "task")
 	read := &workerread.Scope{ResultOnly: true}
 	c, err := reader.ReadTaskConversation(workerread.WithScope(ctx, read), task)
 	if err != nil {
-		return compactError("native_history_unreadable", errors.New("The original result is unavailable. Check the same task's history after reconnecting. Do not resubmit."))
+		return historyReadError(err, errors.New("The original result is unavailable. Check the same task's history after reconnecting. Do not resubmit."))
 	}
 	data := map[string]any{"status": c.Status, "view": "result"}
 	value := taskReadPayload(data, c.Failure)

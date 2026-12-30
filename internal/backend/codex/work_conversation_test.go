@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -277,5 +278,104 @@ func TestCodexDeliverableUsesAllFinalBlocksOnlyFromOriginalTurn(t *testing.T) {
 	got, err := manager.ReadTaskConversation(workerread.WithScope(t.Context(), read), task.ID)
 	if err != nil || len(got.Messages) != 2 || got.Messages[0].Text != "one" || got.Messages[1].Text != "two" || got.History != nil || read.ResultFingerprint == "" {
 		t.Fatal(got, err)
+	}
+}
+
+func TestModelWorkerHistorySize(t *testing.T) {
+	s, f, _, m := taskPair(t)
+	sendSynthetic(t, s, "size-parent")
+	task := newTask(t, m, "size-worker")
+	resident, err := bot.NewForRuntime(filepath.Join(t.TempDir(), "bot.json"), "codex", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := resident.ConfigureTasks(m, nil); err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	thread, run := s.binding.Tasks[task.ID].Thread, s.binding.Tasks[task.ID].Run
+	s.mu.Unlock()
+	old := nativeTurn{ID: "old", Status: "completed", Items: []nativeItem{{ID: "a", Type: "agentMessage", Phase: "final_answer", Text: "prior"}}}
+	final := nativeTurn{ID: run, Status: "completed", Items: []nativeItem{
+		{ID: "prompt", Type: "userMessage", Content: []nativeInput{{Type: "text", Text: "start"}}},
+		{ID: "extra", Type: "userMessage", Content: []nativeInput{{Type: "text", Text: "supplement"}}},
+		{ID: "b", Type: "agentMessage", Phase: "final_answer", Text: "current"}}}
+	var single, advance atomic.Bool
+	f.mu.Lock()
+	w := f.workers[thread]
+	w.Status.Type = "idle"
+	w.Turns = []nativeTurn{old, final}
+	f.workers[thread] = w
+	prev := f.handle
+	f.handle = func(msg wireMessage) (any, bool) {
+		var p struct {
+			ThreadID, ItemsView, Cursor, SortDirection string
+			Limit                                      int
+		}
+		_ = json.Unmarshal(msg.Params, &p)
+		if msg.Method != "thread/turns/list" || p.ThreadID != thread || p.ItemsView != "full" {
+			return prev(msg)
+		}
+		if p.SortDirection != "asc" {
+			t.Errorf("direction %s", p.SortDirection)
+		}
+		switch p.Cursor {
+		case "":
+			return turnPage{Data: []nativeTurn{old}, NextCursor: "same"}, true
+		case "same":
+			if p.Limit > 10 || single.Load() {
+				return map[string]any{"padding": strings.Repeat("x", 8<<20)}, true
+			}
+			if advance.Load() {
+				s.mu.Lock()
+				s.binding.Tasks[task.ID].Run = "next-run"
+				s.mu.Unlock()
+			}
+			return turnPage{Data: []nativeTurn{final}}, true
+		default:
+			t.Errorf("cursor %q", p.Cursor)
+			return turnPage{}, true
+		}
+	}
+	f.mu.Unlock()
+	f.emit(wireMessage{Method: "turn/completed", Params: raw(map[string]any{"threadId": thread, "turn": final})})
+	awaitState(t, s, func(api.Snapshot) bool {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.childTerminals[opaque(thread, run)]
+	})
+	call := func(view string) api.ToolResult {
+		q := map[string]any{"type": "read", "task": task.ID}
+		if view != "" {
+			q["view"] = view
+		}
+		return resident.CallTool(t.Context(), "tasks", raw(map[string]any{"request": q}))
+	}
+	for _, view := range []string{"", "result", "history"} {
+		out := call(view)
+		data, _ := out.StructuredContent["data"].(map[string]any)
+		msgs, _ := data["messages"].([]api.TaskConversationMessage)
+		if view == "history" {
+			if len(msgs) != 4 || msgs[0].Text != "prior" || msgs[1].Text != "start" || msgs[2].Text != "supplement" || msgs[3].Text != "current" {
+				t.Errorf("history: %v", out.StructuredContent)
+			}
+		} else if data["verified"] != true || len(msgs) != 1 || msgs[0].Text != "current" {
+			t.Errorf("result: %v", out.StructuredContent)
+		}
+	}
+	single.Store(true)
+	for _, view := range []string{"result", "history"} {
+		out := call(view)
+		if !out.IsError || !strings.Contains(fmt.Sprint(out.StructuredContent), "native_history_too_large") || strings.Contains(fmt.Sprint(out.StructuredContent), "reconnect") {
+			t.Errorf("single: %v", out.StructuredContent)
+		}
+	}
+	if out := call("status"); out.IsError {
+		t.Fatal(out)
+	}
+	single.Store(false)
+	advance.Store(true)
+	if out := call("result"); !out.IsError || out.OnDelivery != nil || !strings.Contains(fmt.Sprint(out.StructuredContent), "native_history_unreadable") {
+		t.Fatal("accepted stale result across execution change", out.StructuredContent)
 	}
 }

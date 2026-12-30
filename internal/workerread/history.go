@@ -2,9 +2,12 @@ package workerread
 
 import (
 	"context"
+	"errors"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
 )
+
+var ErrTurnTooLarge = errors.New("one Worker turn exceeds the history read limit")
 
 type historyKey struct{}
 type pageKey struct{}

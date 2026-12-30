@@ -151,3 +151,25 @@ func TestWorkerFeedRetainsRawOutputExitCodeWithoutResidentLeak(t *testing.T) {
 		t.Fatalf("resident Read retained worker-only exit code: %s", resident)
 	}
 }
+
+func TestCommandProjectionLateIDBudget(t *testing.T) {
+	item := `{"aggregatedOutput":"` + strings.Repeat("x", 32<<10) + `","type":"commandExecution"}`
+	frame := `{"result":{"items":[` + strings.Repeat(item+",", 257) + `{"type":"imageGeneration","result":"` + strings.Repeat("y", 1<<20) + `"},{"aggregatedOutput":null}]},"id":42}`
+	for _, allow := range []bool{false, true} {
+		r := bufio.NewReader(strings.NewReader(frame + "\n" + `{"id":43,"result":{}}`))
+		data, h, err := ReadCommandResult(r, true, func(h Header) bool { return string(h.ID) == "42" && allow })
+		if allow {
+			if !errors.Is(err, ErrTooLarge) {
+				t.Fatal(err)
+			}
+		} else if err != nil || !json.Valid(data) || bytes.Contains(data, []byte("aggregatedOutput")) || bytes.Count(data, []byte("commandExecution")) != 257 {
+			t.Fatal(err, len(data))
+		}
+		if string(h.ID) != "42" {
+			t.Fatal(h)
+		}
+		if _, next, err := ReadLine(r); err != nil || string(next.ID) != "43" {
+			t.Fatal(next, err)
+		}
+	}
+}

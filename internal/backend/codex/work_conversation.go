@@ -87,8 +87,11 @@ func (s *Session) ReadWorkConversation(ctx context.Context, id string) ([]api.Ta
 			if err == nil {
 				break
 			}
-			if !paged || limit == 1 || !errors.Is(err, ErrFrameTooLarge) {
+			if !errors.Is(err, ErrFrameTooLarge) || c.Err() != nil {
 				return nil, err
+			}
+			if limit == 1 {
+				return nil, errors.Join(workerread.ErrTurnTooLarge, err)
 			}
 			// The wire reader drains oversized replies. A smaller native page
 			// preserves complete messages and uses the same original cursor.
