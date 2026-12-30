@@ -1,7 +1,7 @@
 import {FileHtmlIcon} from '@phosphor-icons/react/dist/csr/FileHtml';
 import {useImageURL} from './MediaMessage';
 import {isWebSurface} from './transport';
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ChatActionMenu, useChatMenu } from './ChatActionMenu';
 import {isHTMLDocument,canPreview,canOpenExternally,documentAction} from './document-format';
 import { isLocalChatFile } from './message-url';
@@ -25,11 +25,14 @@ function PageCover({id}:{id?:string}){
  </span>;
 }
 
+export const WorkerArtifactScope=createContext(false);
+
 // Callers may pass their shared reporter. File operations always give feedback here.
 export function ArtifactLink({ file, attachment = false, label, previewID }: { file: Artifact; previewID?:string; report?: (message: string) => void; attachment?: boolean; label?: ReactNode }) {
  const { t } = useI18n();
  const trigger = useRef<HTMLButtonElement>(null);
  const {anchor,trigger:menuTrigger,close}=useChatMenu();
+ const worker=useContext(WorkerArtifactScope);
  const web=isWebSurface();
  const local=isLocalChatFile(file.id);
  const available=!!file.id&&!(web&&local);
@@ -70,7 +73,7 @@ export function ArtifactLink({ file, attachment = false, label, previewID }: { f
   trigger.current?.focus({preventScroll:true});
  };
  const action = (method:DesktopMethod,...args:unknown[]) => {
-  if(file.id.startsWith('task-file:'))void backend<TaskFileCopy>('WorkerFileCopy',file.id,false).then(setCopyInfo).catch(()=>{});
+  if(!worker&&file.id.startsWith('task-file:'))void backend<TaskFileCopy>('WorkerFileCopy',file.id,false).then(setCopyInfo).catch(()=>{});
   void run(desktop(method,file.id,...args),method==='OpenHTMLDocument');
  };
  const refresh=async()=>{
@@ -83,6 +86,7 @@ export function ArtifactLink({ file, attachment = false, label, previewID }: { f
  const save=()=>local?action('SaveLocalChatFileAs'):action('SaveArtifactAs',name);
  const reveal=()=>local?action('RevealLocalChatFile'):void run(backend('RevealArtifact',file.id));
  if(!available&&!card){
+  if(inline&&worker)return <span>{label}</span>;
   if(inline)return <span className="message-link-unavailable">{label} <small>({t('chat.artifactUnavailable')})</small></span>;
   if(attachment)return <span className="sent-file" role="img" aria-label={name}>{attachmentLabel}</span>;
   return <span>{name}</span>;
@@ -109,7 +113,7 @@ export function ArtifactLink({ file, attachment = false, label, previewID }: { f
     {label:t('chat.copyArtifactPath'),run:()=>action(local?'CopyLocalChatFilePath':'CopyArtifactPath')}]:[]),
    {label:t('chat.saveArtifactAs'),run:save},
    ...(canCopyContent?[{label:t('chat.copyArtifactContent'),run:()=>action('CopyArtifactContent')}]:[]),
-   ...(file.id.startsWith('task-file:')&&!fetching?[{label:t('chat.workerFileRefresh'),run:refresh}]:[]),
+   ...(!worker&&file.id.startsWith('task-file:')&&!fetching?[{label:t('chat.workerFileRefresh'),run:refresh}]:[]),
   ]}/>}
  </span>;
 }

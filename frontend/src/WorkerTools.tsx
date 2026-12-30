@@ -1,4 +1,4 @@
-import {createContext,useContext,useId,useState,type ReactNode} from 'react';
+import {createContext,useContext,useEffect,useRef,useId,useState,type ReactNode} from 'react';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
 import {CodeIcon} from '@phosphor-icons/react/dist/csr/Code';
 import {CircleNotchIcon} from '@phosphor-icons/react/dist/csr/CircleNotch';
@@ -11,7 +11,9 @@ import {PencilSimpleIcon} from '@phosphor-icons/react/dist/csr/PencilSimple';
 import {TerminalWindowIcon} from '@phosphor-icons/react/dist/csr/TerminalWindow';
 import {WrenchIcon} from '@phosphor-icons/react/dist/csr/Wrench';
 import {useI18n} from './i18n';
-import type {WorkerDiff} from './backend/contract';
+import {useImageURL} from './MediaMessage';
+import {isPreviewImageName,isLocalChatFile} from './message-url';
+import type {Artifact,WorkerDiff} from './backend/contract';
 import type {MessageKey} from './i18n/catalogs';
 import {CopyText} from './MessageContent';
 import {commandSummary,workerCommandText} from './worker-command';
@@ -20,10 +22,10 @@ import {isWebSurface} from './transport';
 import {documentAction} from './document-format';
 import {ArtifactLink} from './ArtifactLink';
 import {workerInvocationKind,workerItemActive,type WorkerMessage} from './worker-messages';
-import {targetedActions,isTargetedAction,workerActionState,workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
+import {workerRunSummary,targetedActions,isTargetedAction,workerActionState,workerToolActionKind,workerToolGroupActionKinds,workerToolGroupSummary,type WorkerToolActionKind} from './worker-turn-presentation';
 
-export function WorkerDisclosure({label,afterCaret,children,className,defaultOpen=false,open:controlledOpen,onToggle,keepOpenOnChild=false,onInteract,name,title,description,lazy=false,itemId,state}:{
- label:ReactNode;afterCaret?:ReactNode;children:ReactNode|((open:boolean)=>ReactNode);className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;keepOpenOnChild?:boolean;
+export function WorkerDisclosure({label,afterCaret,belowLabel,children,className,defaultOpen=false,open:controlledOpen,onToggle,keepOpenOnChild=false,onInteract,name,title,description,lazy=false,itemId,state}:{
+ label:ReactNode;afterCaret?:ReactNode;belowLabel?:ReactNode;children:ReactNode|((open:boolean)=>ReactNode);className:string;defaultOpen?:boolean;open?:boolean;onToggle?:(next:boolean)=>void;keepOpenOnChild?:boolean;
  onInteract:()=>void;name?:string;title?:string;description?:string;lazy?:boolean;itemId?:string;state?:string;
 }){
  const id=useId();
@@ -40,6 +42,7 @@ export function WorkerDisclosure({label,afterCaret,children,className,defaultOpe
    onClick={()=>{onInteract();toggle(!open)}}>
    {label}<CaretRightIcon className="worker-caret" size={13} aria-hidden="true"/>{afterCaret}
   </button>
+  {belowLabel}
   <div id={id} hidden={!open&&typeof children!=='function'} onClickCapture={event=>{
    // Inspecting output can keep the turn visible, never the tool group.
    if(keepOpenOnChild&&event.target instanceof Element&&event.target.closest('.worker-disclosure[aria-expanded="false"]'))toggle(true);
@@ -63,7 +66,7 @@ const actionMeta:Record<WorkerToolActionKind,{label:MessageKey;Icon:typeof FileT
  web:{label:'chat.workbenchSearch',Icon:MagnifyingGlassIcon},
  fetch:{label:'chat.workbenchRead',Icon:FileTextIcon},
  delegate:{label:'chat.workbenchTool',Icon:WrenchIcon},
- image:{label:'chat.workbenchRead',Icon:FileTextIcon},
+ image:{label:'chat.workbenchRead',Icon:ImageSquareIcon},
  plan:{label:'chat.workbenchPlan',Icon:ListChecksIcon},
  script:{label:'chat.workbenchScript',Icon:CodeIcon},
  task:{label:'chat.taskTitle',Icon:ListChecksIcon},
@@ -83,7 +86,8 @@ function ToolStatus({status,observing}:{status?:string;observing:boolean}){
  if(workerItemActive(status))return observing?<WorkerSpinner/>:null;
  switch(status){
   case 'failed':return <span className="worker-tool-state">{t('chat.workbenchActionFailed')}</span>;
-  case 'cancelled':case 'canceled':case 'interrupted':
+  case 'declined':case 'rejected':return <span className="worker-tool-state">{t('chat.workbenchCommandDeclined')}</span>;
+  case 'cancelled':case 'canceled':case 'interrupted':case 'stopped':
    return <span className="worker-tool-state">{t('chat.statusInterrupted')}</span>;
   default:return null;
  }
@@ -190,11 +194,11 @@ function ActivityRow({row,kind,command,observing,report,onInteract,open,onToggle
     void desktop(method,file.id).catch(()=>report(t(method==='OpenHTMLDocument'?'chat.browserOpenFailed':'chat.artifactUnavailable')));}}>
    {file.name}
   </button>:<span className="worker-tool-title">{summary||workerToolGroupSummary([row],t)}</span>}
-  {observing&&workerItemActive(row.status)&&!state.failed&&<WorkerSpinner/>}
+  {state.failed?<span className="worker-tool-state">{t(result)}</span>
+   :<ToolStatus status={row.status} observing={observing}/>}
  </>;
- if(action&&kind!=='edit')return <div data-worker-message={row.id} className="worker-read-row">
+ if(action&&kind!=='edit'&&!data?.diffs?.length)return <div data-worker-message={row.id} className="worker-read-row">
   <div className="worker-tool-summary">{description}
-   {!workerItemActive(row.status)&&<ToolStatus status={row.status} observing={observing}/>}
   </div>
   {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
  </div>;
@@ -241,7 +245,7 @@ function ToolRow(props:ToolRowProps&DisclosureState){
  if(script)title=script.file||script.code?.trim().split('\n',1)[0];
  const showAction=!!script&&!!title||!!target&&kind==='image';
  const {label,Icon}=actionMeta[kind];
- const action=t(label);
+ const action=t(kind==='image'&&workerInvocationKind(row)==='image'?'chat.workbenchViewed':label);
  const description=<><Icon size={15} aria-hidden="true"/>
   {showAction&&<span className="worker-tool-action">{action}</span>}
   <span className="worker-tool-title" data-code={isCode||undefined}>{title||action}</span>
@@ -250,12 +254,51 @@ function ToolRow(props:ToolRowProps&DisclosureState){
  const tooltip=name?`${action} · ${name}`:action;
  if(!script?.code&&!data?.output&&!item.details&&!item.text&&!data?.diffs?.length&&!data?.plan?.length&&!row.artifacts.length)
   return <div className="worker-tool-summary" title={tooltip} data-worker-message={row.id}>{description}</div>;
- return <WorkerDisclosure itemId={row.id} title={tooltip} label={description} className="worker-tool-details" lazy onInteract={onInteract}>
+ return <WorkerDisclosure open={props.open} onToggle={props.onToggle} itemId={row.id} title={tooltip} label={description} className="worker-tool-details" lazy onInteract={onInteract}>
   <ToolPayload row={row} observing={observing} isCode={isCode} report={report}>
    {script?.code&&<ToolOutput label={action} output={script.code}/>}
    {data?.diffs?.map((diff,index)=><DiffPreview diff={diff} key={index}/>)}
   </ToolPayload>
  </WorkerDisclosure>;
+}
+
+function ImageFile({file}:{file:Artifact}){
+ const slot=useRef<HTMLSpanElement>(null);
+ const [visible,setVisible]=useState(false);
+ useEffect(()=>{
+  const observer=new IntersectionObserver(entries=>{
+   if(entries.some(entry=>entry.isIntersecting)){
+    observer.disconnect();
+    setVisible(true);
+   }
+  });
+  observer.observe(slot.current!);
+  return ()=>observer.disconnect();
+ },[]);
+ const image=useImageURL('media',file.id,true,visible);
+ if(visible&&image.failed)return null;
+ return <span className="worker-image-slot" ref={slot}>
+  {image.url&&<ArtifactLink file={file} label={<img src={image.url} alt={file.name} onError={image.fail}/>}/>}
+ </span>;
+}
+
+// Worker handles can refer to a mutable path. Show linked files once per
+// handle, separate from the ordered record of individual view operations.
+function ImageFiles({rows}:{rows:WorkerMessage[]}){
+ const {t}=useI18n();
+ const files=new Map<string,Artifact>();
+ for(const row of rows){
+  if(workerInvocationKind(row)!=='image')continue;
+  for(const file of row.artifacts){
+   if(file.id&&!isLocalChatFile(file.id)&&isPreviewImageName(file.name)&&file.name===row.tool?.activity?.target)
+    files.set(file.id,file);
+  }
+ }
+ if(!files.size)return null;
+ return <div className="worker-image-files">
+  <small>{t('chat.workbenchImageFiles')}</small>
+  {[...files.values()].map(file=><ImageFile key={file.id} file={file}/>)}
+ </div>;
 }
 
 export function WorkerTools({rows,report,onInteract,observing=false,running,open,onToggleGroup}:{
@@ -264,25 +307,18 @@ export function WorkerTools({rows,report,onInteract,observing=false,running,open
 }){
  const {t}=useI18n();
  const runtime=useContext(WorkerToolRuntime);
- const group=workerInvocationKind(rows[0]);
- // Preserve an inspected first activity when a second one streams in.
  const [firstOpen,setFirstOpen]=useState(false);
- if(group==='image'){
-  const names=rows.map(row=>row.tool?.activity?.target||row.tool?.workerTool?.title).filter(Boolean).join('\n');
-  const files=rows.flatMap(row=>row.artifacts.map(file=>
-   <ArtifactLink key={JSON.stringify([row.id,file.id])} file={file} label={file.name}/>));
-  return <div className="worker-tool-summary worker-images" data-worker-message={rows[0].id} title={names||undefined}>
-   <ImageSquareIcon size={15} aria-hidden="true"/>
-   <span className="worker-group-label">{t('chat.workbenchImages',{count:rows.length})}</span>
-   {!!files.length&&<span className="worker-image-files">{files}</span>}
-  </div>;
- }
  const actionKinds=workerToolGroupActionKinds(rows,runtime);
  const props={report,onInteract,observing};
- const first=<ToolRow key={rows[0].id} row={rows[0]} {...props} open={firstOpen} onToggle={setFirstOpen}/>;
  const activity=actionKinds.every(kind=>kind==='execute'||isTargetedAction(kind));
+ // When a single command grows into a run, keep its inspected output visible.
+ const first=<ToolRow key={rows[0].id} row={rows[0]} {...props} open={firstOpen} onToggle={next=>{
+  setFirstOpen(next);
+  if(rows.length===1&&activity)onToggleGroup(next);
+ }}/>;
  if(rows.length===1&&activity&&(rows[0].tool?.workerTool?.diffs?.length??0)<=1)return first;
- const heading=workerToolGroupSummary(rows,t,runtime);
+ const images=actionKinds.includes('image');
+ const heading=rows.length>1||workerInvocationKind(rows[0])==='image'?workerRunSummary(rows,t):workerToolGroupSummary(rows,t,runtime);
  const GroupIcon=actionKinds.length===1?actionMeta[actionKinds[0]].Icon:WrenchIcon;
  if(rows.length===1&&actionKinds[0]==='compact'){
   const row=rows[0];
@@ -291,11 +327,12 @@ export function WorkerTools({rows,report,onInteract,observing=false,running,open
    <ToolStatus status={row.status} observing={observing}/>
   </div>;
  }
- return <WorkerDisclosure className={activity?'worker-tool-group worker-command-group':'worker-tool-group'}
+ return <WorkerDisclosure className={activity?'worker-tool-group worker-command-group':images?'worker-tool-group worker-images':'worker-tool-group'}
+  belowLabel={images&&<ImageFiles rows={rows}/>}
   open={open} onToggle={onToggleGroup}
   lazy onInteract={onInteract}
   label={<><GroupIcon size={15} aria-hidden="true"/><span className="worker-group-label">{heading}</span>
-  {observing&&running&&<WorkerSpinner/>}</>}>
+  {running?observing&&<WorkerSpinner/>:rows.length===1&&<ToolStatus status={rows[0].status} observing={false}/>}</>}>
   <div className="worker-tool-rows">
    {first}
    {rows.slice(1).map(row=><ToolRow key={row.id} row={row} {...props}/>)}

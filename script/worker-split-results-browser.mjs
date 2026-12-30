@@ -64,7 +64,13 @@ async page=>{
   row('save','activity','',{activity:{kind:'edit',target:'report.csv'},
    workerTool:{kind:'edit',title:'Patch report.csv',output:'96'}}),
  ];
- const stages=[rows.slice(0,3),[...rows,{...final,status:'inProgress',text:'正在汇总三个月的结果…'}],[...rows,final],extra,native,caelis,dedicated].map((items,index)=>{
+ const sequence=Array.from({length:32},(_,i)=>{
+  const name=i<4?'look.png':'chart-'+i+'.png';
+  return [command('cmd-'+i,'node chart.mjs '+i,'chart '+i,0),
+   {...picture(name),historyId:'pic-'+i,id:'pic-'+i,artifacts:i===4?[]:[{id:'task-file:'+name,name}]}];
+ }).flat();
+ const mixed=[rows[0],rows[1],...sequence];
+ const stages=[rows.slice(0,3),[...rows,{...final,status:'inProgress',text:'正在汇总三个月的结果…'}],[...rows,final],extra,native,caelis,dedicated,mixed.slice(0,50),mixed,[...mixed,rows[5],picture('missing.png'),picture('absent.png')]].map((items,index)=>{
   const done=index===2||items===dedicated,revision=String(index);
   const current={...task,runtime:items===native||items===dedicated?'antigravity':items===caelis?'caelis':'codex',status:done?'completed':'running'};
   const observation={task:current,items,revision,activeTurnKey:done?undefined:'report',canContinue:done};
@@ -81,7 +87,19 @@ async page=>{
    const locale=sessionStorage.getItem('fixture-language')||'zh-CN';
    return {preference:locale,locale,revision:1};
   }
-  case 'ShowArtifactPreview':(window.selectedFiles??=[]).push(args);return;
+  case 'MediaImage':{
+   (window.images??=[]).push(args);
+   if(args[0]==='task-file:chart-5.png')throw Error('missing');
+   const c=document.createElement('canvas');c.width=128;c.height=104;
+   const ctx=c.getContext('2d'),n=window.images.length;
+   ctx.fillStyle='#f3f5fa';ctx.fillRect(0,0,128,104);
+   for(let i=0;i<6;i++){
+    ctx.fillStyle=['#6969b6','#469c91','#709ed0'][n%3];
+    ctx.fillRect(12+18*i,90,12,-18-(i*29+n*17)%60);
+   }
+   return c.toDataURL();
+  }
+  case 'ShowArtifactPreview':if(window.failPreview)throw Error('fixture failure');(window.selectedFiles??=[]).push(args);return;
   case 'CopyText':window.copied=args[0];return;
   case 'OpenArtifact':window.openedImage=args[0];return;
   case 'WorkerTasks':case 'WorkerTaskHistory':case 'WorkerTaskUpdates':case 'WorkerTaskObservation':
@@ -151,7 +169,7 @@ async page=>{
   await link.press('Space');
   await page.waitForFunction(()=>window.selectedFiles.length===3);
   check(JSON.stringify(await page.evaluate(()=>window.selectedFiles))===JSON.stringify(Array(3).fill([readFile.id])),'wrong reader target');
-  check(await group.getAttribute('aria-expanded')==='true','selection toggled group');
+  check(await row.isVisible()&&(!await group.count()||await group.getAttribute('aria-expanded')==='true'),'selection hid read');
   await link.blur();
  };
  const toolDetail=async(id,heading,output)=>{
@@ -170,8 +188,7 @@ async page=>{
  await at('schema').locator('> button').click();
  await step(1);
  await group.waitFor();
- check(await group.getAttribute('aria-expanded')==='false','inspected command kept a settled group open');
- await group.click();
+ check(await group.getAttribute('aria-expanded')==='true','streaming closed inspected command');
  await at('schema').locator('.worker-command-original').waitFor();
  check(await group.getAttribute('aria-expanded')==='true','could not reopen settled command group');
  await step(2);
@@ -188,14 +205,11 @@ async page=>{
   await page.locator('.desktop-chat-panels[data-split]').waitFor();
   check(await process.getAttribute('aria-expanded')==='true','live process hidden');
   check(await group.getAttribute('aria-expanded')==='false'&&await at('schema').count()===0,'command group not folded');
-  await line(group,'已运行命令','execute');
+  await line(group,'已运行 2 条命令','execute');
   const images=pane.locator('.worker-images');
-  await images.hover();
-  const label=await images.locator('.worker-group-label').innerText(),names=await images.getAttribute('title');
-  check(label==='已处理 2 张图片'&&names==='desktop-report.png\nmobile-report.png'&&
-   !await images.locator('[aria-expanded]').count(),'image names or summary lost '+JSON.stringify({label,names}));
+  const label=await images.locator('.worker-group-label').innerText();
+  check(label==='已查看 2 张图片','image summary lost '+label);
   const file=images.getByRole('link',{name:'desktop-report.png'});
-  check(await file.evaluate(link=>getComputedStyle(link.closest('.worker-image-files')).opacity==='1'),'hover hid the registered image');
   await file.click();
   await page.waitForFunction(()=>window.selectedFiles?.length===1);
   check(await page.evaluate(()=>window.selectedFiles[0].length===1&&window.selectedFiles[0][0]==='report-preview'&&window.openedImage===undefined),
@@ -211,7 +225,7 @@ async page=>{
    range.selectNodeContents(node.querySelector('.worker-user-text p'));
    const lines=new Set([...range.getClientRects()].filter(rect=>rect.width>0&&rect.top<body.bottom&&rect.bottom>body.top).map(rect=>rect.top));
    return {width:node.clientWidth,unused:node.clientWidth-bubble.width,lines:lines.size,
-    before:progress.top-box('.worker-command-group').bottom,after:box('.worker-images').top-progress.bottom};
+    before:progress.top-box('[data-worker-message=compare]').bottom,after:box('.worker-images').top-progress.bottom};
   });
   metrics.push(geometry);
   check(geometry.unused<=50&&geometry.lines===5&&geometry.before===geometry.after&&geometry.before<=8,JSON.stringify(geometry));
@@ -230,10 +244,10 @@ async page=>{
   await preview.click();
   await process.click();
   await group.click();
-  await line(group,'已运行命令','execute');
+  await line(group,'已运行 2 条命令','execute');
   await line(at('schema').locator('> button'),'已运行 cat metrics.json','execute');
   await line(at('search').locator('> button'),'已运行 rg month report.csv','execute');
-  await line(at('compare').locator('> button'),'已运行 node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates','execute');
+  await line(at('compare').locator('> button'),'已运行 node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates 运行失败','execute');
   await detail('schema','cat metrics.json','{}','成功退出码 0');
   await detail('search','rg month report.csv','month,count','成功退出码 0');
   await pane.locator('.worker-chat-scroll').evaluate(el=>el.scrollTop=0);
@@ -242,7 +256,7 @@ async page=>{
   await at('search').locator('> button').click();
   await at('schema').locator('> button').click();
   const compare=at('compare');
-  check(!(await compare.locator('> button').innerText()).includes('失败'),'command failed in summary');
+  check((await compare.locator('> button').innerText()).includes('失败'),'command failure hidden');
   await detail('compare',raw,output,'运行失败退出码 1');
   check(await compare.evaluate(node=>{
    const rect=s=>node.querySelector(s).getBoundingClientRect();
@@ -263,11 +277,11 @@ async page=>{
   await step(6);
   await page.reload();
   await process.click();
-  await line(group,'已读取文件、搜索内容并运行了命令','mixed');
+  await line(group,'工具调用（2）','mixed');
   await group.click();
   await passive('native-read','已读取 metrics.json','read',true);
   await passive('native-search','已搜索 month','search');
-  await line(at('verify').locator('> button'),'已运行 node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates','execute');
+  await line(at('verify').locator('> button'),'已运行 node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates 运行失败','execute');
   await pane.locator('.worker-chat-scroll').evaluate(el=>el.scrollTop=0);
   await capture(size+'-tools');
   await at('native-read').getByRole('button').hover();
@@ -279,12 +293,12 @@ async page=>{
  await step(3);
  await page.reload();
  const groups=pane.locator('.worker-command-group > button');
- await line(groups.first(),'Ran commands','execute');
+ await line(groups.first(),'Ran 2 commands','execute');
  await groups.first().click();
  await line(at('schema').locator('> button'),'Ran cat metrics.json','execute');
  await line(at('search').locator('> button'),'Ran rg month report.csv','execute');
  await detail('search','rg month report.csv','month,count','SucceededExit code 0');
- await line(groups.last(),'Ran commands','execute');
+ await line(groups.last(),'Ran 2 commands','execute');
  await groups.last().click();
  await line(at('files').locator('> button'),'Ran cat *.json','execute');
  await line(at('list').locator('> button'),'Ran ls data','execute');
@@ -296,8 +310,8 @@ async page=>{
   await page.evaluate(zh=>sessionStorage.setItem('fixture-language',zh?'zh-CN':'en'),zh);
   await step(4);
   await page.reload();
-  await line(group,zh?'已读取文件并编辑文件 · 正在搜索内容':'Read files and edited files · Searching content','mixed');
-  check(await group.getAttribute('aria-expanded')==='true','running mixed tool group did not auto-expand');
+  await at('update').waitFor();
+  check(await group.count()===0,'edit and live search must stay independent');
   await passive('native-read',zh?'已读取 metrics.json':'Read metrics.json','read',true);
   await passive('native-search',zh?'正在搜索 month':'Searching month','search');
   await line(at('update').locator('.worker-tool-details > button'),zh?'已编辑 metrics.json':'Edited metrics.json','edit');
@@ -310,13 +324,57 @@ async page=>{
  }
  await step(5);
  await page.reload();
- await line(group,'已读取文件、搜索内容并编辑文件','mixed');
- check(await group.getAttribute('aria-expanded')==='true','running caelis tool group without following message did not stay open');
+ await line(group,'工具调用（2）','mixed');
+ check(await group.getAttribute('aria-expanded')==='false','ordinary calls should fold');
+ await group.click();
  await passive('source','已读取 metrics.json','read');
  await line(at('save').locator('> button'),'已编辑 report.csv','edit');
  await passive('grep','已搜索 Grep report.csv','search');
  await toolDetail('save','编辑文件','96');
  await capture('caelis');
+ await step(7);
+ await page.reload();
+ const run=pane.locator('.worker-images').first(),toggle=run.locator('> button');
+ await toggle.getByText('已运行 24 条命令 · 已查看 24 张图片').waitFor();
+ await run.locator('img').first().waitFor();
+ check(await toggle.getAttribute('aria-expanded')==='false','live run expanded');
+ check(await page.evaluate(()=>window.images.length<20&&window.images.every(args=>args[1]===true)),'not lazy');
+ await toggle.click();
+ await at('cmd-0').locator('> button').click();
+ await step(8);
+ await toggle.getByText('已运行 32 条命令 · 已查看 32 张图片').waitFor();
+ await at('cmd-0').locator('.worker-command-original').waitFor();
+ const ids=await run.locator('[data-worker-message]').evaluateAll(nodes=>nodes.map(n=>n.dataset.workerMessage));
+ check(ids.join()===sequence.map(r=>r.id).join(),'changed invocation order');
+ await toggle.evaluate(el=>el.scrollIntoView({block:'start'}));
+ await capture('expanded');
+ await toggle.click();
+ await step(9);
+ await pane.getByText('已查看 2 张图片',{exact:true}).waitFor();
+ check(await toggle.getAttribute('aria-expanded')==='false','manual close lost');
+ for(const width of [844,1640]){
+  await page.setViewportSize({width,height:720});
+  await run.locator('img[alt="chart-6.png"]').waitFor();
+  check(await run.locator('img[alt="look.png"]').count()===1,'duplicate mutable handle');
+  check(!await pane.locator('img[alt="chart-5.png"]').count(),'missing thumbnail');
+  check(await pane.locator('.worker-chat-scroll').evaluate(el=>el.scrollWidth<=el.clientWidth+1),'page overflow');
+  await capture(width===844?'mixed-narrow':'mixed-wide');
+ }
+ await run.getByRole('link',{name:'look.png'}).click();
+ await page.waitForFunction(()=>window.selectedFiles?.[0][0]==='task-file:look.png');
+ check(!await page.evaluate(()=>window.fixturePayloads.some(c=>c.method==='WorkerFileCopy')),'unexpected file copy');
+ const link=run.getByRole('link',{name:'look.png'});
+ await link.click({button:'right'});
+ const menu=page.getByRole('menu');
+ await menu.getByRole('menuitem',{name:'另存为…'}).waitFor();
+ check(!/重新取回/.test(await menu.innerText()),'unexpected refresh');
+ await page.keyboard.press('Escape');
+ await page.evaluate(()=>window.failPreview=true);
+ await link.click();
+ await run.locator('.artifact-feedback [role=status]').waitFor();
+ await page.evaluate(()=>window.failPreview=false);
+ await link.click();
+ await run.locator('.artifact-feedback').waitFor({state:'detached'});
  check(!errors.length,errors.join(', '));
  return {metrics,copy:true,errors};
 }

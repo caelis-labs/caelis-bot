@@ -440,8 +440,8 @@ test('workbench keeps tool calls between history anchors after native history se
  const history={status:'completed',messages:[{id:'u',role:'user',text:'Run'},{id:'a',role:'assistant',text:'Done'}]};
  const retained=retainWorkerOutput(items,[],history,true);
  const groups=groupWorkerTimeline(workerMessages(history,retained));
- assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['u'],['observed:read','observed:execute'],['a']]);
- assert.equal(groups[1][1].status,'failed');
+ assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['u'],['observed:read'],['observed:execute'],['a']]);
+ assert.equal(groups[2][0].status,'failed');
 });
 
 test('workbench makes one active history read and suppresses identical observation paints',async()=>{
@@ -620,7 +620,7 @@ test('a cache advance reopens native history before it cuts a finished tool grou
  historyUnavailable=false;
  f.advance();await f.poll.read();
  assert.equal(reads,priorReads+1,'the same live revision can recover with an original history read');
- assert.deepEqual(groups().map(group=>group.map(row=>row.id)),before);
+ assert.deepEqual(groups().map(group=>group.map(row=>row.id)),[before[0],before[1].slice(0,1),before[1].slice(1)]);
  assert.equal(groups()[1][0].status,'failed');
  assert.equal(groups()[1][0].tool.workerTool.output.length,3550);
 });
@@ -920,7 +920,7 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
  assert.equal(workerToolGroupSummary([tool('web',{kind:'search'},{kind:'web'})],zh),'已搜索网络');
  assert.equal(workerToolGroupSummary([tool('write',{kind:'write'}),...edits],zh),'已编辑文件');
 
- // A terminal stays separate from adjacent file reads.
+ // A terminal joins adjacent reads but stops before prose.
  const rawItems=[
   {id:'t1',historyId:'t1',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'read',title:'a.go'}},
   {id:'t2',historyId:'t2',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'terminal',title:'go test'}},
@@ -928,10 +928,9 @@ test('Worker tool action summaries deduplicate action kinds and omit tool names,
   {id:'t3',historyId:'t3',turnKey:'turn-1',kind:'tool',text:'',status:'completed',workerTool:{kind:'edit',title:'a.go'}},
  ];
  const groups=groupWorkerTimeline(workerMessages({status:'running',messages:[],history:{items:rawItems}},[]));
- assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['t1'],['t2'],['p1'],['t3']]);
- assert.equal(workerToolGroupSummary(groups[0],zh),'已读取文件');
- assert.equal(workerToolGroupSummary(groups[1],zh),'已运行命令');
- assert.equal(workerToolGroupSummary(groups[3],zh),'已编辑文件');
+ assert.deepEqual(groups.map(group=>group.map(row=>row.id)),[['t1','t2'],['p1'],['t3']]);
+ assert.equal(workerToolGroupSummary(groups[0],zh),'已读取文件并运行了命令');
+ assert.equal(workerToolGroupSummary(groups[2],zh),'已编辑文件');
 });
 
 test('execution keeps its invocation type across activity hints, updates and replay',async()=>{
@@ -1186,17 +1185,40 @@ test('Worker command runs respect conversation, result, approval and observation
  const notices=['pending','unknown','answered'].map(status=>row(status,'approvalNotice',{interactionAfter:'steer',text:'question',status}));
  const rows=workerMessages({messages:[],history:{items}},notices);
  const groups=rows=>groupWorkerTimeline(rows).map(group=>group.map(row=>row.id));
- assert.deepEqual(groups(rows),[['input'],['opening'],['a','b'],['c'],['progress'],['d'],['steer'],['pending'],['unknown'],['answered'],['e'],['wide','narrow'],['artifact'],['f'],['final'],['cleanup'],['next']]);
- assert.equal(workerInvocationKind(rows.find(r=>r.id==='artifact')),'tool');
+ assert.deepEqual(groups(rows),[['input'],['opening'],['a','b'],['c'],['progress'],['d'],['steer'],['pending'],['unknown'],['answered'],['e','wide','narrow','artifact','f'],['final'],['cleanup'],['next']]);
+ assert.equal(workerInvocationKind(rows.find(r=>r.id==='artifact')),'image');
  const turn=workerTurns(rows)[0];
  const part=partitionWorkerTurn(turn,{turnStatus:'completed'});
- assert.deepEqual(groups(part.process).slice(-2),[['f'],['cleanup']]);
+ assert.deepEqual(groups(part.process).slice(-2),[['e','wide','narrow','artifact','f'],['cleanup']]);
  assert.deepEqual(collapsedWorkerProcess(part).map(row=>row.id),['steer','pending','unknown']);
  const pair=[command('first'),command('second')];
  assert.deepEqual(groups(workerMessages(undefined,pair,'second')),[['first'],['second']]);
  const approval=row('decision','approvalNotice',{text:'approval',interactionAfter:'first'});
  assert.deepEqual(groups(workerMessages(undefined,[...pair,approval])),[['first'],['second']]);
  assert.deepEqual(groups(workerMessages(undefined,pair)),[['first','second']]);
+});
+
+test('Worker mixed counts follow view calls, not file handles, and never swallow exceptions',async()=>{
+ const {groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
+ const {workerRunSummary}=await import('../frontend/src/worker-turn-presentation.ts');
+ const {translator}=await import('../frontend/src/i18n/core.ts');
+ const item=(id,extra)=>({id,historyId:id,turnKey:'one',status:'completed',kind:'activity',text:'',...extra});
+ const items=Array.from({length:60},(_,i)=>[
+  item('c'+i,{workerTool:{kind:'execute',command:'chart '+i}}),
+  item('i'+i,{activity:{kind:'image',target:'chart.png'},artifacts:i%2?[{id:'same',name:'chart.png'}]:[]}),
+ ]).flat();
+ const rows=workerMessages(undefined,items);
+ assert.deepEqual(groupWorkerTimeline(rows),[rows]);
+ assert.equal(workerRunSummary(rows,translator('zh-CN').t),'已运行 60 条命令 · 已查看 60 张图片');
+ assert.equal(workerRunSummary(rows.slice(0,2),translator('en').t),'Ran 1 command · Viewed 1 image');
+ for(const boundary of [
+  {workerTool:{kind:'execute',exitCode:1}}, {workerTool:{kind:'edit'}},
+  {workerTool:{kind:'other',diffs:[{path:'chart.ts'}]}}, {activity:{kind:'image'}},
+  ...['pending','failed','declined','running','unknown','interrupted'].map(status=>({status,workerTool:{kind:'execute'}})),
+ ]){
+  const split=workerMessages(undefined,[...items.slice(0,2),item('boundary',boundary),...items.slice(2,4)]);
+  assert.deepEqual(groupWorkerTimeline(split).map(group=>group.length),[2,1,2]);
+ }
 });
 
 test('Worker command details use supplied commands, keeping display-only and truncated titles out of copy',async()=>{
@@ -1230,7 +1252,7 @@ test('Worker tool groups auto-expand while executing, auto-collapse when settled
 
 });
 
-test('Worker tool groups stay open across idle, thinking, hidden events and appended tools until a visible boundary or turn end',async()=>{
+test('Worker runs fold by default while standalone live operations stay visible',async()=>{
  const {isVisibleWorkerBoundaryMessage,workerToolGroupDefaultOpen}=await import('../frontend/src/worker-turn-presentation.ts');
  const {groupWorkerTimeline}=await import('../frontend/src/worker-messages.ts');
  const tool=(id,kind='execute',status='completed',extra={})=>({
@@ -1266,10 +1288,9 @@ test('Worker tool groups stay open across idle, thinking, hidden events and appe
  // Active -> all completed (thinking pause) -> appended command -> different tool kind -> hidden approval split.
  assert.deepEqual(runningGroups([tool('c1','execute','inProgress')]),[{ids:['c1'],open:true}]);
  assert.deepEqual(runningGroups([tool('c1','execute','completed')]),[{ids:['c1'],open:true}]);
- assert.deepEqual(runningGroups([tool('c1','execute','completed'),tool('c2','execute','inProgress')]),[{ids:['c1','c2'],open:true}]);
+ assert.deepEqual(runningGroups([tool('c1','execute','completed'),tool('c2','execute','inProgress')]),[{ids:['c1'],open:true},{ids:['c2'],open:true}]);
  assert.deepEqual(runningGroups([tool('c1','execute','completed'),tool('r1','read','completed')]),[
-  {ids:['c1'],open:true},
-  {ids:['r1'],open:true},
+  {ids:['c1','r1'],open:false},
  ]);
  assert.deepEqual(runningGroups([
   tool('c1','execute','completed'),
@@ -1277,7 +1298,7 @@ test('Worker tool groups stay open across idle, thinking, hidden events and appe
   tool('c3','execute','completed'),
  ]),[
   {ids:['c1'],open:true},
-  {ids:['c2','c3'],open:true},
+  {ids:['c2','c3'],open:false},
  ]);
 
  // Empty/whitespace placeholders and non-content tool items do not collapse earlier groups.
@@ -1359,13 +1380,12 @@ test('WorkerChat uses visible message boundaries for tool group disclosure and p
   tool('live','cur-e','execute','make check','completed'),
   tool('live','cur-o','other','mcp__verify',status),
  ];
- // Group 1 is followed by visible assistant commentary ('mid') -> collapsed.
- // Group 2 stays expanded across running, idle/completed, failed, and cancelled while the turn is active,
- // while the spinner reflects only genuine active execution.
- assert.deepEqual(render(liveGroup('inProgress')),[{open:false,spinning:false},{open:true,spinning:true}]);
- assert.deepEqual(render(liveGroup('completed')),[{open:false,spinning:false},{open:true,spinning:false}]);
- assert.deepEqual(render(liveGroup('failed')),[{open:false,spinning:false},{open:true,spinning:false}]);
- assert.deepEqual(render(liveGroup('cancelled')),[{open:false,spinning:false},{open:true,spinning:false}]);
+ // Both completed runs fold. Unsettled or failed tools stay separate.
+ const folded={open:false,spinning:false};
+ assert.deepEqual(render(liveGroup('inProgress')),[folded,folded,{open:true,spinning:true}]);
+ assert.deepEqual(render(liveGroup('completed')),[folded,folded]);
+ for(const status of ['failed','cancelled'])
+  assert.deepEqual(render(liveGroup(status)),[folded,folded,{open:true,spinning:false}]);
 
  // Whitespace-only assistant placeholder and hidden approvalNotice do not close the preceding group.
  assert.deepEqual(render([
@@ -1374,7 +1394,7 @@ test('WorkerChat uses visible message boundaries for tool group disclosure and p
   {turnKey:'live',id:'hidden-approval',historyId:'hidden-approval',kind:'approvalNotice',text:'approval',status:'pending',interactionAfter:'cur-o'},
   tool('live','next-r','read','d.ts','completed'),
   tool('live','next-e','execute','echo hi','inProgress'),
- ]),[{open:false,spinning:false},{open:true,spinning:false},{open:true,spinning:true}]);
+ ]),[folded,folded]);
 
  // The first visible assistant text, steer, or reasoning summary closes the preceding group.
  for(const boundary of [
@@ -1387,7 +1407,7 @@ test('WorkerChat uses visible message boundaries for tool group disclosure and p
 
  // Ended turns collapse everything, including stale active tool rows.
  for(const end of ['completed','failed','cancelled']){
-  assert.deepEqual(render(liveGroup('inProgress'),{turnStatus:end}),[{open:false,spinning:false},{open:false,spinning:false}],end);
+  assert.deepEqual(render(liveGroup('inProgress'),{turnStatus:end}),[folded,folded,folded],end);
  }
 });
 
@@ -1476,7 +1496,8 @@ test('WorkerChat renders cleaned Caelis command and read titles while keeping hi
   id:'fixture',
   task:{title:'Check repo',status:'running',runtime:'caelis'},
   output:{
-   conversation:{status:'running',messages:[],history:{items:historyItems}},
+   conversation:{status:'running',messages:[],history:{items:historyItems.flatMap(item=>[item,
+    {...item,id:item.id+'-gap',historyId:item.id+'-gap',kind:'assistant',text:'Progress',workerPhase:'commentary'}])}},
    observation:{task:{id:'fixture',status:'running',statusCurrent:true},activeTurnKey:'t1',items:liveItems},
   },
  }));
