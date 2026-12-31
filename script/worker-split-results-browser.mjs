@@ -248,8 +248,8 @@ async page=>{
   await line(at('schema').locator('> button'),'已运行 cat metrics.json','execute');
   await line(at('search').locator('> button'),'已运行 rg month report.csv','execute');
   await line(at('compare').locator('> button'),'已运行 node scripts/compare.mjs --quarter Q3 --format csv --check-duplicates 运行失败','execute');
-  await detail('schema','cat metrics.json','{}','成功退出码 0');
-  await detail('search','rg month report.csv','month,count','成功退出码 0');
+  await detail('schema','cat metrics.json','{}','成功');
+  await detail('search','rg month report.csv','month,count','成功');
   await pane.locator('.worker-chat-scroll').evaluate(el=>el.scrollTop=0);
   await at('search').getByRole('button',{name:'复制命令'}).waitFor();
   await capture(size+'-shell');
@@ -262,7 +262,7 @@ async page=>{
    const rect=s=>node.querySelector(s).getBoundingClientRect();
    const button=rect('.copy-text'),cmd=rect('.worker-command-original'),header=rect('.worker-command-heading');
    const scroll=node.closest('.worker-chat-scroll');
-   return button.left>=cmd.right-1&&Math.abs(button.top-cmd.top)<2&&header.bottom<=button.top+1&&
+   return button.top>=header.top&&button.bottom<=header.bottom&&button.right<=header.right&&header.bottom<=cmd.top+1&&
     scroll.scrollWidth<=scroll.clientWidth+1&&node.querySelector('.worker-command-heading .worker-command-result').textContent==='运行失败退出码 1'&&
     !node.querySelector('.worker-exit-code');
   }),'command layout changed');
@@ -297,14 +297,14 @@ async page=>{
  await groups.first().click();
  await line(at('schema').locator('> button'),'Ran cat metrics.json','execute');
  await line(at('search').locator('> button'),'Ran rg month report.csv','execute');
- await detail('search','rg month report.csv','month,count','SucceededExit code 0');
+ await detail('search','rg month report.csv','month,count','Succeeded');
  await line(groups.last(),'Ran 2 commands','execute');
  await groups.last().click();
  await line(at('files').locator('> button'),'Ran cat *.json','execute');
  await line(at('list').locator('> button'),'Ran ls data','execute');
- await detail('list','ls data','totals.json','SucceededExit code 0');
+ await detail('list','ls data','totals.json','Succeeded');
  await line(at('pipeline').locator('> button'),'Ran '+complex,'execute');
- await detail('pipeline',complex,'366','SucceededExit code 0');
+ await detail('pipeline',complex,'366','Succeeded');
  await line(at('query').locator('> button'),'Running rg duplicate data','execute');
  for(const zh of [false,true]){
   await page.evaluate(zh=>sessionStorage.setItem('fixture-language',zh?'zh-CN':'en'),zh);

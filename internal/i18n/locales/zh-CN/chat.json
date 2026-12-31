@@ -500,6 +500,8 @@
   "workbenchCommandDeclined": "已拒绝",
   "workbenchCommandPending": "待运行",
   "workbenchCommandSuccess": "成功",
+  "workbenchExpandCommand": "展开完整命令",
+  "workbenchCollapseCommand": "收起命令",
   "workbenchCopyCommand": "复制命令",
   "workbenchTerminal": "命令输出",
   "workbenchExitCode": "退出码 {code}",

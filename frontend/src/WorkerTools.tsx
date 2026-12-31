@@ -118,14 +118,42 @@ function DiffPreview({diff,showPath=true}:{diff:WorkerDiff;showPath?:boolean}){
  </figure>;
 }
 
-function ToolPayload({row,isCode,observing,report,children}:{row:WorkerMessage;isCode:boolean;observing:boolean;report:(value:string)=>void;children?:ReactNode}){
+function ShellTranscript({command,output}:{command:string;output?:string}){
+ const {t}=useI18n();
+ const id=useId();
+ const original=useRef<HTMLPreElement>(null);
+ const [long,setLong]=useState(false);
+ const [expanded,setExpanded]=useState(false);
+ const hasOutput=!!output;
+ useEffect(()=>{
+  if(!hasOutput)return;
+  // Measure the uncut text so wrapping, resizing and reopening a hidden row all work.
+  const node=original.current!;
+  const observer=new ResizeObserver(([entry])=>{
+   if(entry.contentRect.width)setLong(entry.contentRect.height>6*parseFloat(getComputedStyle(node).lineHeight)+1);
+  });
+  observer.observe(node);
+  return ()=>observer.disconnect();
+ },[hasOutput]);
+ const foldable=hasOutput&&long;
+ return <div className="worker-shell-transcript" role="region" aria-label="Shell" tabIndex={0}>
+  <div className="worker-command-line" id={id} data-folded={foldable&&!expanded||undefined}>
+   <pre ref={original} className="worker-command-original">{command}</pre>
+  </div>
+  {foldable&&<button type="button" className="worker-command-toggle" aria-expanded={expanded} aria-controls={id}
+   onClick={()=>setExpanded(!expanded)}>{t(expanded?'chat.workbenchCollapseCommand':'chat.workbenchExpandCommand')}</button>}
+  {output&&<pre className="worker-tool-output" aria-label={t('chat.workbenchTerminal')}>{output}</pre>}
+ </div>;
+}
+
+function ToolPayload({row,isCode,observing,report,children,command}:{row:WorkerMessage;command?:string;isCode:boolean;observing:boolean;report:(value:string)=>void;children?:ReactNode}){
  const {t}=useI18n();
  const item=row.tool!,data=item.workerTool;
  const output=data?.output||item.details||item.text;
  return <div className="worker-tool-payload">
   {data?.plan?.map((entry,index)=><div key={index} className="worker-plan-step"><span>{entry.text}</span><ToolStatus status={entry.status} observing={observing}/></div>)}
   {children}
-  {output&&<ToolOutput output={output} label={t(isCode?'chat.workbenchTerminal':'chat.workbenchOutput')}/>}
+  {command?<ShellTranscript command={command} output={output}/>:output&&<ToolOutput output={output} label={t(isCode?'chat.workbenchTerminal':'chat.workbenchOutput')}/>}
   {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
  </div>;
 }
@@ -203,25 +231,23 @@ function ActivityRow({row,kind,command,observing,report,onInteract,open,onToggle
   {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
  </div>;
  const title=command?undefined:data?.title||summary;
+ const showExitCode=state.exitCode!=null&&(!command||state.phase!=='success'||state.exitCode!==0);
  const originalTitle=action&&data?.title!==summary?data?.title:undefined;
  if(action&&!originalTitle&&!data?.output&&!item.details&&!item.text&&!data?.diffs?.length&&
     !data?.plan?.length&&!row.artifacts.length&&state.tense!=='neutral')
   return <div className="worker-tool-summary" title={title} data-worker-message={row.id}>{description}</div>;
  return <WorkerDisclosure className="worker-tool-details worker-command" itemId={row.id} title={title}
   open={open} onToggle={onToggle} lazy onInteract={onInteract} label={description}>
-  <ToolPayload row={row} observing={observing} isCode={!action} report={report}>
-   <div className="worker-command-heading">
+  <ToolPayload row={row} observing={observing} command={command} isCode={!action} report={report}>
+   <div className="worker-command-heading" data-shell={!!command||undefined}>
     <span>{action?t(action.heading):command?'Shell':t('chat.workbenchTerminal')}</span>
     <span className="worker-command-result" data-failed={state.failed}>
      <span>{t(result)}</span>
-     {state.exitCode!=null&&<span>{t('chat.workbenchExitCode',{code:state.exitCode})}</span>}
+     {showExitCode&&<span>{t('chat.workbenchExitCode',{code:state.exitCode})}</span>}
     </span>
+    {command&&!data?.commandTruncated&&<CopyText text={command} label={t('chat.workbenchCopyCommand')} report={report}/>}
    </div>
    {originalTitle&&<div className="worker-diff-note">{originalTitle}</div>}
-   {command&&<div className="worker-command-line">
-    <pre className="worker-command-original" tabIndex={0}>{command}</pre>
-    {!data?.commandTruncated&&<CopyText text={command} label={t('chat.workbenchCopyCommand')} report={report}/>}
-   </div>}
    {data?.diffs?.map((diff,index)=><DiffPreview diff={diff} key={index}/>)}
   </ToolPayload>
  </WorkerDisclosure>;

@@ -676,12 +676,33 @@
 .worker-command-heading { padding: 8px 10px 4px; }
 .worker-command-result { justify-content: end; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .worker-command-result[data-failed] > :first-child { color: var(--error); }
-.worker-command-line {
-  display: flex;
-  align-items: flex-start;
-  padding-inline-end: 4px;
+.worker-command-heading[data-shell] {
+  align-items: center;
+  padding: 3px 5px 3px 10px;
+  min-height: 34px;
 }
-.worker-command-line .copy-text { flex: none; }
+.worker-command-heading[data-shell] .worker-command-result { margin-inline-start: auto; }
+.worker-command-heading .copy-text { flex: none; }
+.worker-shell-transcript {
+  max-height: 18lh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-gutter: stable;
+  padding: 0 10px 8px;
+  font: 12px/1.55 ui-monospace, Menlo, monospace;
+  user-select: text;
+}
+.worker-command-line[data-folded] { max-height: 4lh; overflow: clip; }
+.worker-command-toggle {
+  display: block;
+  border: 0;
+  padding: 3px 0;
+  background: transparent;
+  color: var(--muted);
+  font: 12px/1.5 system-ui, sans-serif;
+}
+.worker-command-toggle:hover { color: var(--ink); }
 .worker-command .worker-command-original,
 .worker-command .worker-log-frame,
 .worker-command .worker-tool-output {
@@ -690,15 +711,21 @@
   margin: 0;
   border-radius: 0;
 }
-.worker-command .worker-command-original {
-  flex: 1;
-  min-width: 0;
-  padding-block: 5px;
+.worker-command .worker-shell-transcript pre {
+  max-height: none;
+  overflow: visible;
+  padding: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  user-select: text;
+}
+.worker-command .worker-shell-transcript .worker-tool-output {
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--caelis-border-subtle);
 }
 .worker-command .worker-command-original::before { content: "$ "; color: var(--muted); user-select: none; }
-.worker-command .worker-tool-output { white-space: pre; }
+.worker-command .worker-log-frame .worker-tool-output { white-space: pre; }
+.worker-shell-transcript:focus-visible,
+.worker-command-toggle:focus-visible,
 .worker-command pre:focus-visible,
 .worker-command .copy-text:focus-visible { outline: 2px solid var(--caelis-focus); outline-offset: -2px; }
