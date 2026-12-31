@@ -693,15 +693,18 @@
   font: 12px/1.55 ui-monospace, Menlo, monospace;
   user-select: text;
 }
-.worker-command-line[data-folded] { max-height: 4lh; overflow: clip; }
 .worker-command-toggle {
-  display: block;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  min-height: 28px;
+  padding: 0;
   border: 0;
-  padding: 3px 0;
   background: transparent;
-  color: var(--muted);
-  font: 12px/1.5 system-ui, sans-serif;
+  color: inherit;
+  font: inherit;
 }
+.worker-command-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
 .worker-command-toggle:hover { color: var(--ink); }
 .worker-command .worker-command-original,
 .worker-command .worker-log-frame,
@@ -717,6 +720,12 @@
   padding: 0;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.worker-command .worker-shell-transcript .worker-command-original[data-folded] {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: clip;
 }
 .worker-command .worker-shell-transcript .worker-tool-output {
   margin-top: 6px;

@@ -35,7 +35,7 @@ async page=>{
  const originals=[
   "rg -n 'state|status' src | head -10",
   Array.from({length:48},(_,i)=>"sample --section "+i+" --format 'summary'").join('\n'),
-  'cat "$D/results.txt" | sort -u',
+  'sample --silent '+ 'z'.repeat(360),
   "python3 - <<'PY'\nprint('example')\nPY",
   'go test ./internal/reports -run TestSummary',
   'npm run check -- --noEmit',
@@ -97,8 +97,21 @@ async page=>{
   const expanded=all.nth(1);
   const expected=wrapped(originals[1]);
   const transcript=expanded.locator('.worker-shell-transcript');
-  const toggle=transcript.getByRole('button');
+  const toggle=expanded.locator('.worker-command-heading .worker-command-toggle');
   await toggle.waitFor();
+  check(await toggle.getAttribute('aria-label')===(zh?'展开完整命令':'Show full command')&&await toggle.getAttribute('aria-expanded')==='false','missing localized header toggle');
+  // Compare against two rendered lines. WebKit rounds the used line height per line.
+  const preview=await transcript.locator('.worker-command-original').evaluate(el=>{
+   const reference=el.cloneNode(false);
+   reference.removeAttribute('id');
+   reference.removeAttribute('data-folded');
+   reference.textContent='a\nb';
+   el.after(reference);
+   const sizes={actual:el.clientHeight,twoLines:reference.clientHeight,full:el.scrollHeight,lineHeight:getComputedStyle(el).lineHeight};
+   reference.remove();
+   return sizes;
+  });
+  check(preview.actual===preview.twoLines&&preview.full>preview.actual,'expected two preview lines '+JSON.stringify(preview));
   check(await expanded.locator('.worker-command-original').textContent()===expected,'original command changed');
   check(await transcript.locator('.worker-tool-output').textContent()===content+'\n'+'x'.repeat(400),'output changed');
   check(await expanded.locator('.worker-command-result').textContent()===(zh?'成功':'Succeeded'),'redundant or missing status');
@@ -114,7 +127,8 @@ async page=>{
   check(await fits(),'narrow view clipped output or nested scrollers');
   await capture('commands-preview');
   await toggle.press('Enter');
-  check(await toggle.getAttribute('aria-expanded')==='true'&&await transcript.locator('.worker-command-line').evaluate(el=>el.clientHeight>=el.scrollHeight),'command did not expand');
+  check(await toggle.getAttribute('aria-label')===(zh?'收起命令':'Collapse command')&&await toggle.evaluate(el=>document.activeElement===el),'toggle lost focus or collapse label');
+  check(await toggle.getAttribute('aria-expanded')==='true'&&await transcript.locator('.worker-command-original').evaluate(el=>el.clientHeight>=el.scrollHeight),'command did not expand');
   await transcript.focus();
   const header=expanded.locator('.worker-command-heading');
   const offset=()=>header.evaluate(el=>el.getBoundingClientRect().top-el.parentElement.getBoundingClientRect().top);
@@ -131,6 +145,16 @@ async page=>{
    await button(i).click();
    check(!await all.nth(i).locator('.worker-command-toggle').count(),'unnecessary fold');
    check(await all.nth(i).locator('.worker-tool-output').count()===(i===0?1:0),'unexpected output visibility');
+   if(i===0){
+    // The same single-line command fits at full width and wraps past two lines when narrow.
+    const control=all.nth(i).locator('.worker-command-toggle');
+    await page.setViewportSize({width:320,height:820});
+    await control.waitFor();
+    await page.setViewportSize({width:1440,height:820});
+    await control.waitFor({state:'detached'});
+   }else{
+    check(await all.nth(i).locator('.worker-command-original').evaluate(el=>el.scrollHeight===el.clientHeight),'command without output was clipped');
+   }
    await button(i).click();
   }
   await button(4).click();
@@ -138,7 +162,7 @@ async page=>{
   check(await all.nth(4).locator('.worker-command-heading .worker-command-result').textContent()===(zh?'运行失败退出码 1':'FailedExit code 1'),'failed status missing');
   await capture('commands-failed');
   check(!errors.length,errors.join(','));
-  return {prefix,commands:originals.length,copy:true,scroll:true,errors};
+  return {prefix,commands:originals.length,preview,copy:true,scroll:true,errors};
  }
  const metrics=[];
  const shortTime=()=>tip.locator('time').evaluate(node=>Array.from(node.childNodes).filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join(''));
