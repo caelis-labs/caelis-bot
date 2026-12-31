@@ -149,11 +149,23 @@ type AuthStatus struct {
 }
 
 func (c *Client) ReadAuthStatus(ctx context.Context) (AuthStatus, error) {
+	a, _, err := c.sessionAuth(ctx)
+	return a, err
+}
+
+func (c *Client) sessionAuth(ctx context.Context) (AuthStatus, string, error) {
 	b, err := c.rpc.call(ctx, "account/read", map[string]bool{"refreshToken": false})
 	if err != nil {
-		return AuthStatus{}, err
+		return AuthStatus{}, "", err
 	}
-	return projectAuth(b)
+	a, err := projectAuth(b)
+	var v struct {
+		Account struct{ Email, WorkspaceName string }
+	}
+	if a.AccountType == "chatgpt" && json.Unmarshal(b, &v) == nil && v.Account.Email != "" {
+		return a, opaque("prediction", v.Account.Email, v.Account.WorkspaceName), err
+	}
+	return a, "", err
 }
 func projectAuth(b []byte) (AuthStatus, error) {
 	var response struct {

@@ -25,6 +25,7 @@ import (
 )
 
 type binding struct {
+	Prediction     *predictionRecord  `json:"prediction,omitempty"`
 	Restore        *toolRenewalRecord `json:"restore,omitempty"`
 	Continuity     continuity.State   `json:"continuity,omitempty"`
 	AsyncAdmission asyncAdmission     `json:"asyncAdmission,omitempty"`
@@ -128,6 +129,13 @@ type SessionOptions struct {
 // Session projects one internally bound conversation. Native facts remain
 // authoritative; a UI fetch, hidden window or character asset cannot execute it.
 type Session struct {
+	sampleScope           context.Context
+	sampleCancel          context.CancelFunc
+	liveRequest, liveTurn string
+	predictionAccount     string
+	predictionThread      string
+	predictionGeneration  uint64
+
 	cached               atomic.Pointer[api.Snapshot]
 	cachedComposer       atomic.Pointer[api.Snapshot]
 	cachedRecovery       atomic.Pointer[api.RecoveryState]
@@ -337,6 +345,7 @@ func residentBindingState(path string) (bound, chosen bool) {
 }
 
 func (s *Session) resetProjection() {
+	s.invalidateSample()
 	s.usage, s.usageTurn, s.usageTotal = api.ContextUsage{}, "", 0
 	s.usageReason = "restore_requires_live_usage"
 	s.runs = map[string]string{}
@@ -446,6 +455,10 @@ func (s *Session) update() {
 	s.state.Revision++
 	s.state.CanSend = s.state.Connection == "ready" && s.binding.Pending == nil && len(s.binding.CleanupTargets) == 0 && s.run == "" && !s.hasBlockingChildren() && !s.hasConversationPrompt() && s.state.Phase != "unknown" && !s.closed && !s.closing
 	s.state.CanSteer = s.state.Connection == "ready" && s.binding.Pending == nil && len(s.binding.CleanupTargets) == 0 && s.run != "" && s.state.Phase == "working" && !s.hasConversationPrompt() && !s.closed && !s.closing
+	if s.binding.Pending != nil || s.state.Connection != "ready" || s.run != "" && s.run != s.liveTurn || s.closing || s.closed {
+		s.invalidateSample()
+	}
+	s.state.PredictionKey = s.predictionKeyLocked()
 	s.state.CanInterrupt = s.state.Connection == "ready" && (len(s.binding.CleanupTargets) == 0 || s.binding.StopState == "prepared") && (s.run != "" || s.hasBlockingChildren() || s.capacityCancel != nil) && !s.closed && !s.closing
 	s.publishSnapshot()
 	close(s.changed)
@@ -761,7 +774,7 @@ func (s *Session) connect(ctx context.Context) error {
 	}
 	s.mu.Unlock()
 	go s.listen(c, epoch)
-	auth, err := c.ReadAuthStatus(ctx)
+	auth, account, err := c.sessionAuth(ctx)
 	if err != nil {
 		closeAttempt()
 		return s.connectionError("无法读取连接状态，请重新连接", err)
@@ -881,6 +894,7 @@ func (s *Session) connect(ctx context.Context) error {
 	if s.opts.BotTools != nil {
 		s.binding.ToolLayout = 3
 	}
+	s.predictionAccount = account
 	s.historyThread = response.Thread.ID
 	s.binding.Unsubmitted = (method == "thread/start" || unused) && len(response.Thread.Turns) == 0
 	s.bound = true
@@ -1229,6 +1243,8 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 	_, wasScheduled := s.binding.Scheduled[in.ID]
 	priorOrigins := s.binding.ScheduledOrigins[in.ID]
 	s.binding.Unsubmitted = false
+	generation := s.predictionGeneration
+	s.binding.Prediction = nil
 	s.binding.Pending = &pendingSubmission{ID: in.ID, TurnID: run, SystemSource: in.SystemSource, SystemFingerprint: in.SystemFingerprint}
 	if report {
 		if s.binding.HostReports == nil {
@@ -1344,6 +1360,12 @@ func (s *Session) submitWithSource(ctx context.Context, in api.Submission, files
 				s.binding.Scheduled[in.ID] = response.Turn.ID
 			}
 			s.lastTurn = response.Turn.ID
+			if !report && !in.Scheduled && !in.HostNotice && !in.ScreenInput && in.IngressFence == "" && in.SystemSource == "" && c == s.client && threadID == s.binding.ThreadID {
+				s.liveRequest, s.liveTurn = in.ID, response.Turn.ID
+				if in.Foreground && generation == s.predictionGeneration {
+					s.predictionThread = threadID
+				}
+			}
 			s.binding.AsyncAdmission.begin(response.Turn.ID)
 			s.applyTurn(threadID, response.Turn, false)
 		}

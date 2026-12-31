@@ -7,6 +7,7 @@ export type BackendMethod =
   | "ApplySetup"
   | "ApprovalPage"
   | "ApprovalPageOperation"
+  | "CancelComposerPrediction"
   | "CancelLogin"
   | "CancelRuntimeConnection"
   | "CancelSetupOperation"
@@ -14,6 +15,7 @@ export type BackendMethod =
   | "ChangeRuntimeConfiguration"
   | "ChangeRuntimeExperiments"
   | "ChatSnapshot"
+  | "ComposerPrediction"
   | "ComposerSnapshot"
   | "ConnectBot"
   | "ContinueWorkerTask"
@@ -823,6 +825,7 @@ export interface SetupState {
   accountType: string;
 }
 export interface Snapshot {
+  predictionKey?: string;
   processEpoch?: string;
   maintenance?: string;
   scheduled: boolean;
@@ -853,6 +856,7 @@ export interface Snapshot {
   workerStatuses?: Record<string, string>;
 }
 export interface Submission {
+  foreground?: boolean;
   id: string;
   text: string;
   fileIds: Array<string>;

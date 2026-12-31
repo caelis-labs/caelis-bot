@@ -16,7 +16,8 @@ import { createPortal } from 'react-dom';
 import { backend, desktop, type DraftFile, type PasteResult } from './desktop';
 import type { ChatUpdate, Draft, Item, MediaImage, QuestionCard, QuotedMessage, Receipt, Snapshot, Submission, TaskPresentation } from './backend/contract';
 import { readComposer, writeComposer, composerSelection, restoreComposerSelection, insertComposerReference, insertComposerText, copyComposer, pasteComposer, deleteComposerReference, type ReferencePosition } from './composer-document';
-import { handleComposerKey } from './composer-keyboard';
+import {useComposerPrediction} from './composer-prediction';
+import { acceptsPrediction,handleComposerKey } from './composer-keyboard';
 import { ComposerPlaceholder } from './ComposerPlaceholder';
 import { noAmbientTask, observeAmbientTask, type AmbientTask } from './ambient-placeholder';
 import {ComposerSubmitButton} from './ComposerSubmitButton';
@@ -215,7 +216,11 @@ export function useConversation(active: boolean, pet=false, chat=false) {
    setConversation(previous=>previous.ambientTask===noAmbientTask?previous:{...previous,ambientTask:noAmbientTask});
   };
   clearAmbient();
-  if(!active)return;
+  if(!active){
+   // A hidden panel stops polling. Require a fresh owner before showing a cached suggestion.
+   setConversation(old=>old.snapshot?.predictionKey?{...old,snapshot:{...old.snapshot,predictionKey:undefined}}:old);
+   return;
+  }
   observation.current={snapshot:null,liveReplies:new Set(),settledTurn:'',ambientTask:noAmbientTask};
   botStatus.current='';
   let stopped=false,timer=0;
@@ -596,6 +601,8 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   const request:Submission={id:crypto.randomUUID(),text:draft.current,fileIds:files.map(f=>f.id),referenceIds:refs,quoted:quotedRef.current??undefined};
   const outgoing:Item={id:`outgoing:${request.id}`,requestId:request.id,seenAt:Date.now()*1000,turnKey:'',kind:'user',text:draft.current,status:'sending',details:'',activity:null,artifacts:files.map(f=>({id:'',name:f.name})),quoted:request.quoted};
   const attempt={request,files:[...files],outgoing,progress:new SubmissionProgress(),processEpoch:snapshot?.processEpoch,currentTurn:snapshot?.currentTurn,generation:lifetime.current,draftRevision:saved.current.revision,editRevision:editGeneration.current,referencePositions:input.current?readComposer(input.current).referencePositions:[]};
+  if(prediction.isForegroundSend())request.foreground=true;
+  prediction.cancelPending();
   pending.current=attempt;onOutgoing?.(outgoing);
   // Move the message into chat in the same interaction frame. This is only a
   // view change: queued draft writes and the original submission stay intact.
@@ -729,6 +736,8 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  const connectionHint=sharedRecoveryNotice(snapshot)?t('chat.reconnectingDraft'):t('chat.connectionUnavailableToSend');
  const steering=!!snapshot?.canSteer&&snapshot.maintenance!=='dreaming';
  const hasContext=!!quoted||files.length>0||!!unstagedPaste;
+ const prediction=useComposerPrediction(snapshot,active,editorEmpty&&!editorComposing&&!hasContext&&!expanded&&!dragging,
+  loaded&&filesLoaded&&!busy&&!sendBlocked&&!syncReadFailed&&!cleanupPending&&editorFocused);
  const placeholder=t(steering?'chat.steerPlaceholder':namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder');
  return <div className={`compose-area${multiline||selectionFiles.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
   onMouseDown={e=>{
@@ -762,22 +771,27 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
    <button type="button" className="text-action" onClick={()=>void stageText(unstagedPaste)}>{t('chat.retryPastedText')}</button>
   </div>}
   </div>}
+   {prediction.preview?<span className="composer-placeholder composer-prediction" aria-hidden="true">{prediction.preview} <kbd>Tab</kbd></span>:
    <ComposerPlaceholder active={active} focused={editorFocused}
     visible={editorEmpty&&!editorComposing&&(steering||!hasContext)}
     rotate={loaded&&filesLoaded&&!busy&&!sendBlocked&&!syncReadFailed&&!steering}
-    fallback={placeholder} task={ambientTask}/>
+    fallback={placeholder} task={ambientTask}/>}
    <div className="composer-editor" role="textbox" aria-multiline="true" aria-label={t(namedRecipient?'chat.splitBotRecipient':'chat.composerLabel')} ref={input} contentEditable={loaded&&!busy} suppressContentEditableWarning spellCheck={false} autoCorrect="off" aria-disabled={!loaded||busy}
-    onInput={e=>{const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
+    onInput={e=>{prediction.cancelPending();const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
     onFocus={()=>setEditorFocused(true)}
     onBlur={e=>{setEditorFocused(false);selection.current=composerSelection(e.currentTarget)??selection.current;}}
-    onCompositionStart={e=>{setEditorComposing(true);composing.current=true;e.currentTarget.dataset.composing='true';}}
+    onCompositionStart={e=>{prediction.cancelPending();setEditorComposing(true);composing.current=true;e.currentTarget.dataset.composing='true';}}
     onCompositionUpdate={e=>{e.currentTarget.dataset.composing='true';}}
     onCompositionEnd={e=>{setEditorComposing(false);composing.current=false;delete e.currentTarget.dataset.composing;const doc=readComposer(e.currentTarget);save(doc.text,doc.referenceIds);}}
     onCopy={e=>{if(copyComposer(e.currentTarget,e.clipboardData,false))e.preventDefault();}}
     onCut={e=>{if(copyComposer(e.currentTarget,e.clipboardData,true))e.preventDefault();}}
     onBeforeInput={e=>{if((e.nativeEvent as InputEvent).inputType?.startsWith('format'))e.preventDefault();}}
     onDrop={e=>{if(!e.dataTransfer.types.includes('Files')){e.preventDefault();pasteComposer(e.currentTarget,e.dataTransfer,pluginLabels);}}}
-    onPaste={e=>void paste(e)} onKeyDown={e=>{if(composing.current)return;if(!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229&&(e.key==='Backspace'||e.key==='Delete')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&deleteComposerReference(e.currentTarget,e.key==='Backspace')){e.preventDefault();return;}handleComposerKey(e.nativeEvent,send.current,primaryAction);}}
+    onPaste={e=>void paste(e)} onKeyDown={e=>{if(composing.current)return;
+     if(prediction.preview&&acceptsPrediction(e.nativeEvent)&&!draft.current&&!e.currentTarget.textContent){
+      e.preventDefault();prediction.cancelPending();insertComposerText(e.currentTarget,prediction.preview);return;
+     }
+     if(!e.nativeEvent.isComposing&&e.nativeEvent.keyCode!==229&&(e.key==='Backspace'||e.key==='Delete')&&!e.metaKey&&!e.ctrlKey&&!e.altKey&&deleteComposerReference(e.currentTarget,e.key==='Backspace')){e.preventDefault();return;}handleComposerKey(e.nativeEvent,send.current,primaryAction);}}
     title={t('chat.composerKeyHint')}/>
 
   {!!error&&feedbackTarget&&createPortal(<ChatFeedback key={error} message={error} feedback={{issue:pending.current?.progress.outcome==='unknown'?'submission_unconfirmed':'background_read_failed'}} onRetry={()=>void retryLocalCleanup()}/>,feedbackTarget)}

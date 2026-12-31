@@ -135,6 +135,11 @@ reproducible tested baseline. The handshake does not negotiate an invented numer
 protocol range or establish every experimental capability. Unknown server requests are
 rejected; compatibility never relaxes approval policy or discards original bindings.
 
+The optional [thread sampler and composer predictions](composer-predictions.md) use
+the loaded resident binding. Only the main Codex composer automatically requests a
+prediction after a successful foreground turn. The renderer can request the fixed
+prediction operation only. Other Runtimes do not inherit this behavior from ThreadSampler.
+
 Caelis uses public service discovery/control and capability negotiation, not private
 imports. The app's pinned bundled CLI takes precedence over PATH unless explicitly
 overridden; Bot does not overwrite a global CLI or create a second Store, credential or

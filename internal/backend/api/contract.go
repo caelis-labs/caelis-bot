@@ -23,6 +23,7 @@ func (s Snapshot) WithoutWorkerApprovals() Snapshot {
 }
 
 type Snapshot struct {
+	PredictionKey string `json:"predictionKey,omitempty"`
 	// ProcessEpoch is an opaque Runtime-binding fence for snapshot revisions.
 	ProcessEpoch string `json:"processEpoch,omitempty"`
 	// Maintenance is presentation-only, derived from a confirmed native Dream
@@ -503,6 +504,8 @@ type RuntimeCheck struct {
 	Message   string `json:"message"`
 }
 type Submission struct {
+	// Foreground marks a direct send from the active composer. It grants no authority.
+	Foreground bool `json:"foreground,omitempty"`
 	// IngressFence is a Control-owned generation selected by a remote channel.
 	// NativeIngressFence is set by Control and checked under the adapter's
 	// submission lock immediately before any native dispatch.

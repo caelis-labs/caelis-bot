@@ -88,6 +88,7 @@ export function createWebTransport(bootstrap:WebBootstrap){
   // Adapter owns URL submission receipts; keep transient fields out of generic
   // Web operations and allow its 12s native/network bound to finish first.
   if(key==='backend.SubmitApprovalPage'||key==='backend.DecideWorkerPairing')return (await request(route.path,{args},20000)).value as T;
+  if(key==='backend.ComposerPrediction')return (await request(route.path,{args},32000)).value as T;
   if(signal&&!route.read)throw new Error(unavailable);
   // The Task Manager journals the original request (or stop execution).
   // Do not fork its receipt into the Web operation journal or retry a write.

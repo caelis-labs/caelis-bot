@@ -11,3 +11,8 @@ export function handleComposerKey(
   // button's stop action; stopping is an explicit pointer/button-focus action.
   if (action === 'send' && !event.repeat && send && !send.disabled) send.click();
 }
+
+export function acceptsPrediction(event: Pick<KeyboardEvent,'key'|'shiftKey'|'ctrlKey'|'metaKey'|'altKey'|'repeat'|'defaultPrevented'|'isComposing'|'keyCode'>) {
+ return event.key==='Tab'&&!event.defaultPrevented&&!event.repeat&&!event.isComposing&&event.keyCode!==229&&
+  !event.shiftKey&&!event.ctrlKey&&!event.metaKey&&!event.altKey;
+}
