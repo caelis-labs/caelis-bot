@@ -499,6 +499,8 @@
   "workbenchCommandDeclined": "Declined",
   "workbenchCommandPending": "Pending",
   "workbenchCommandSuccess": "Succeeded",
+  "workbenchExpandCommand": "Show full command",
+  "workbenchCollapseCommand": "Collapse command",
   "workbenchCopyCommand": "Copy command",
   "workbenchTerminal": "Command output",
   "workbenchExitCode": "Exit code {code}",

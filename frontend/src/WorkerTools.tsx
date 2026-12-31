@@ -1,4 +1,4 @@
-import {createContext,useContext,useEffect,useRef,useId,useState,type ReactNode} from 'react';
+import {createContext,useContext,useEffect,useLayoutEffect,useRef,useId,useState,type ReactNode} from 'react';
 import {CaretRightIcon} from '@phosphor-icons/react/dist/csr/CaretRight';
 import {CodeIcon} from '@phosphor-icons/react/dist/csr/Code';
 import {CircleNotchIcon} from '@phosphor-icons/react/dist/csr/CircleNotch';
@@ -118,14 +118,57 @@ function DiffPreview({diff,showPath=true}:{diff:WorkerDiff;showPath?:boolean}){
  </figure>;
 }
 
-function ToolPayload({row,isCode,observing,report,children}:{row:WorkerMessage;isCode:boolean;observing:boolean;report:(value:string)=>void;children?:ReactNode}){
+type ShellDetail={command:string;actions:ReactNode};
+
+function ShellTranscript({command,actions,output,children}:ShellDetail&{output?:string;children:ReactNode}){
+ const {t}=useI18n();
+ const id=useId();
+ const original=useRef<HTMLPreElement>(null);
+ const transcript=useRef<HTMLDivElement>(null);
+ const [long,setLong]=useState(false);
+ const [expanded,setExpanded]=useState(false);
+ const hasOutput=!!output;
+ useLayoutEffect(()=>{
+  if(!hasOutput)return;
+  const node=original.current!;
+  const measure=()=>{
+   // scrollHeight includes the lines hidden by the two-line clamp.
+   if(node.clientWidth)setLong(node.scrollHeight>2*parseFloat(getComputedStyle(node).lineHeight)+1);
+  };
+  measure();
+  const observer=new ResizeObserver(measure);
+  observer.observe(node);
+  return ()=>observer.disconnect();
+ },[hasOutput,command]);
+ return <>
+  <div className="worker-command-heading" data-shell>
+   {hasOutput&&long?<button type="button" className="worker-command-toggle" aria-expanded={expanded} aria-controls={id}
+    aria-label={t(expanded?'chat.workbenchCollapseCommand':'chat.workbenchExpandCommand')}
+    onClick={()=>{transcript.current!.scrollTop=0;setExpanded(!expanded)}}>
+    Shell<CaretRightIcon size={12} aria-hidden="true"/>
+   </button>:<span>Shell</span>}
+   {actions}
+  </div>
+  {children}
+  <div ref={transcript} className="worker-shell-transcript" role="region" aria-label="Shell" tabIndex={0}>
+   <pre ref={original} id={id} className="worker-command-original" data-folded={hasOutput&&!expanded||undefined}>{command}</pre>
+   {output&&<pre className="worker-tool-output" aria-label={t('chat.workbenchTerminal')}>{output}</pre>}
+  </div>
+ </>;
+}
+
+function ToolPayload({row,isCode,observing,report,children,shell}:{
+ row:WorkerMessage;shell?:ShellDetail;isCode:boolean;observing:boolean;report:(value:string)=>void;children?:ReactNode;
+}){
  const {t}=useI18n();
  const item=row.tool!,data=item.workerTool;
  const output=data?.output||item.details||item.text;
  return <div className="worker-tool-payload">
   {data?.plan?.map((entry,index)=><div key={index} className="worker-plan-step"><span>{entry.text}</span><ToolStatus status={entry.status} observing={observing}/></div>)}
-  {children}
-  {output&&<ToolOutput output={output} label={t(isCode?'chat.workbenchTerminal':'chat.workbenchOutput')}/>}
+  {shell?<ShellTranscript {...shell} output={output}>{children}</ShellTranscript>:<>
+   {children}
+   {output&&<ToolOutput output={output} label={t(isCode?'chat.workbenchTerminal':'chat.workbenchOutput')}/>}
+  </>}
   {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
  </div>;
 }
@@ -203,25 +246,26 @@ function ActivityRow({row,kind,command,observing,report,onInteract,open,onToggle
   {!!row.artifacts.length&&<div className="artifacts">{row.artifacts.map(file=><ArtifactLink key={file.id} file={file} report={report}/>)}</div>}
  </div>;
  const title=command?undefined:data?.title||summary;
+ const showExitCode=state.exitCode!=null&&(!command||state.phase!=='success'||state.exitCode!==0);
  const originalTitle=action&&data?.title!==summary?data?.title:undefined;
  if(action&&!originalTitle&&!data?.output&&!item.details&&!item.text&&!data?.diffs?.length&&
     !data?.plan?.length&&!row.artifacts.length&&state.tense!=='neutral')
   return <div className="worker-tool-summary" title={title} data-worker-message={row.id}>{description}</div>;
+ const actions=<>
+  <span className="worker-command-result" data-failed={state.failed}>
+   <span>{t(result)}</span>
+   {showExitCode&&<span>{t('chat.workbenchExitCode',{code:state.exitCode})}</span>}
+  </span>
+  {command&&!data?.commandTruncated&&<CopyText text={command} label={t('chat.workbenchCopyCommand')} report={report}/>}
+ </>;
  return <WorkerDisclosure className="worker-tool-details worker-command" itemId={row.id} title={title}
   open={open} onToggle={onToggle} lazy onInteract={onInteract} label={description}>
-  <ToolPayload row={row} observing={observing} isCode={!action} report={report}>
-   <div className="worker-command-heading">
-    <span>{action?t(action.heading):command?'Shell':t('chat.workbenchTerminal')}</span>
-    <span className="worker-command-result" data-failed={state.failed}>
-     <span>{t(result)}</span>
-     {state.exitCode!=null&&<span>{t('chat.workbenchExitCode',{code:state.exitCode})}</span>}
-    </span>
-   </div>
-   {originalTitle&&<div className="worker-diff-note">{originalTitle}</div>}
-   {command&&<div className="worker-command-line">
-    <pre className="worker-command-original" tabIndex={0}>{command}</pre>
-    {!data?.commandTruncated&&<CopyText text={command} label={t('chat.workbenchCopyCommand')} report={report}/>}
+  <ToolPayload row={row} observing={observing} shell={command?{command,actions}:undefined} isCode={!action} report={report}>
+   {!command&&<div className="worker-command-heading">
+    <span>{action?t(action.heading):t('chat.workbenchTerminal')}</span>
+    {actions}
    </div>}
+   {originalTitle&&<div className="worker-diff-note">{originalTitle}</div>}
    {data?.diffs?.map((diff,index)=><DiffPreview diff={diff} key={index}/>)}
   </ToolPayload>
  </WorkerDisclosure>;

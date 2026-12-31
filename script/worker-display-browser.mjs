@@ -34,8 +34,8 @@ async page=>{
  const prefixText='export GOWORK=off; C=/demo/project; D=/demo/output; ';
  const originals=[
   "rg -n 'state|status' src | head -10",
-  "sed -n '15,42p' src/report.ts | grep -F 'sample'",
-  'cat "$D/results.txt" | sort -u',
+  Array.from({length:48},(_,i)=>"sample --section "+i+" --format 'summary'").join('\n'),
+  'sample --silent '+ 'z'.repeat(360),
   "python3 - <<'PY'\nprint('example')\nPY",
   'go test ./internal/reports -run TestSummary',
   'npm run check -- --noEmit',
@@ -47,7 +47,7 @@ async page=>{
   for(const [i,body] of originals.entries()){
    const status=['completed','completed','completed','completed','failed','inProgress'][i];
    items.push(row('cmd'+i,{kind:'execute',command:wrapped(body),title:'Short title',
-    output:i===4?'FAIL  TestSummary\nExpected 4 entries, found 3':i===5?'Checking…':content,
+    output:i===0?'Ready':i===1?content+'\n'+'x'.repeat(400):i===2?'':i===4?'FAIL  TestSummary\nExpected 4 entries, found 3':i===5?'Checking…':content,
     exitCode:i===4?1:i===5?undefined:0},status));
   }
  }
@@ -74,11 +74,12 @@ async page=>{
   const button=i=>all.nth(i).locator(':scope > button');
   const group=pane.locator('.worker-command-group > button');
   await group.waitFor();
-  check((await group.innerText()).trim()===(zh?'正在运行命令':'Running commands')&&await group.getAttribute('aria-expanded')==='true','running command group did not auto-expand');
-  await button(5).waitFor();
+  check((await group.innerText()).trim()===(zh?'已运行 4 条命令':'Ran 4 commands')&&await group.getAttribute('aria-expanded')==='false','completed command group should start folded');
   await capture('commands-group');
   await group.click();
-  check(await group.getAttribute('aria-expanded')==='false','running command group did not collapse manually');
+  await button(3).waitFor();
+  await group.click();
+  check(await group.getAttribute('aria-expanded')==='false','command group did not collapse manually');
   await group.click();
   await button(5).waitFor();
   for(const [i,body] of originals.entries()){
@@ -92,28 +93,76 @@ async page=>{
   const fit=await button(1).locator('.worker-tool-title').evaluate(node=>node.scrollWidth>node.clientWidth&&getComputedStyle(node).textOverflow==='ellipsis'&&node.offsetHeight<32);
   check(fit,'narrow command is not clipped to one line');
   await capture('commands-narrow');
-  await page.setViewportSize({width:1440,height:820});
   await button(1).click();
   const expanded=all.nth(1);
   const expected=wrapped(originals[1]);
+  const transcript=expanded.locator('.worker-shell-transcript');
+  const toggle=expanded.locator('.worker-command-heading .worker-command-toggle');
+  await toggle.waitFor();
+  check(await toggle.getAttribute('aria-label')===(zh?'展开完整命令':'Show full command')&&await toggle.getAttribute('aria-expanded')==='false','missing localized header toggle');
+  // Compare against two rendered lines. WebKit rounds the used line height per line.
+  const preview=await transcript.locator('.worker-command-original').evaluate(el=>{
+   const reference=el.cloneNode(false);
+   reference.removeAttribute('id');
+   reference.removeAttribute('data-folded');
+   reference.textContent='a\nb';
+   el.after(reference);
+   const sizes={actual:el.clientHeight,twoLines:reference.clientHeight,full:el.scrollHeight,lineHeight:getComputedStyle(el).lineHeight};
+   reference.remove();
+   return sizes;
+  });
+  check(preview.actual===preview.twoLines&&preview.full>preview.actual,'expected two preview lines '+JSON.stringify(preview));
   check(await expanded.locator('.worker-command-original').textContent()===expected,'original command changed');
-  await expanded.locator('.copy-text').click();
+  check(await transcript.locator('.worker-tool-output').textContent()===content+'\n'+'x'.repeat(400),'output changed');
+  check(await expanded.locator('.worker-command-result').textContent()===(zh?'成功':'Succeeded'),'redundant or missing status');
+  const copy=expanded.locator('.worker-command-heading .copy-text');
+  await copy.press('Enter');
   await page.waitForFunction(value=>window.fixtureCommandCopy===value,expected);
-  check(await expanded.locator('.worker-command-heading .worker-command-result').textContent()===(zh?'成功退出码 0':'SucceededExit code 0'),'completed status missing');
-  const output=expanded.locator('.worker-tool-output');
-  await output.focus();
+  const fits=()=>transcript.evaluate(node=>{
+   const output=node.querySelector('.worker-tool-output');
+   return node.scrollHeight>node.clientHeight&&output.getBoundingClientRect().top<node.getBoundingClientRect().bottom
+    &&[node,...node.querySelectorAll('*')].every(el=>el.scrollWidth<=el.clientWidth+1&&
+     (el===node||!['scroll','auto'].includes(getComputedStyle(el).overflowY)));
+  });
+  check(await fits(),'narrow view clipped output or nested scrollers');
+  await capture('commands-preview');
+  await toggle.press('Enter');
+  check(await toggle.getAttribute('aria-label')===(zh?'收起命令':'Collapse command')&&await toggle.evaluate(el=>document.activeElement===el),'toggle lost focus or collapse label');
+  check(await toggle.getAttribute('aria-expanded')==='true'&&await transcript.locator('.worker-command-original').evaluate(el=>el.clientHeight>=el.scrollHeight),'command did not expand');
+  await transcript.focus();
+  const header=expanded.locator('.worker-command-heading');
+  const offset=()=>header.evaluate(el=>el.getBoundingClientRect().top-el.parentElement.getBoundingClientRect().top);
+  const top=await offset();
   await page.keyboard.press('End');
-  await page.waitForFunction(()=>[...document.querySelectorAll('.worker-tool-output')].some(node=>node.scrollTop+node.clientHeight>=node.scrollHeight-1));
-  await output.blur();
-  await page.mouse.move(5,20);
+  await page.waitForFunction(()=>[...document.querySelectorAll('.worker-shell-transcript')].some(node=>node.scrollTop>0&&node.scrollTop+node.clientHeight>=node.scrollHeight-1));
+  check(await offset()===top,'header scrolled with command');
   await capture('commands-expanded');
+  await toggle.press('Space');
+  check(await toggle.getAttribute('aria-expanded')==='false','command did not collapse');
   await button(1).click();
+  await page.setViewportSize({width:1440,height:820});
+  for(const i of [0,2]){
+   await button(i).click();
+   check(!await all.nth(i).locator('.worker-command-toggle').count(),'unnecessary fold');
+   check(await all.nth(i).locator('.worker-tool-output').count()===(i===0?1:0),'unexpected output visibility');
+   if(i===0){
+    // The same single-line command fits at full width and wraps past two lines when narrow.
+    const control=all.nth(i).locator('.worker-command-toggle');
+    await page.setViewportSize({width:320,height:820});
+    await control.waitFor();
+    await page.setViewportSize({width:1440,height:820});
+    await control.waitFor({state:'detached'});
+   }else{
+    check(await all.nth(i).locator('.worker-command-original').evaluate(el=>el.scrollHeight===el.clientHeight),'command without output was clipped');
+   }
+   await button(i).click();
+  }
   await button(4).click();
   await all.nth(4).getByText(/Expected 4 entries/).waitFor();
   check(await all.nth(4).locator('.worker-command-heading .worker-command-result').textContent()===(zh?'运行失败退出码 1':'FailedExit code 1'),'failed status missing');
   await capture('commands-failed');
   check(!errors.length,errors.join(','));
-  return {prefix,commands:originals.length,copy:true,scroll:true,errors};
+  return {prefix,commands:originals.length,preview,copy:true,scroll:true,errors};
  }
  const metrics=[];
  const shortTime=()=>tip.locator('time').evaluate(node=>Array.from(node.childNodes).filter(child=>child.nodeType===Node.TEXT_NODE).map(child=>child.textContent).join(''));
