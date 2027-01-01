@@ -1437,6 +1437,19 @@ test('sent followup keeps settled rows intact, allows disconnect demotion, and a
  assert.equal(workerObservationStatusKey({task:{id:'w',status:'running',statusCurrent:true},pendingFollowup:'r1',followupReceipt:{id:'r1',outcome:'unknown'}}),'chat.statusAttention');
 });
 
+test('terminal Worker turns do not describe stale tools as running or successful',async()=>{
+ const {partitionWorkerTurn,workerActionState}=await import('../frontend/src/worker-turn-presentation.ts');
+ const tool={id:'call',role:'assistant',turnKey:'t1',text:'',artifacts:[],tool:{kind:'activity',status:'inProgress'}};
+ const turn={turnKey:'t1',first:true,rows:[tool,{...tool,id:'done',status:'completed'}]};
+ for(const turnStatus of ['completed','failed','cancelled']){
+  const {process}=partitionWorkerTurn(turn,{turnStatus});
+  assert.equal(workerActionState(process[0],'other').tense,'neutral');
+  assert.equal(workerActionState(process[1],'other').tense,'done');
+  assert.equal(process[0].tool.status,'inProgress');
+ }
+ assert.equal(workerActionState(tool,'other').tense,'live');
+});
+
 test('unconfirmed task status never spins stale active rows without a live activeTurn',async()=>{
  const {partitionWorkerTurn}=await import('../frontend/src/worker-turn-presentation.ts');
  const turn={

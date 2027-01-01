@@ -213,14 +213,15 @@ async page=>{
   const compact=pane.locator('.worker-tool-group.worker-tool-summary');
   check(!await compact.locator('button,.worker-tool-rows').count(),'expandable compact row');
   const group=pane.locator('.worker-tool-group > button');
-  check(await group.getAttribute('aria-expanded')==='true','running tool group did not default open');
+  const disclosures=await group.evaluateAll(buttons=>buttons.map(button=>button.getAttribute('aria-expanded')));
+  check(disclosures.length===(index?3:4)&&disclosures.every(state=>state==='true'),'standalone tool details did not default open: '+disclosures);
   const script=pane.locator('[data-worker-message="observed:script"]');
-  const labels=await pane.locator('.worker-tool-rows').innerText();
+  const labels=await pane.locator('.worker-turn-process-body').innerText();
   check(index?labels.includes('js_exec')&&labels.includes('Task wait'):labels.includes('verify.js')&&labels.includes(zh?'等待后台任务':'Wait for background task'),labels);
   check(labels.includes('Task custom'),'unknown label lost');
   await pane.locator('[data-worker-message="observed:read"] button').click();
   await pane.getByText('Fixture failure',{exact:true}).waitFor();
-  await pane.locator('.worker-tool-state').waitFor();
+  await pane.locator('[data-worker-message="observed:read"] .worker-tool-state').waitFor();
   await script.locator('button').click();
   const pre=script.locator('pre').last();
   await pre.focus();

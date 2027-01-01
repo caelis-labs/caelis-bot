@@ -91,6 +91,7 @@ async page=>{
   "case 'OpenWorkerTask':await window.workerTabsCall(method,args);window.dispatchEvent(new CustomEvent('history-open',{detail:{section:'worker:'+args[0]}}));return;",
   "case 'LanguagePreferences':return "+JSON.stringify({preference:locale,locale,revision:1})+';',
  ].join('\n'))+'\nwindow.fixtureTaskData('+JSON.stringify(tasks)+');\n'+
+ 'window.fixtureApprovals=values=>{snapshot.approvals=values;snapshot.revision++;};\n'+
  'window.fixtureWorkerStatuses=statuses=>{snapshot.workerStatuses=statuses;snapshot.revision++;};\n'+
  'window.fixtureWorkerStatuses('+JSON.stringify({[a.id]:'running',[b.id]:'running',[c.id]:'running'})+');';
  page.on('pageerror',error=>errors.push(error.message));
@@ -538,10 +539,21 @@ async page=>{
  await pane.locator('.worker-compose button').last().click();
  await until(()=>methodCalls('StopWorkerTask').length===1,'stop was not sent');
  check(JSON.stringify(methodCalls('StopWorkerTask')[0].args)===JSON.stringify([b.id,'original-stop-b']),'stop used a different execution');
- if(await pane.locator('.interaction-trigger').isVisible())await pane.locator('.interaction-trigger').click();
- await pane.getByRole('button',{name:zh?'本次允许':'Allow once',exact:true}).click();
+ // Only Bot owns native approval decisions.
+ check(await pane.getByRole('button',{name:zh?'本次允许':'Allow once',exact:true}).count()===0,'native approval leaked into the Worker pane');
+ check(methodCalls('Decide').length===0,'stopping B decided a pending approval');
+ await page.setViewportSize({width:1440,height:860});
+ await page.evaluate(value=>{window.fixtureApprovals([value]);window.dispatchEvent(new Event('online'));},approval);
+ const chat=page.locator('.desktop-chat-pane');
+ const allow=chat.getByRole('button',{name:zh?'本次允许':'Allow once',exact:true});
+ await chat.locator('.interaction-trigger:visible').or(allow).first().waitFor();
+ if(!await allow.isVisible())await chat.locator('.interaction-trigger').click();
+ await allow.click();
  await until(()=>methodCalls('Decide').length===1,'approval was not sent');
  check(methodCalls('Decide')[0].args[0].id===approval.id,'approval used a different request');
+ await page.evaluate(()=>{window.fixtureApprovals([]);window.dispatchEvent(new Event('online'));});
+ await page.setViewportSize({width:390,height:810});
+ await chat.waitFor({state:'hidden'});
  const writes=methodCalls('ContinueWorkerTask').length+methodCalls('StopWorkerTask').length+methodCalls('Decide').length;
  const last=await tabs.last().getAttribute('id');
  await active.press('End');

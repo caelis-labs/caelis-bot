@@ -84,6 +84,16 @@ func (s *Session) ObserveWork(ctx context.Context, id string) (api.WorkObservati
 	if err != nil {
 		return api.WorkObservation{}, err
 	}
+	// A reconnect invalidates Activity even for settled tasks. Paged history
+	// never refreshes it. Recheck only the requested thread, using the same
+	// epoch, revision and failed-read guards as automatic recovery.
+	if terminal(t.View.Status) && t.Thread != "" && t.Activity == "" && t.Pending == "" &&
+		!taskHasUnknownReceipt(t) && !s.binding.LostOwnerTasks[id] && !s.binding.OwnerUnavailable &&
+		!s.closed && !s.closing && s.state.Connection == "ready" && s.client != nil && s.client.Err() == nil &&
+		!s.childWatching[t.Thread] && !s.childObservationFailed[t.Thread] {
+		s.childWatching[t.Thread] = true
+		go s.recoverChild(s.client, s.epoch, t.Thread)
+	}
 	out := api.WorkObservation{Owner: caps, Items: slices.Clone(s.workItems[id])}
 	for _, state := range states {
 		if state.Task.ID == id {

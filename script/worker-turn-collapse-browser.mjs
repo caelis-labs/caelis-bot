@@ -274,16 +274,17 @@ async page=>{
  ));
  check(JSON.stringify(turn2Order)===JSON.stringify([
   't2-progress-1',
-  '已读取文件并运行了命令',
+  '已运行 1 条命令 · 工具调用（2）',
   't2-progress-2',
-  '已编辑文件',
+  't2-edit-1',
+  't2-edit-2',
   't2-progress-3',
   '正在使用工具',
  ]),'running turn 2 order or tool summaries mismatch: '+JSON.stringify(turn2Order));
  check(await page.locator('.worker-group-count').count()===0,'tool group count should be omitted');
  const groupTexts=await turn2El.locator('.worker-group-label').allTextContents();
  for(const label of groupTexts){
-  check(!/WorkerChat|WorkerTools|node --test|mcp__custom_verifier|\d/.test(label),'tool summary leaked name/command/path/count: '+label);
+  check(!/WorkerChat|WorkerTools|node --test|mcp__custom_verifier/.test(label),'tool summary leaked name/command/path: '+label);
  }
  await page.screenshot({path:`${out}/01-running-turn-dark.png`});
 
@@ -307,7 +308,8 @@ async page=>{
  ));
  check(JSON.stringify(t1ProcessOrder)===JSON.stringify([
   't1-progress-1',
-  '已读取文件并编辑文件',
+  '工具调用（2）',
+  't1-edit-1',
   't1-progress-2',
   't1-exec-1',
  ]),'expanded turn 1 process order mismatch: '+JSON.stringify(t1ProcessOrder));
