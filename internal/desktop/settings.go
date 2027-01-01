@@ -135,6 +135,10 @@ func (s *Service) presentSettings(dispatch func(func()), present func(bool, stri
 
 // SurfaceReady acknowledges the requested renderer layout before native presentation.
 func (s *Service) SurfaceReady(surface string, token uint64) {
+	if surface == "pet" {
+		s.petPresented(token)
+		return
+	}
 	if (surface == "chat" || surface == "settings") && s.surfaceReady != nil {
 		s.surfaceReady(surface, token)
 	}

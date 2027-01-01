@@ -1,5 +1,6 @@
 import type { Group, OrthographicCamera, Scene } from 'three';
 import type { Activity, Feedback } from './animation';
+import { Ne10Response } from './ne10-response';
 import { characterAssets, characterSource } from './assets';
 import { exchangeCostume, fitSageSleeves } from './costume';
 import { Spring } from './behavior';
@@ -27,11 +28,12 @@ class DwellGreeting {
  played(){this.cooldown=24;}
 }
 
-/** Ordinary replacements own fresh state. Bundled Caelis outfits share one performance. */
+/** Ordinary replacements own fresh state. Outfits for one base share one performance. */
 export class CharacterMotion {
  private rig:DesktopPerformance|undefined;
  private pointer:PointerPose|undefined;
  private drag:DragMotion;
+ private response?:Ne10Response;
  private yaw=new Spring();
  private greeting=new DwellGreeting();
  private dragging=false;
@@ -45,6 +47,9 @@ export class CharacterMotion {
  }
  attach(scene:Scene,camera:OrthographicCamera){
   const {root,presentation}=this.character;
+  if(this.character.base==='ne10-v1'&&presentation.run){
+   this.response=new Ne10Response(root,presentation.run.yaw);
+  }
   if(presentation.rig){
    fitSageSleeves(root);
    this.rig=new DesktopPerformance(root,scene,camera,this.plane);this.plane=undefined;
@@ -52,13 +57,15 @@ export class CharacterMotion {
   if(presentation.turn&&presentation.pointer)this.pointer=PointerPose.bind(root,presentation.pointer,presentation.turn);
  }
  changeOutfit(next:LoadedCharacter){
-  if(!this.rig||!next.presentation.rig)throw new Error('Incompatible costume rig');
+  if(!this.character.base||this.character.base!==next.base)throw new Error('Incompatible costume rig');
   fitSageSleeves(next.root);
   exchangeCostume(this.character.root,next.root);
  }
  get gentleIdle(){return this.rig?.breathing&&!this.character.player.oneShot&&!this.drag.amount;}
  get animates(){return this.character.player.animates||!!this.rig||!this.quiet&&!!(this.character.presentation.turn||this.character.presentation.run||this.character.presentation.lift);}
- private restore(){this.pointer?.restore();this.rig?.restore();}
+ private restore(){this.response?.restore();this.pointer?.restore();this.rig?.restore();}
+ get responsiveInput(){return !!this.response;}
+ get settlingDrag(){return !!this.response&&(this.dragging||this.drag.amount>.00001||this.response.landing);}
  setActivity(activity:Activity,animate:boolean){
   // A press can cancel the wave before lift has any weight. Keep its
   // outgoing pose under the lift without playing an entry cue.
@@ -87,18 +94,28 @@ export class CharacterMotion {
   if(this.dragging||this.sleeping||this.quiet)return false;
   if(!this.rig)this.pointer?.restore();
   if(feedback==='touch')this.rig?.touch();
-  const played=this.character.player.react(feedback);
+  const played=this.character.player.react(feedback,this.response&&feedback==='touch'?.145:.4);
   this.rig?.interrupt();
   return played;
  }
  contextChanged(context?:DesktopContext){
   if(interactionBusy(context)||context?.pointer.hovering)this.rig?.interrupt();
+  const starting=!this.dragging&&!!context?.interaction.dragging;
   this.dragging=!!context?.interaction.dragging;
-  if(this.character.player.oneShot&&(this.dragging||this.character.player.feedback==='greet'&&interactionBusy(context))){
+  if(this.response&&!this.quiet&&!this.sleeping){
+   this.response.context(context);
+   if(starting)this.drag.update(0,context);
+  }
+  const interrupt=this.response&&(this.dragging||context?.interaction.pressing);
+  if(this.character.player.oneShot&&(this.dragging||interrupt||this.character.player.feedback==='greet'&&interactionBusy(context))){
    if(this.rig)this.rig.resample(()=>this.character.player.rest());
    else {
     this.restore();
-    if(this.whaleGirl)this.character.player.fadeToBase();
+    if(interrupt){
+     if(this.character.player.feedback==='greet')this.response?.releaseWave();
+     this.character.player.fadeToBase(undefined,false,.293);
+    }
+    else if(this.whaleGirl)this.character.player.fadeToBase();
     else this.character.player.rest();
    }
   }
@@ -107,18 +124,24 @@ export class CharacterMotion {
  update(dt:number,now:number,activity:Activity,context?:DesktopContext,localSleep=0){
   const {player,root,presentation}=this.character;
   const awake=!this.quiet&&!this.sleeping;
-  if(!this.quiet)this.restore();
   // A running pet settles into sleep with its ordinary release curve.
   if(this.rig&&this.sleeping&&this.drag.amount>0){
    this.drag.update(dt);
    if(this.drag.amount<.00001)this.drag.reset();
   }
   if(awake){
-   const drag=this.drag.update(dt,context);
-   player.setDrag(drag.phase,drag.amount);
+   const drag=this.drag.update(dt,context,this.response?.stridePoints);
+   // Releasing a nearly stopped drag changes the spring constant.
+   // Keep its tiny negative undershoot out of the turn and IK weights.
+   const amount=this.response?Math.max(0,Math.min(1,drag.amount)):drag.amount;
+   // On release sample the last visible contact before undoing the pose.
+   const entry=this.response?.step(dt,drag,amount,context,!!player.oneShot);
+   this.restore();
+   if(entry!==undefined)player.enterIdleAt(entry);
+   player.setDrag(drag.phase,amount);
    const hovering=!!context?.pointer.hovering&&!interactionBusy(context);
    const greets=this.rig||presentation.feedback?.greet;
-   if(greets&&this.greeting.update(dt,hovering&&activity==='idle'&&!player.oneShot)){
+   if(greets&&this.greeting.update(dt,hovering&&!this.response?.handlingVisit&&activity==='idle'&&!player.oneShot)){
     if(this.rig){this.rig.greet();this.greeting.played();}
     else if(player.react('greet'))this.greeting.played();
    }
@@ -130,9 +153,11 @@ export class CharacterMotion {
     }
     const yaw=this.yaw.step(turn,dt,.28);
     const facing=presentation.run?drag.yaw:(this.pointer?0:drag.yaw*(presentation.turn??0)/1.15);
-    root.rotation.y=yaw+(facing-yaw)*drag.amount;
+    const weight=this.response&&this.dragging?Math.sqrt(amount):amount;
+    const target=yaw+(facing-yaw)*weight;
+    root.rotation.y=this.response?.settleFacing(target)??target;
    }
-  }
+  }else if(!this.quiet)this.restore();
   const settling=this.sleeping&&player.enteringDream;
   player.update(dt,interactionBusy(context)||!!context?.pointer.hovering);
   this.rig?.update(dt,now,activity,context,player,this.quiet,this.drag,localSleep);
@@ -153,6 +178,7 @@ export class CharacterMotion {
   this.character.player.fadeToBase('dreaming');
  }
  private resetMotion(){
+  this.response?.reset();
   this.greeting.reset();this.drag.reset();this.yaw.reset();this.pointer?.rest();
   this.character.player.setDrag(0,0);
   if(!this.rig)this.character.root.rotation.y=0;
@@ -163,7 +189,7 @@ export class CharacterMotion {
   this.character.player.rest(quiet);
   this.rig?.settle();
  }
- view(){this.rig?.view();if(!this.quiet)this.pointer?.apply();}
+ view(){this.rig?.view();if(!this.quiet){this.response?.apply();this.pointer?.apply();}}
  dispose(){
   this.resetMotion();this.rig?.dispose();
   if(this.plane)releaseModel(this.plane);

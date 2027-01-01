@@ -1,8 +1,8 @@
 import { SkinnedMesh, Box3, Group, Mesh, Texture, TextureLoader, Vector3, type Material, type Object3D } from 'three';
 import { GLTFLoader, type GLTF } from 'three/addons/loaders/GLTFLoader.js';
-import { checkBindPose } from './costume';
+import { actorSkeleton, checkBindPose } from './costume';
 import { CharacterAnimation } from './animation';
-import {baseModel, type CharacterSource, type Presentation} from './assets';
+import type {CharacterSource, Presentation} from './assets';
 import { pruneEmptyViewTargets } from './view-correctives';
 
 export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'rig'|'actor'|'portrait'|'costume'='actor'){
@@ -12,8 +12,8 @@ export async function loadCharacterModel(url:string,signal?:AbortSignal,mode:'ri
   beforeRoot(){
    const {nodes,scenes,meshes,accessors}=parser.json;
    if(mode==='costume'){
-    // exchangeCostume keeps the live face and body. Keep the hair
-    // as bind-pose anchor and all garment, accessory and joint nodes.
+    // Caelis needs a hair mesh for binding. A Ne10 spare is already
+    // just clothing and joints, with no second actor in the transfer.
     for(const scene of scenes){
      scene.nodes=scene.nodes.filter((i:number)=>!['Caelis_body','Caelis_face'].includes(nodes[i].name));
     }
@@ -90,7 +90,7 @@ export function releaseModel(root:Object3D) {
 }
 
 export type LoadedCharacter={
- root:Object3D;player:CharacterAnimation;presentation:Presentation;referenceLighting:boolean;dispose():void;
+ base?:string;root:Object3D;player:CharacterAnimation;presentation:Presentation;referenceLighting:boolean;dispose():void;
 };
 
 export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharacter {
@@ -109,14 +109,14 @@ export function prepareCharacter(gltf:GLTF,source:CharacterSource):LoadedCharact
   pivot.scale.setScalar(Math.min(2.2/size.y,1.65/size.x));
   pivot.add(offset);offset.add(scene);root=pivot;
  }
- if(rig){
+ if(rig||source.base){
   // GLTFLoader can resolve a GLB with a missing color map after a decode
   // failure. Keep the previous outfit instead of showing an unprinted skirt.
   checkTextures(gltf);
-  pruneEmptyViewTargets(scene);
+  if(rig)pruneEmptyViewTargets(scene);
  }
  const player=new CharacterAnimation(scene,gltf.animations,presentation,{strict:source.bundled,quietIdle:rig});
- return {root,player,presentation,referenceLighting,dispose(){player.dispose();releaseModel(root);}};
+ return {root,player,presentation,referenceLighting,base:source.bundled?source.base:undefined,dispose(){player.dispose();releaseModel(root);}};
 }
 
 function checkTextures(gltf:GLTF){
@@ -127,13 +127,12 @@ function checkTextures(gltf:GLTF){
 }
 
 // The shared actor owns the only live skeleton. Donor scenes are temporary.
-async function attachPart(root:Object3D,url:string,name:string,rigid:boolean,signal?:AbortSignal){
+async function attachPart(root:Object3D,url:string,name:string,rigid:boolean,signal?:AbortSignal,parent=root){
  const donor=await loadCharacterModel(url,signal);
  try{
   signal?.throwIfAborted();
   checkTextures(donor);
-  const hair=root.getObjectByName('Caelis_hair');
-  if(!(hair instanceof SkinnedMesh))throw Error('Missing actor rig');
+  const skeleton=actorSkeleton(root);
   const external=url.startsWith('/content/');
   if(external)donor.scene.traverse(n=>{if(rigid||n.type!=='Bone')n.name='';n.userData={};});
   const layer=new Group();layer.name=name;
@@ -141,33 +140,39 @@ async function attachPart(root:Object3D,url:string,name:string,rigid:boolean,sig
    const bounds=new Box3().setFromObject(donor.scene,true);
    const extent=bounds.getSize(new Vector3()).length();
    if(!Number.isFinite(extent)||extent<.001||extent>2||bounds.getCenter(new Vector3()).length()>1)throw Error('Invalid headwear bounds');
-   const bone=hair.skeleton.getBoneByName('head');
+   const bone=skeleton.getBoneByName('head');
    if(!bone)throw Error('Missing anchor');
    layer.add(donor.scene);bone.add(layer);
-   return;
+   return layer;
   }
   const meshes:SkinnedMesh[]=[];
   donor.scene.traverse(n=>{if(n instanceof SkinnedMesh)meshes.push(n);});
   const spare=meshes[0]?.skeleton;
   if(!spare||meshes.some(m=>m.skeleton!==spare||m.morphTargetInfluences?.length))throw Error('Invalid attachment rig');
-  checkBindPose(hair.skeleton,spare);
+  checkBindPose(skeleton,spare);
   donor.scene.updateMatrixWorld(true);
   for(const mesh of meshes){
-   layer.attach(mesh);mesh.bind(hair.skeleton,mesh.bindMatrix);
+   layer.attach(mesh);mesh.bind(skeleton,mesh.bindMatrix);
   }
   if(name==='Caelis_clothing'&&!external)root.userData.desktopPetSoftOutfit=donor.scene.userData.desktopPetSoftOutfit;
-  root.add(layer);
+  parent.add(layer);
   spare.dispose();
+  return layer;
  }finally{if(!donor.scene.parent)releaseModel(donor.scene);}
 }
 
 export async function loadCharacter(source:CharacterSource,signal?:AbortSignal,mode:'actor'|'portrait'|'costume'='actor'):Promise<LoadedCharacter> {
  const rig=source.bundled&&source.presentation.rig==='desktop-pet-v1';
- const gltf=await loadCharacterModel(source.clothingURL?baseModel:source.url,signal,rig&&mode==='actor'?'rig':mode);
+ const garment=mode==='costume'&&source.bundled&&source.base==='ne10-v1'?source.clothingURL:undefined;
+ const gltf=await loadCharacterModel(garment??source.baseURL??source.url,signal,rig&&mode==='actor'?'rig':mode);
  try{
   signal?.throwIfAborted();
-  if(rig&&source.clothingURL&&source.headURL){
-   await attachPart(gltf.scene,source.clothingURL,'Caelis_clothing',false,signal);
+  if(source.bundled&&source.baseURL&&source.clothingURL&&source.headURL){
+   const clothing=garment?gltf.scene.getObjectByName('Ne10_clothing')
+    :await attachPart(gltf.scene,source.clothingURL,'Caelis_clothing',false,signal);
+   if(!clothing||clothing.parent!==gltf.scene)throw Error('Missing clothing');
+   clothing.name='Caelis_clothing';
+   if(source.accessoriesURL)await attachPart(gltf.scene,source.accessoriesURL,'Accessories',false,signal,clothing);
    await attachPart(gltf.scene,source.headURL,'Caelis_accessories',!!source.rigid,signal);
   }
   signal?.throwIfAborted();

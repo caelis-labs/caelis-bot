@@ -402,21 +402,38 @@ func TestWardrobeSelectionRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	choices := r.BotState().Characters
-	if len(choices) != 5 {
+	if len(choices) != 7 {
 		t.Fatalf("unexpected catalog %v", choices)
 	}
-	if len(wardrobeCatalog.Sets) != 4 {
+	if len(wardrobeCatalog.Sets) != 6 {
 		t.Fatal("incomplete wardrobe")
 	}
-	for body := range wardrobeCatalog.Sets {
-		for head := range wardrobeCatalog.Sets {
+	prism := wardrobeCatalog.Sets["builtin:ne10/prism"]
+	sailor := wardrobeCatalog.Sets["builtin:ne10/sailor"]
+	if sailor.Clothing.Base != "ne10-v1" || sailor.Clothing.Model == prism.Clothing.Model ||
+		sailor.Headwear != prism.Headwear || sailor.Headwear.Model == "" {
+		t.Fatalf("expected separate garments with one star clip: %+v %+v", prism, sailor)
+	}
+	for body, outfit := range wardrobeCatalog.Sets {
+		for head, hat := range wardrobeCatalog.Sets {
 			key := body
 			if body != head {
 				key += "+" + head
 			}
 			before := r.BotState().Appearance
 			s, err := r.Select(Selection{key, "follow"})
-			if err != nil || s.Appearance.Key != key || s.Appearance.Revision != before.Revision+1 || s.Appearance.Avatar != "" {
+			if outfit.Clothing.Base != hat.Headwear.Base {
+				if err == nil || s.Appearance != before {
+					t.Fatalf("cross-actor look changed the selection %s", key)
+				}
+				continue
+			}
+			avatar := ""
+			if outfit.Clothing.Base == "ne10-v1" {
+				avatar = "/portraits/ne10-" + strings.TrimPrefix(body, "builtin:ne10/") + "-v1/poster.png"
+			}
+			if err != nil || s.Appearance.Key != key || s.Appearance.Revision != before.Revision+1 || s.Appearance.Avatar != avatar ||
+				s.Appearance.Model != "" || s.Appearance.Clothing.Model != outfit.Clothing.Model || s.Appearance.Headwear.Model != hat.Headwear.Model {
 				t.Fatalf("%s: %v %v", key, s.Appearance, err)
 			}
 			data, err := os.ReadFile(filepath.Join(root, "selection.json"))
@@ -428,7 +445,8 @@ func TestWardrobeSelectionRoundTrip(t *testing.T) {
 				t.Fatal(err)
 			}
 			next := reopened.BotState()
-			if next.Appearance.Key != key || next.Appearance.Model != s.Appearance.Model || !slices.Equal(next.Characters, choices) {
+			if next.Appearance.Key != key || next.Appearance.Model != s.Appearance.Model || next.Appearance.Avatar != avatar ||
+				next.Appearance.Clothing != s.Appearance.Clothing || next.Appearance.Headwear != s.Appearance.Headwear || !slices.Equal(next.Characters, choices) {
 				t.Fatal(next)
 			}
 			after, err := os.ReadFile(filepath.Join(root, "selection.json"))

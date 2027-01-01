@@ -4,7 +4,8 @@ Starting with `v0.38.4`, Caelis Bot's own application
 code, authoring scripts, project-owned character assets, and bundled own
 content are unified under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE)
 (`LicenseRef-MITNC-1.0`). No separate license applies to project-owned character
-assets. This covers the Caelis character source in `art/caelis/`, the branding
+assets. This covers the Caelis character source in `art/caelis/`, the [Ne10 studio](art/ne10/README.md)
+and [Ne10 assets](frontend/public/models/ne10-SOURCES.md), the branding
 masters in `art/brand/`, the Caelis FK skeleton, the Caelis models, portraits,
 avatars and branding listed in `resources/character-pack.json`, the stick
 fallback (`frontend/public/models/stick.glb`), and the paper plane

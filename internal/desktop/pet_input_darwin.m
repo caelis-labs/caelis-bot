@@ -79,6 +79,9 @@
     [self cancelInteraction];
     if (self.beginDrag) self.beginDrag(down);
 }
+- (BOOL)primaryButtonHeld {
+    return self.press != nil;
+}
 - (BOOL)capturesPointer:(NSPoint)point atTime:(NSTimeInterval)time {
     if (self.press) return YES;
     return self.acceptingClick && time <= self.captureUntil &&

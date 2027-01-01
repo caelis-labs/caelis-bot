@@ -22,6 +22,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/caelis-labs/caelis-bot/internal/contentpack"
 	"github.com/caelis-labs/caelis-bot/internal/i18n"
 	"github.com/caelis-labs/caelis-bot/internal/screeninput"
 
@@ -81,9 +82,26 @@ var statusIcon []byte
 type macDriver struct {
 	events *nativeEventQueue
 
-	pointer unsafe.Pointer
-	capture unsafe.Pointer
-	handle  cgo.Handle
+	pointer            unsafe.Pointer
+	capture            unsafe.Pointer
+	handle             cgo.Handle
+	appearanceRevision uint64 // AppKit thread only
+}
+
+// The lease for a potential double click is independent of the pressed pose.
+// Only the matching bundled player consumes the higher-rate input stream.
+func (d *macDriver) petInput(value contentpack.Appearance) {
+	application.InvokeSync(func() {
+		if d.pointer == nil || value.Revision < d.appearanceRevision {
+			return
+		}
+		d.appearanceRevision = value.Revision
+		var enabled C.int
+		if value.Clothing.Base == "ne10-v1" && value.Headwear.Base == "ne10-v1" {
+			enabled = 1
+		}
+		C.bot_responsive_input(d.pointer, enabled)
+	})
 }
 
 func newMacDriver(pet, bubble, history, prop *application.WebviewWindow, s *Service, quit, requestReconnectProbe func()) *macDriver {
@@ -261,7 +279,11 @@ func (d *macDriver) mask(b []byte) {
 }
 func (d *macDriver) stop() {
 	d.events.stop()
-	application.InvokeSync(func() { C.bot_capture_stop(d.capture); C.bot_destroy(d.pointer) })
+	application.InvokeSync(func() {
+		C.bot_capture_stop(d.capture)
+		C.bot_destroy(d.pointer)
+		d.pointer = nil
+	})
 	d.handle.Delete()
 }
 

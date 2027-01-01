@@ -1,4 +1,4 @@
-import { ColorManagement, DirectionalLight, Group, HemisphereLight, Mesh, MeshPhysicalMaterial, MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PCFShadowMap, SRGBColorSpace, type Material, type Object3D, type Scene, type WebGLRenderer } from 'three';
+import { ColorManagement, DirectionalLight, Group, HemisphereLight, Mesh, MeshDepthMaterial, MeshPhysicalMaterial, MeshStandardMaterial, NeutralToneMapping, NoToneMapping, PCFShadowMap, SRGBColorSpace, type Object3D, type Scene, type WebGLRenderer } from 'three';
 
 /** Asset-scoped profiles keep the original handoff and reviewed Blender source distinct. */
 export function characterProfile(renderer:WebGLRenderer,scene:Scene,root:Object3D,reference:boolean,shadowSize=1024) {
@@ -14,13 +14,13 @@ export function characterProfile(renderer:WebGLRenderer,scene:Scene,root:Object3
  const fill=new DirectionalLight(reference?0xffffff:0xf0f4ff,reference?.8:.65);fill.position.set(3,reference?3:2,reference?3:4);fill.target.position.set(0,1.1,0);
  const rim=new DirectionalLight(reference?0xffffff:0xffedf5,reference?.8:.3);rim.position.set(reference?0:1,reference?4:3,reference?-3:-4);rim.target.position.set(0,1.2,0);
  lights.add(new HemisphereLight(reference?0xffffff:0xfff8f4,reference?0xffffff:0xf1e7ee,reference?1.6:1),key,key.target,fill,fill.target,rim,rim.target);
- const originals=new Map<Mesh,Material|Material[]>(),styled:Material[]=[];
- root.traverse(o=>{
-  if(!(o instanceof Mesh))return;
-  originals.set(o,o.material);o.frustumCulled=false;
-  const sources=Array.isArray(o.material)?o.material:[o.material];
+ const restore=new Map<Mesh,()=>void>();
+ function style(o:Mesh){
+  const original=o.material;
+  o.frustumCulled=false;
+  const sources=Array.isArray(original)?original:[original];
   const materials=sources.map(source=>{
-   const m=source.clone();styled.push(m);
+   const m=source.clone();
    // Reference GLB already carries the reviewed skin, iris and cloth response.
    if(!reference&&m instanceof MeshStandardMaterial){
     if(/Warm ivory cloth|Ice blue folds|Powder blue borders|Periwinkle lining/.test(m.name))m.emissiveIntensity=.45;
@@ -36,7 +36,30 @@ export function characterProfile(renderer:WebGLRenderer,scene:Scene,root:Object3
   });
   const names=sources.map(m=>m.name).join('|');
   o.castShadow=!/iris|sclera|reflections|eyelashes|Smile/i.test(names);o.receiveShadow=!/iris|sclera|reflections|eyelashes/i.test(names);
-  o.material=Array.isArray(o.material)?materials:materials[0];
- });
- return {dispose(){for(const [mesh,material]of originals)mesh.material=material;styled.forEach(m=>m.dispose());key.shadow.dispose();scene.remove(lights);}};
+  o.material=Array.isArray(original)?materials:materials[0];
+  // Three's shared shadow pass can re-upload a disposed map when the next
+  // caster has no map. Keep its sampler lifetime with the textured mesh.
+  const depth=o.castShadow&&!o.customDepthMaterial&&materials.some(m=>'map' in m&&m.map)
+   ?new MeshDepthMaterial():undefined;
+  if(depth)o.customDepthMaterial=depth;
+  restore.set(o,()=>{
+   o.material=original;
+   materials.forEach(m=>m.dispose());
+   if(depth){o.customDepthMaterial=undefined;depth.dispose();}
+  });
+ }
+ // A costume exchange moves the previous garments onto a disposable rig.
+ // Keep the lights, shadow target and retained actor materials alive.
+ function refresh(){
+  const retired=new Set(restore.keys());
+  root.traverse(o=>{
+   if(o instanceof Mesh&&!retired.delete(o))style(o);
+  });
+  for(const mesh of retired){restore.get(mesh)!();restore.delete(mesh);}
+ }
+ refresh();
+ return {refresh,dispose(){
+  for(const reset of restore.values())reset();
+  restore.clear();key.shadow.dispose();scene.remove(lights);
+ }};
 }

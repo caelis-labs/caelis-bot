@@ -28,7 +28,11 @@ try{
  });
  await page.goto('https://test.invalid');
  const results=await page.evaluate(a=>window.fixture.draw(...a),[appearance,rigid]);
- assert.equal(results.length,19);
+ const {sets}=JSON.parse(readFileSync('resources/wardrobe.json','utf8'));
+ const looks=Object.values(sets);
+ const pairs=looks.reduce((count,body)=>count+looks.filter(head=>head.headwear.base===body.clothing.base).length,0);
+ // All same-actor mixes plus Whale Girl and two imported looks.
+ assert.equal(results.length,pairs+3);
  assert.ok(results.every(n=>n>25));
  console.log('WebGL visible pixel counts',results);
 }finally{await browser.close();}

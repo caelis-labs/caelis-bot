@@ -15,7 +15,7 @@ export class DragMotion {
  velocityX=0;velocityY=0;
  private speed=new Spring();private blend=new Spring();private facing=new Spring();
  phase=0;amount=0;yaw=0;pace=0;
- update(dt:number,context?:DesktopContext){
+ update(dt:number,context?:DesktopContext,stridePoints?:number){
   this.clock+=dt;this.age+=dt;
   const dragging=!!context?.interaction.dragging;
   if(context!==this.snapshot){
@@ -51,7 +51,8 @@ export class DragMotion {
   this.yaw=this.facing.step(this.targetYaw,dt,.26);
   // Keep phase continuous through reversals and easing out; no repeated start frame.
   const [slow,fast]=this.settings.strideHz;
-  this.phase=(this.phase+dt*Math.PI*2*(slow+this.pace*(fast-slow))*this.amount)%(Math.PI*2);
+  const hz=stridePoints?clamp(speed/stridePoints,slow,fast):slow+this.pace*(fast-slow);
+  this.phase=(this.phase+dt*Math.PI*2*hz*this.amount)%(Math.PI*2);
   return this;
  }
  reset(){this.velocityX=this.velocityY=0;this.snapshot=undefined;this.previous=undefined;this.age=Infinity;this.targetSpeed=this.targetYaw=0;this.speed.reset();this.blend.reset();this.facing.reset();this.phase=this.amount=this.yaw=this.pace=0;}

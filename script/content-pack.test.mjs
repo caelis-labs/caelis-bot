@@ -3,17 +3,18 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createServer} from 'vite';
 import {parseGLB as parse} from './parse-glb.mjs';
-import {AnimationClip,Vector3,NumberKeyframeTrack,Object3D,OrthographicCamera,Scene} from 'three';
+import {AnimationClip,DoubleSide,Vector3,NumberKeyframeTrack,Object3D,OrthographicCamera,Scene} from 'three';
 import validator from 'gltf-validator';
 
 const server=await createServer({server:{middlewareMode:true,ws:false},appType:'custom'});
 after(()=>server.close());
 const {CharacterAnimation}=await server.ssrLoadModule('/src/character/animation.ts');
-const {characterSource,defaultCharacterKey,fallbackCharacter,wardrobe,outfits,lookKey,isCostume}=await server.ssrLoadModule('/src/character/assets.ts');
+const {characterSource,defaultCharacterKey,fallbackCharacter,wardrobe,outfits,lookKey,headwearKey,outfitKey,isCostume}=await server.ssrLoadModule('/src/character/assets.ts');
 const {prepareCharacter,loadCharacter}=await server.ssrLoadModule('/src/character/load.ts');
 const {modelQueue}=await server.ssrLoadModule('/src/character/model-queue.ts');
 const {exchangeCostume}=await server.ssrLoadModule('/src/character/costume.ts');
 const {CharacterMotion}=await server.ssrLoadModule('/src/character/character-motion.ts');
+const {characterProfile}=await server.ssrLoadModule('/src/character/profile.ts');
 const {installTransport}=await server.ssrLoadModule('/src/transport.ts');
 
 const fromShipped=async source=>prepareCharacter(await parse('frontend/public'+source.url),source);
@@ -711,6 +712,8 @@ test('Wardrobe posters follow each shipped variant and never replace imported mo
   ['builtin:caelis/berry-winter','caelis-berry-winter-v2'],
   ['builtin:caelis/sakura-tea','caelis-sakura-tea-v2'],
   ['builtin:whale-girl/maid','whale-girl-maid-v1'],
+  ['builtin:ne10/prism','ne10-prism-v1'],
+  ['builtin:ne10/sailor','ne10-sailor-v1'],
  ]){
   const {poster}=characterSource(key,'');
   assert.equal(poster,'/portraits/'+folder+'/poster.png');
@@ -792,16 +795,18 @@ test('shipped costume decodes exchange all layers without decoding a second body
   return JSON.stringify(meshes);
  };
  const expected=new Map();
- assert.equal(wardrobe.size,16);
+ assert.equal(wardrobe.size,20);
+ const compatible=outfits.filter(k=>characterSource(k,'').base===live.base);
+ assert.equal(compatible.length,4);
  assert.equal(isCostume('builtin:whale-girl/maid'),false);
- for(const id of outfits){
+ for(const id of compatible){
   const source=characterSource(id,'');
   const model=await loadCharacter(source,new AbortController().signal,'costume');
   expected.set(id,['Caelis_clothing','Caelis_accessories'].map(name=>signature(model.root.getObjectByName(name))));
   model.dispose();
   for(const slot of ['set','clothing','headwear'])assert.equal(readFileSync('frontend/public'+source.poster.replace('poster.png',slot+'.png')).toString('ascii',1,4),'PNG');
  }
- for(const bodyID of outfits)for(const headID of outfits){
+ for(const bodyID of compatible)for(const headID of compatible){
   const key=lookKey(bodyID,headID);
   assert.ok(isCostume(key));
   if(bodyID!==headID){
@@ -821,4 +826,339 @@ test('shipped costume decodes exchange all layers without decoding a second body
    assert.equal(live.root.getObjectByName('Caelis_face'),face);
   }finally{spare.dispose();}
  }
+});
+
+test('Ne10 keeps a planted foot near its screen position at different drag speeds and sizes',async()=>{
+ for(const [look,speed,scale] of [['prism',120,1],['prism',242,1.4],['sailor',-320,.85]]){
+  const actor=await fromShipped(characterSource('builtin:ne10/'+look,''));
+  const motion=await CharacterMotion.load(actor);
+  try{
+   motion.attach(new Scene(),new OrthographicCamera());
+   const foot=actor.root.getObjectByName('FootL'),samples=[];
+   for(let i=0;i<100;i++){
+    const x=speed*i/30*scale;
+    const context={sampledAtUptime:1+i/30,interaction:{dragging:true},
+     pointer:{x:x+90*scale,y:120,hovering:false},actor:{x,y:0,width:180*scale,height:240*scale}};
+    motion.contextChanged(context);motion.update(1/30,i*1000/30,'idle',context);motion.view();
+    if(i<30)continue;
+    const p=foot.getWorldPosition(new Vector3()).multiplyScalar(240/2.8);
+    samples.push({x:p.x+x/scale,y:p.y});
+   }
+   // Measure adjacent planted samples, excluding toe-off and heel strike.
+   const contact=Math.min(...samples.map(p=>p.y))+.3;
+   let pairs=0;
+   for(let i=1;i<samples.length;i++){
+    const a=samples[i-1],b=samples[i];
+    if(Math.max(a.y,b.y)>contact)continue;
+    pairs++;
+    assert.ok(Math.abs(a.x-b.x)<1,look+' support drift at '+speed);
+   }
+   assert.ok(pairs>=4,look+' needs multiple contact samples');
+  }finally{motion.dispose();actor.dispose();}
+ }
+});
+
+test('a primary-only v8 wardrobe needs no actors table, but foreign sets require their base',async()=>{
+ const {base,sets}=JSON.parse(readFileSync('resources/wardrobe.json'));
+ const primary=Object.fromEntries(Object.entries(sets).filter(([,s])=>s.clothing.base===base.base));
+ async function open(sets){
+  const fixture=await createServer({configFile:false,root:'frontend',logLevel:'silent',
+   server:{middlewareMode:true,ws:false,watch:null},optimizeDeps:{noDiscovery:true},
+   plugins:[{name:'single-actor',enforce:'pre',load(id){
+    if(id.endsWith('/resources/wardrobe.json'))return JSON.stringify({schema:1,base,sets});
+   }}]});
+  try{return await fixture.ssrLoadModule('/src/character/assets.ts');}
+  finally{await fixture.close();}
+ }
+ const legacy=await open(primary);
+ assert.equal(legacy.wardrobe.size,Object.keys(primary).length**2);
+ for(const key of legacy.wardrobe.keys())assert.equal(legacy.characterSource(key,'').baseURL,base.model);
+ await assert.rejects(open(sets),/Missing wardrobe actor/);
+});
+
+test('Ne10 brakes on the planted or incoming sole and steps through the turn into idle',async t=>{
+ t.mock.method(globalThis,'fetch',async url=>new Response(readFileSync('frontend/dist'+url)));
+ const scale=240/2.8;
+ for(const look of ['prism','sailor']){
+  const actor=await loadCharacter(characterSource('builtin:ne10/'+look,''),new AbortController().signal);
+  const motion=await CharacterMotion.load(actor);
+  try{
+   motion.attach(new Scene(),new OrthographicCamera());
+   const soles={L:[],R:[]};
+   const position=name=>actor.root.getObjectByName(name).getWorldPosition(new Vector3());
+   actor.root.getObjectByName('Caelis_clothing').traverse(mesh=>{
+    if(!mesh.isSkinnedMesh)return;
+    const {skinIndex,position}=mesh.geometry.attributes;
+    for(let j=0;j<position.count;j++){
+     if(position.getY(j)>.001)continue;
+     const name=mesh.skeleton.bones[skinIndex.getX(j)].name;
+     if(name==='FootL'||name==='FootR')soles[name.at(-1)].push({z:position.getZ(j),read:()=>
+      mesh.getVertexPosition(j,new Vector3()).applyMatrix4(mesh.matrixWorld).multiplyScalar(scale)});
+    }
+   });
+   // Track the same heel and toe through the turn, even as their screen order changes.
+   for(const points of Object.values(soles))points.sort((a,b)=>a.z-b.z);
+   const middle=points=>(points[0].read().x+points.at(-1).read().x)/2;
+   const gap=points=>Math.min(...points.map(p=>p.read().y));
+   const lowest=points=>points.map(({read})=>({read,start:read()})).sort((a,b)=>a.start.y-b.start.y).slice(0,6);
+   // Natural 30 Hz samples on either side of toe-off, including a shorter
+   // stride one frame before the left toe rolls off. Freeze the window
+   // on release. Follow the same six vertices, even when the heel rolls.
+   const releases=[[55,'L',false],[63,'R',false],[41,'R',true],[49,'L',true],[54,'L',false]];
+   for(const [end,side,air] of releases)for(const speed of [242,-242]){
+    motion.rest(false);
+    const label=[look,end,speed].join(' '),sole=soles[side],other=soles[side==='L'?'R':'L'];
+    let planted,previousHip,previousFeet,across,pivot;
+    for(let i=0;i<=end+36;i++){
+     const x=speed*Math.min(i,end)/30;
+     const context={sampledAtUptime:1+i/30,interaction:{dragging:i<=end},
+      pointer:{x:x+90,y:120,hovering:false},actor:{x,y:0,width:180,height:240}};
+     motion.contextChanged(context);motion.update(1/30,i*1000/30,'idle',context);motion.view();
+     if(i<end)continue;
+     actor.root.updateMatrixWorld(true);
+     const hip=position('Pelvis').multiplyScalar(scale);
+     if(previousHip)assert.ok(hip.distanceTo(previousHip)<4,label+' hip jump');
+     previousHip=hip;
+     const feet=[middle(sole),middle(other)],j=i-end;
+     const supportY=gap(sole),otherY=gap(other);
+     if(j>=3)assert.ok(Math.abs(Math.min(supportY,otherY))<.6,label+' lost support at '+j);
+     // Let the lifted shoe pass in projection while the body is still turning.
+     const opposite=(side==='L'?1:-1)*feet[0]<0;
+     if(j===0)across=opposite;
+     if(Math.abs(feet[0]-feet[1])<10)assert.ok(Math.max(supportY,otherY)>6,label+' low crossover at '+j);
+     if(across&&opposite)assert.ok(Math.abs(actor.root.rotation.y)>.2,label+' early turn at '+j);
+     const limit=j>=23 ? .4 : 6.5;
+     if(j>=6)assert.ok(feet.every((x,k)=>Math.abs(x-previousFeet[k])<limit),label+' foot snap at '+j);
+     previousFeet=feet;
+     // The second foot must carry the pivot without sliding under the first.
+     if(j===8&&across)pivot=lowest(other)[0];
+     if(pivot&&j<=16)assert.ok(pivot.read().distanceTo(pivot.start)<1.5,label+' pivot drift at '+j);
+     // The knee must still bend towards the toes as the pelvis turns.
+     for(const leg of ['L','R']){
+      const knee=position('Shin'+leg),thigh=knee.clone().sub(position('Thigh'+leg));
+      const forward=thigh.cross(position('Foot'+leg).sub(knee)).cross(new Vector3(0,1,0));
+      const toe=actor.root.getObjectByName('Foot'+leg).getWorldDirection(new Vector3()).setY(0);
+      assert.ok(forward.angleTo(toe)<Math.PI/4,label+' twisted knee '+leg+' at '+(i-end));
+     }
+     if(j===0){
+      assert.ok(air?supportY>3:Math.abs(supportY)<.3,label+' release');
+      assert.ok(otherY>7,label+' other shoe aloft');
+     }else assert.equal(motion.response.support,side==='L'?1:-1,label+' support');
+     if(!planted&&supportY<.35){
+      planted=lowest(sole);
+      assert.equal(planted.length,6);
+     }
+     if(j===3)assert.ok(planted,label+' touchdown');
+     if(planted&&j<=8){
+      const dx=Math.max(...planted.map(p=>Math.abs(p.read().x-p.start.x)));
+      assert.ok(dx<(j<=7?1:3),label+' contact drift '+dx);
+      if(j<=7)assert.ok(Math.abs(supportY)<.6,label+' lost contact');
+     }
+     if(j===11){
+      assert.ok(supportY>1&&Math.abs(otherY)<.35,label+' weight transfer');
+     }
+     if(j>=23){
+      assert.ok(Math.max(Math.abs(supportY),Math.abs(otherY))<.3,label+' both feet down');
+      assert.ok(Math.abs(actor.root.rotation.y)<.01,label+' facing forward');
+     }
+    }
+    assert.equal(motion.settlingDrag,false,label+' still settling');
+   }
+  }finally{motion.dispose();actor.dispose();}
+ }
+});
+
+test('Ne10 loads four real parts and keeps a single animated actor when clothing changes',async t=>{
+ const key='builtin:ne10/prism',source=characterSource(key,'');
+ const sailor='builtin:ne10/sailor',uniform=characterSource(sailor,'');
+ assert.equal(headwearKey(sailor),key);
+ assert.equal(uniform.baseURL,source.baseURL);
+ assert.equal(uniform.headURL,source.headURL);
+ assert.notEqual(uniform.clothingURL,source.clothingURL);
+ assert.notEqual(uniform.accessoriesURL,source.accessoriesURL);
+ assert.deepEqual(uniform.presentation,source.presentation);
+ for(const body of [key,sailor])for(const head of [key,sailor]){
+  assert.equal(outfitKey(body,head),body);
+  assert.deepEqual(characterSource(lookKey(body,head),''),characterSource(body,''));
+ }
+ const cross=lookKey(key,defaultCharacterKey);
+ assert.ok(!wardrobe.has(cross));
+ assert.throws(()=>characterSource(cross,'',{clothing:{id:key},headwear:{id:defaultCharacterKey}}),/Incompatible/);
+ assert.equal(characterSource('example.pack@1.0.0/character/ne10/prism',source.url).base,undefined);
+ const requests=[];
+ t.mock.method(globalThis,'fetch',async url=>{
+  assert.match(url,/^\/models\/ne10-[a-z0-9-]+\.glb$/);
+  requests.push(url);
+  return new Response(readFileSync('frontend/dist'+url));
+ });
+ const load=(source,mode)=>loadCharacter(source,new AbortController().signal,mode);
+ const actor=await load(source);
+ t.after(()=>actor.dispose());
+ assert.deepEqual(requests,[source.baseURL,source.clothingURL,source.accessoriesURL,source.headURL]);
+ assert.ok(!requests.includes(source.url));
+ const motion=await CharacterMotion.load(actor);
+ t.after(()=>motion.dispose());
+ motion.attach(new Scene(),new OrthographicCamera());
+ assert.equal(motion.responsiveInput,true);
+ const find=name=>actor.root.getObjectByName(name);
+ const hair=find('Ne10_hair'),body=find('Ne10_body'),hat=find('Caelis_accessories'),shirt=find('Caelis_clothing');
+ const rig=hair.skeleton;
+ assert.equal(rig.bones.length,95);
+ const jewelry=shirt.getObjectByName('Accessories');
+ assert.ok(body&&jewelry&&hat);
+ let plate;
+ jewelry.traverse(mesh=>{if(mesh.material?.name==='Acrylic')plate=mesh;});
+ assert.ok(plate?.material.transparent&&plate.material.map?.image);
+ assert.equal(plate.material.side,DoubleSide);
+ const check=()=>{
+  actor.root.traverse(mesh=>{if(mesh.isSkinnedMesh)assert.equal(mesh.skeleton,rig);});
+  assert.equal(find('Ne10_hair'),hair);
+  assert.equal(find('Ne10_body'),body);
+ };
+ check();
+ const lid=find('LidsL').children.find(m=>m.morphTargetDictionary?.Blink!==undefined);
+ assert.ok(lid);
+ const tick=(n,context)=>{
+  for(let i=0;i<n;i++){
+   motion.update(1/30,i*1000/30,'idle',context);
+   motion.view();
+  }
+ };
+ let blink=0;
+ for(let i=0;i<373;i++){
+  tick(1);blink=Math.max(blink,lid.morphTargetInfluences[lid.morphTargetDictionary.Blink]);
+ }
+ assert.ok(blink>.9);
+ assert.equal(motion.react('touch'),true);
+ tick(10);
+ const phase=actor.player.progress;
+ requests.length=0;
+ const spare=await load({...source,accessoriesURL:undefined},'costume');
+ assert.deepEqual(requests,[source.clothingURL,source.headURL]);
+ assert.ok(!spare.root.getObjectByName('Ne10_body'));
+ motion.changeOutfit(spare);spare.dispose();
+ check();
+ assert.notEqual(find('Caelis_clothing'),shirt);
+ assert.notEqual(find('Caelis_accessories'),hat);
+ assert.equal(find('Accessories'),undefined);
+ assert.equal(find('LidsL').children.includes(lid),true);
+ assert.equal(actor.player.clip,'touch');
+ assert.equal(actor.player.progress,phase);
+ tick(2);
+ assert.ok(actor.player.progress>phase);
+ const complete=await load(source,'costume');
+ motion.changeOutfit(complete);complete.dispose();
+ check();assert.ok(find('Accessories'));
+
+ // Swap the shipped clothing and its accessories in both directions mid-touch.
+ const time=actor.player.progress;
+ const scene=new Scene(),profile=characterProfile({shadowMap:{}},scene,actor.root,actor.referenceLighting);
+ const hairMaterial=hair.material,lights=scene.children[0];
+ for(const outfit of [uniform,source]){
+  const old=find('Caelis_clothing');
+  const cloth=old.getObjectByProperty('isSkinnedMesh',true);
+  const depths=[];
+  let disposed=0;
+  old.traverse(o=>{
+   if(!o.castShadow||!o.material?.map)return;
+   // Both shipped fabrics are unlit. A shadow sampler shared with a later
+   // untextured actor can upload their map again after disposal.
+   assert.ok(o.customDepthMaterial?.isMeshDepthMaterial,o.name);
+   depths.push(o);
+   o.customDepthMaterial.addEventListener('dispose',()=>disposed++);
+  });
+  assert.ok(depths.length);
+  const styled=cloth.material;
+  requests.length=0;
+  const next=await load(outfit,'costume');
+  assert.deepEqual(requests,[outfit.clothingURL,outfit.accessoriesURL,source.headURL]);
+  assert.ok(!next.root.getObjectByName('Ne10_body'));
+  motion.changeOutfit(next);profile.refresh();
+  assert.equal(hair.material,hairMaterial);
+  assert.equal(scene.children[0],lights);
+  assert.notEqual(cloth.material,styled);
+  assert.equal(disposed,depths.length);
+  assert.ok(depths.every(o=>!o.customDepthMaterial));
+  next.dispose();
+  check();
+  assert.notEqual(find('Caelis_clothing'),old);
+  assert.equal(find('Accessories')?.parent,find('Caelis_clothing'));
+  const prints=[],plates=[];
+  find('Caelis_clothing').traverse(o=>{
+   if(o.material?.name==='Print'){
+    const {width,height}=o.material.map.image;
+    prints.push([width,height]);
+   }
+  });
+  actor.root.traverse(o=>{if(o.material?.name==='Acrylic')plates.push(o);});
+  assert.deepEqual(prints,outfit===uniform?[[1024,512],[2048,512]]:[[2048,2048]]);
+  assert.equal(plates.length,outfit===uniform?0:1);
+  assert.ok(find('LidsL').children.includes(lid));
+  assert.equal(actor.player.clip,'touch');
+  assert.equal(actor.player.progress,time);
+ }
+ profile.dispose();
+ assert.equal(scene.children.length,0);
+ assert.notEqual(hair.material,hairMaterial);
+ assert.equal(hair.customDepthMaterial,undefined);
+
+ // Press during the wave. The button edge must not seek to a different
+ // wrist pose before the first rendered frame, even on a quick reversal.
+ motion.rest(false);
+ assert.ok(motion.react('greet'));
+ tick(23);
+ const wrist=()=>find('HandL').getWorldPosition(new Vector3());
+ const up=wrist();
+ const input=(i,x,interaction)=>({sampledAtUptime:2+i/30,interaction,
+  pointer:{x,y:114,hovering:false},actor:{x:x-90,y:0,width:180,height:240}});
+ const press=input(0,90,{pressing:true});
+ motion.contextChanged(press);motion.view();
+ assert.equal(actor.player.oneShot,false);
+ assert.ok(wrist().distanceTo(up)<1e-5);
+ tick(4,press);
+ assert.ok(wrist().y>find('Chest').getWorldPosition(new Vector3()).y);
+ // Measure the additive roll in each joint's own frame, excluding the
+ // baked stride. The longer hem and pendant follow their supports later.
+ const swinging=['SkyHemL','OpalHemL','Link','Pass'];
+ const joints=[...swinging,'SkyTrainL','OpalTrainL'].map(find);
+ const rotations=()=>joints.map(j=>j.quaternion.clone());
+ const crosses=new Map();
+ for(let i=0;i<60;i++){
+  const drag=input(i+4,90+15*Math.min(i,60-i),{dragging:true});
+  motion.contextChanged(drag);
+  motion.update(1/30,0,'idle',drag);
+  const keyed=rotations();
+  motion.view();
+  const posed=rotations();
+  motion.view();
+  assert.deepEqual(rotations(),posed);
+  posed.forEach((q,k)=>{
+   const local=keyed[k].invert().multiply(q);
+   const name=joints[k].name;
+   if(!swinging.includes(name))assert.ok(Math.abs(local.w-1)<1e-5,name);
+   else if(!crosses.has(name)&&local.z>.001)crosses.set(name,i);
+  });
+  if(i===29)assert.ok(actor.root.rotation.y>0);
+ }
+ assert.ok(crosses.get('SkyHemL')<crosses.get('OpalHemL'),'upper hem leads the lining');
+ assert.ok(crosses.get('Link')<crosses.get('Pass'),'chain leads the badge');
+ assert.ok(actor.root.rotation.y<0);
+ const released=input(64,90,{});
+ motion.contextChanged(released);tick(2,released);
+ assert.equal(motion.settlingDrag,true);
+ tick(45,released);
+ assert.equal(motion.settlingDrag,false);
+ assert.ok(Math.abs(actor.root.rotation.y)<.01);
+ // Hiding the pet in mid-swing must clear both displacement and velocity.
+ for(let i=0;i<8;i++){
+  const drag=input(112+i,90+15*i,{dragging:true});
+  motion.contextChanged(drag);tick(1,drag);
+ }
+ assert.ok(motion.settlingDrag);
+ motion.rest(true);motion.rest(false);
+ motion.contextChanged();motion.update(1/30,0,'idle');
+ const idle=rotations();
+ motion.view();
+ assert.deepEqual(rotations(),idle);
+ check();
 });

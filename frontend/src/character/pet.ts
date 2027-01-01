@@ -132,7 +132,14 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
   rest.wake();
   current?.motion.rest(reduced.matches);redraw();
  }
- const visibility=(e:Event)=>{visibilityEvents++;visible=(e as CustomEvent<boolean>).detail;lifecycleChanged();};
+ const visibility=(e:Event)=>{
+  visibilityEvents++;
+  const next=(e as CustomEvent<boolean>).detail;
+  // A move commits placement with another visible=true. That receipt can
+  // arrive between mouseUp and the next draw of the final stride.
+  if(visible&&next&&current?.motion.settlingDrag)return;
+  visible=next;lifecycleChanged();
+ };
  const activityChanged=(e:Event)=>{
   const value=(e as CustomEvent<Activity>).detail;if(!activities.includes(value))return;
   activityEvents++;wake();activity=value;
@@ -176,15 +183,35 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
  }
  const models=modelQueue<LoadedCharacter>();
  let generation=0,requested='',retry=0,latestAppearance=builtinAppearance;
+ // Selection can precede the model swap by several frames. Acknowledge the
+ // mounted surface, not the start of a fetch. DesktopContext has already
+ // waited for native startup. The host resolves the key from this revision.
+ let inputActive=false;
+ async function acknowledgeInput(){
+  if(!current||current.key!==latestAppearance.key)return;
+  const active=current.motion.responsiveInput;
+  if(!active&&!inputActive)return;
+  inputActive=true;
+  const {revision}=latestAppearance;
+  try{
+   await desktop('SurfaceReady','pet',revision);
+   if(revision===latestAppearance.revision)inputActive=active;
+  }catch{
+   // Input can safely continue with the original host cadence.
+  }
+ }
  const selected=(value:Appearance)=>{
   if(disposed||value.revision<latestAppearance.revision)return;
   const newer=value.revision>latestAppearance.revision;
   latestAppearance=value;
   const selection=JSON.stringify([value.key,value.model,value.clothing?.model,value.headwear?.model]);
-  if(selection===requested&&!(newer&&isCostume(value.key)&&current?.key!==value.key))return;
+  if(selection===requested&&!(newer&&isCostume(value.key)&&current?.key!==value.key)){
+   if(newer&&current?.key===value.key)void acknowledgeInput();
+   return;
+  }
   requested=selection;
   clearTimeout(retry);
-  if(isCostume(value.key)&&current?.key===value.key&&!value.key.includes("@")){generation++;models.cancel();return;}
+  if(isCostume(value.key)&&current?.key===value.key&&!value.key.includes("@")){generation++;models.cancel();void acknowledgeInput();return;}
   void load(value);
  };
  async function load(value:Appearance,attempt=0) {
@@ -196,9 +223,10 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    if(!stale()&&delay)retry=window.setTimeout(()=>{if(!stale())void load(value,attempt+1);},delay);
   };
   try {
-   const swap=current?.character.presentation.rig&&isCostume(current.key)&&isCostume(value.key);
    try{
-    character=await models.run(signal=>loadCharacter(characterSource(value.key,value.model,value),signal,swap?'costume':'actor'),!!current&&attempt===0);
+    const source=characterSource(value.key,value.model,value);
+    const swap=current?.character.base&&current.character.base===source.base;
+    character=await models.run(signal=>loadCharacter(source,signal,swap?'costume':'actor'),!!current&&attempt===0);
    }
    catch(error){
     if(stale())return;
@@ -213,12 +241,12 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
     if(!character){key='';character=await models.run(signal=>loadCharacter(fallbackCharacter,signal));}
    }
    if(stale())return;
-   if(current?.character.presentation.rig&&character.presentation.rig&&isCostume(current.key)&&isCostume(key)){
+   if(current?.character.base&&current.character.base===character.base){
     // Retain the entire live actor. Only the two garment layers change.
     current.motion.changeOutfit(character);
-    current.profile.dispose();
-    current.profile=characterProfile(renderer,scene,current.character.root,current.character.referenceLighting,512);
+    current.profile.refresh();
     current.key=key;
+    void acknowledgeInput();
     pendingMask=null;lastSent='';redraw();
     return;
    }
@@ -239,7 +267,9 @@ export function mountPet(canvas:HTMLCanvasElement,onError:()=>void):()=>void {
    profile=characterProfile(renderer,scene,character.root,character.referenceLighting,character.presentation.rig?512:1024);
    rest.wake();stopFrames();releaseCurrent();pendingMask=null;lastSent='';
    scene.add(character.root);
-   current={key,character,motion,profile};character=motion=profile=undefined;
+   const mounted=current={key,character,motion,profile};character=motion=profile=undefined;
+   if(inputActive||mounted.motion.responsiveInput)await acknowledgeInput();
+   if(disposed||current!==mounted)return;
    redraw();
    if(key!==value.key)retryCostume();
   }catch{

@@ -1,11 +1,27 @@
 import {createHash} from 'node:crypto';
 // Compact a Blender export into independently loadable GLBs. Keep node indices
 // stable for animation tracks and skin joints, but strip unrelated mesh data.
-function split(bytes,slot,id,version){
+const ne10Layers={Ne10_clothing:'clothing',Ne10_headwear:'headwear',Ne10_accessories:'accessories'};
+const caelisLayers={Caelis_clothing:'clothing',Caelis_accessories:'headwear'};
+
+function ne10Parts(bytes){
+ const doc=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+ const required=['Ne10_hair','EarPair','Ne10_body','Attitude','Gaze','Lids.L','Lids.R','Ne10_clothing','Ne10_headwear'];
+ const meshes=doc.nodes.filter(n=>n.mesh!==undefined);
+ const names=new Set(meshes.map(n=>n.name));
+ const accessories=names.has('Ne10_accessories');
+ if(meshes.length!==required.length+Number(accessories)||meshes.some(n=>n.skin!==0)||
+    required.some(name=>!names.has(name))||doc.skins.length!==1||doc.skins[0].joints.length!==95)
+  throw Error('Incomplete or unexpected Ne10 layers');
+ return accessories?['clothing','headwear','accessories']:['clothing','headwear'];
+}
+
+function split(bytes,part,id,version,base,layers){
+ // An accessory pack travels with clothing, without adding a third selection slot.
+ const slot=part==='accessories'?'clothing':part;
  const end=20+bytes.readUInt32LE(12);
  const doc=JSON.parse(bytes.toString('utf8',20,end));
  const scene=doc.scenes[doc.scene??0];
- const layers={Caelis_clothing:'clothing',Caelis_accessories:'headwear'};
  const tables=new Map();
  function take(table,index){
   if(index===undefined)return;
@@ -18,12 +34,17 @@ function split(bytes,slot,id,version){
  function values(table){return [...(tables.get(table)?.keys()??[])].map(i=>doc[table][i]);}
  for(const node of doc.nodes){
   if(node.mesh===undefined)continue;
-  if((layers[node.name]??'base')!==slot){
+  if((layers[node.name]??'base')!==part){
    scene.nodes=scene.nodes.filter(i=>doc.nodes[i]!==node);
    delete node.mesh;delete node.skin;delete node.name;
   }else node.mesh=take('meshes',node.mesh);
  }
- if(!values('meshes').length)throw Error('Missing '+slot);
+ if(!values('meshes').length)throw Error('Missing '+part);
+ // The Ne10 exporter appends garment nodes after all animated nodes.
+ // Trim empty suffixes so omitting an accessory leaves the same stock GLB.
+ if(base==='ne10-v1'){
+  while(!Object.keys(doc.nodes.at(-1)).length)doc.nodes.pop();
+ }
  if(slot!=='base'){
   delete doc.animations;
   for(const mesh of values('meshes')){
@@ -36,9 +57,9 @@ function split(bytes,slot,id,version){
    }
    delete mesh.weights;delete mesh.extras;
   }
-  scene.extras=slot==='clothing'?{desktopPetSoftOutfit:scene.extras.desktopPetSoftOutfit}:{};
- }else delete scene.extras.desktopPetSoftOutfit;
- doc.extras={caelis:{schema:1,id,version,name:id,license:'LicenseRef-MITNC-1.0',author:'Caelis Bot contributors',type:slot==='base'?'base':'skinned',slot,base:'caelis-v1',anchor:'root'}};
+  if(scene.extras)scene.extras=slot==='clothing'?{desktopPetSoftOutfit:scene.extras.desktopPetSoftOutfit}:{};
+ }else if(scene.extras)delete scene.extras.desktopPetSoftOutfit;
+ doc.extras={caelis:{schema:1,id,version,name:id,license:'LicenseRef-MITNC-1.0',author:'Caelis Bot contributors',type:slot==='base'?'base':'skinned',slot,base,anchor:'root'}};
  for(const mesh of values('meshes'))for(const p of mesh.primitives){
   for(const attrs of [p.attributes,...p.targets??[]])for(const key in attrs)attrs[key]=take('accessors',attrs[key]);
   p.indices=take('accessors',p.indices);
@@ -84,12 +105,31 @@ function split(bytes,slot,id,version){
 
 export function buildWardrobe(inputs,emit,pack){
  const catalog={schema:1,sets:{}};
+ let ne10Stock,star;
  for(const c of pack.characters)for(const v of c.variants){
   const path=v.model,bytes=inputs.get(path);
   if(!bytes)continue;
-  const key='builtin:'+c.id+(v.id===pack.defaultVariant?'':'/'+v.id);
+  const primary=c.id===pack.defaultCharacter;
+  if(!primary&&c.id!=='ne10')throw Error('Unregistered wardrobe actor');
+  const slots=primary?['clothing','headwear']:ne10Parts(bytes);
+  const key='builtin:'+c.id+(primary&&v.id===pack.defaultVariant?'':'/'+v.id);
+  const base=primary?'caelis-v1':'ne10-v1';
+  const layers=primary?caelisLayers:ne10Layers;
+  // Keep schema 1's default rig and community import boundary intact.
+  const actor=primary?catalog:((catalog.actors??={})[base]??={});
   function publish(file,slot,id){
-   const data=split(bytes,slot,id,pack.version);
+   // Compare with the published clip's ID so only byte-identical headwear
+   // shares a file. A new design still gets the variant's own binding.
+   const clip=!primary&&slot==='headwear';
+   if(clip&&star&&split(bytes,slot,star.item.id,pack.version,base,layers).equals(star.data))return star.item;
+   const data=split(bytes,slot,id,pack.version,base,layers);
+   if(slot==='base'&&!primary){
+    if(ne10Stock){
+     if(!ne10Stock.equals(data))throw Error('Inconsistent shared actor');
+     return actor.base;
+    }
+    ne10Stock=data;
+   }
    emit('frontend/public/models/'+file,data);
    const end=20+data.readUInt32LE(12);
    const {extras,nodes,skins,accessors,bufferViews}=JSON.parse(data.toString('utf8',20,end));
@@ -99,16 +139,17 @@ export function buildWardrobe(inputs,emit,pack){
    const rig=createHash('sha256');
    for(const i of skin.joints)rig.update(nodes[i].name+'\0');
    const signature=rig.update(data.subarray(start,start+64*a.count)).digest('hex');
-   if(catalog.rig&&signature!==catalog.rig)throw Error('Incompatible costume skeleton');
-   catalog.rig=signature;
-   return {...extras.caelis,model:'/models/'+file};
+   if(actor.rig&&signature!==actor.rig)throw Error('Incompatible costume skeleton');
+   actor.rig=signature;
+   const item={...extras.caelis,model:'/models/'+file};
+   if(clip&&!star)star={item,data};
+   return item;
   }
-  if(v.id===pack.defaultVariant){
-   catalog.base=publish('caelis-v1.glb','base','caelis.base');
-  }
+  if(!primary||v.id===pack.defaultVariant)actor.base=publish(base+'.glb','base',c.id+'.base');
   const set=catalog.sets[key]={...v.wardrobe};
-  for(const slot of ['clothing','headwear']){
-   set[slot]=publish(v.id+'-'+slot+'.glb',slot,c.id+'.'+v.id+'-'+slot);
+  const stem=primary?v.id:c.id+'-'+v.id;
+  for(const slot of slots){
+   set[slot]=publish(stem+'-'+slot+'.glb',slot,c.id+'.'+v.id+'-'+slot);
   }
  }
  return catalog;

@@ -39,5 +39,20 @@ async page=>{
   check(await button('星空小魔女').getAttribute('aria-pressed')==='true','headwear not restored');
   await click('衣装');
   check(await button('樱粉茶会').getAttribute('aria-pressed')==='true','clothing not restored');
+  // An unavailable history thumbnail must never reset the saved actor.
+  let resets=0;
+  history.on('request',r=>{if(r.url().endsWith('/fallback-appearance'))resets++;});
+  await click('套装');
+  for(const [name,id] of [['棱彩裙','prism'],['水手服','sailor']]){
+   const poster='/portraits/ne10-'+id+'-v1/poster.png';
+   await history.route('**'+poster,r=>r.abort(),{times:1});
+   await click('Ne10 · '+name);
+   await page.locator('.wardrobe-actions .primary:enabled').waitFor();
+   await click('确认');
+   await history.waitForFunction(()=>document.querySelector('img.bot-avatar[data-fallback]')?.naturalWidth>0);
+   check(!resets,'thumbnail failure reset '+id);
+   await history.reload();
+   await history.waitForFunction(src=>document.querySelector('img.bot-avatar[src="'+src+'"]')?.naturalWidth>0,poster);
+  }
  }finally{await history.close();}
 }

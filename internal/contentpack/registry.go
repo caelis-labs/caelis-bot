@@ -228,7 +228,7 @@ func resolve(s Selection, choices []Choice) (Appearance, bool) {
 		return a, false
 	}
 	for _, c := range choices {
-		if c.Base != "caelis-v1" {
+		if c.Base != "caelis-v1" && !(c.Base == "ne10-v1" && c.Pack == "") {
 			continue
 		}
 		if c.ID == body && (c.Slot == "clothing" || c.Pack == "") {
@@ -244,7 +244,22 @@ func resolve(s Selection, choices []Choice) (Appearance, bool) {
 			}
 		}
 	}
-	return a, a.Clothing.ID != "" && a.Headwear.ID != ""
+	if a.Clothing.ID == "" || a.Headwear.ID == "" || a.Clothing.Base != a.Headwear.Base {
+		return a, false
+	}
+	if a.Clothing.Base == "ne10-v1" {
+		portrait := head
+		if wardrobeCatalog.Sets[body].Headwear.Model == a.Headwear.Model {
+			portrait = body
+		}
+		for _, f := range builtinFigures {
+			if !f.hidden && f.choice.ID == portrait {
+				a.Avatar = f.avatar
+				break
+			}
+		}
+	}
+	return a, true
 }
 func (r *Registry) validSelection(s Selection) bool {
 	choices, _ := r.catalog()

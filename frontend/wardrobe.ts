@@ -6,8 +6,7 @@ import pack from '../resources/character-pack.json' with {type:'json'};
 
 const digest=(data:Buffer)=>createHash('sha256').update(data).digest();
 export function costumePaths(manifest:typeof pack){
-  return new Set(manifest.characters.filter(c=>c.id===manifest.defaultCharacter)
-    .flatMap(c=>c.variants.filter(v=>'wardrobe' in v&&v.capabilities.includes('body-v1')).map(v=>v.model)));
+  return new Set(manifest.characters.flatMap(c=>c.variants.filter(v=>'wardrobe' in v).map(v=>v.model)));
 }
 const costumes=costumePaths(pack);
 let preview:Map<string,Buffer>|undefined;

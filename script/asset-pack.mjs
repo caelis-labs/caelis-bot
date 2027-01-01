@@ -103,7 +103,8 @@ export function validateManifest(m){
    if('wardrobe' in v){
     exactKeys(v.wardrobe,['label','frame']);
     const {label,frame}=v.wardrobe;
-    assert.ok(!basic&&/^settings\.[a-zA-Z]+$/.test(label)&&Array.isArray(frame)&&frame.length===3&&frame.every(Number.isFinite)&&frame[2]>0,'invalid wardrobe presentation');
+    const supported=basic?c.id==='ne10':c.id===m.defaultCharacter;
+    assert.ok(supported&&/^settings\.[a-zA-Z]+$/.test(label)&&Array.isArray(frame)&&frame.length===3&&frame.every(Number.isFinite)&&frame[2]>0,'invalid wardrobe presentation');
    }
    exactKeys(v,['id','model','capabilities',...('wardrobe' in v?['wardrobe']:[]),...(m.contractVersion>=5?['presentation']:[]),...(basic?['avatar','notice','version']:[]),...(m.contractVersion>=3&&v.portrait?['portrait']:[])]);assert.ok(id(v.id)&&!variants.has(v.id));variants.add(v.id);model(v.model);
    if(basic){
