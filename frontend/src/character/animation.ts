@@ -31,7 +31,7 @@ export class CharacterAnimation {
  private activity:Activity='idle';
  private reduced=false;
  private transition:'idle'|'base'|undefined;
- private fadeElapsed=0;private weights:number[]=[];
+ private fadeElapsed=0;private fadeSeconds=.4;private weights:number[]=[];
  private blend:Map<AnimationAction,number>|undefined;
  feedback:Feedback|undefined;
 
@@ -144,7 +144,7 @@ export class CharacterAnimation {
   weights.set(action,0);
   return action.reset();
  }
- private play(next:AnimationAction,feedback?:Feedback,fade=true){
+ private play(next:AnimationAction,feedback?:Feedback,fade=true,fadeSeconds=.4){
   if(fade&&this.current.isRunning()){
    if(next===this.current&&feedback===this.feedback)return;
    if(feedback!==undefined&&this.oneShot&&this.clip===next.getClip().name){
@@ -159,7 +159,7 @@ export class CharacterAnimation {
   else if(!next.isRunning()||this.oneShot&&next===this.current)next.reset();
   next.setEffectiveTimeScale(1).setLoop(once?LoopOnce:LoopRepeat,Infinity);
   next.clampWhenFinished=once;
-  if(fade){this.blend=weights;this.fadeElapsed=0;next.setEffectiveWeight(weights.get(next)??0);}
+  if(fade){this.blend=weights;this.fadeElapsed=0;this.fadeSeconds=fadeSeconds;next.setEffectiveWeight(weights.get(next)??0);}
   else {this.mixer.stopAllAction();this.blend=undefined;next.reset().setEffectiveWeight(1);}
   this.current=next;this.feedback=feedback;next.play();
   // Start a rigged crossfade alongside the procedural layers on the next
@@ -191,13 +191,13 @@ export class CharacterAnimation {
   this.rest(value);
  }
  get enteringDream(){return this.activity==='dreaming'&&!!this.blend;}
- fadeToBase(activity=this.activity,held=false){
+ fadeToBase(activity=this.activity,held=false,seconds=.4){
   this.activity=activity;
   this.resetTimers();
   // Cancel feedback immediately but keep its current pose in the crossfade.
   // A held timed accent would be cancelled on the next tick, spending
   // its cooldown unseen. Let the scheduler start it after release.
-  this.play(held?this.idle[0]:this.base());
+  this.play(held?this.idle[0]:this.base(),undefined,true,seconds);
  }
  setActivity(activity:Activity,animate=true){
   if(activity===this.activity)return;
@@ -210,10 +210,15 @@ export class CharacterAnimation {
    if(activity!=='waiting'||!this.react('waiting'))this.play(this.base());
   }
  }
- react(feedback:Feedback){
+ // Only seek while the stride hides the idle track. Short drags never seek.
+ enterIdleAt(seconds:number){
+  if(this.amount<.985||this.activity!=='idle'||this.current!==this.idleAction||this.feedback)return;
+  this.idleAction.time=seconds%this.idleAction.getClip().duration;
+ }
+ react(feedback:Feedback,seconds=.4){
   const next=this.actions.get(this.mapping.feedback?.[feedback]??'');
   if(!next||this.reduced||this.activity==='dreaming')return false;
-  this.play(next,feedback);return true;
+  this.play(next,feedback,true,seconds);return true;
  }
  rest(reduced=this.reduced){
   if(reduced)this.amount=0;
@@ -232,7 +237,7 @@ export class CharacterAnimation {
   if(this.timers.size)this.schedule(seconds,busy);
   if(this.blend){
    this.fadeElapsed+=seconds;
-   const t=Math.min(1,this.fadeElapsed/.4),weight=t*t*t*(t*(t*6-15)+10);
+   const t=Math.min(1,this.fadeElapsed/this.fadeSeconds),weight=t*t*t*(t*(t*6-15)+10);
    for(const [action,from]of this.blend)action.setEffectiveWeight(from+(Number(action===this.current)-from)*weight);
    if(t===1){for(const action of this.allActions)if(action!==this.current)action.stop();this.blend=undefined;}
   }

@@ -10,7 +10,14 @@
       "variants": [
         {
           "id": "sage-dress",
-          "wardrobe": {"label": "settings.caelisSage", "frame": [0, 1.445, 0.665]},
+          "wardrobe": {
+            "label": "settings.caelisSage",
+            "frame": [
+              0,
+              1.445,
+              0.665
+            ]
+          },
           "model": "frontend/public/models/caelis-garden-outfit-v4.glb",
           "capabilities": [
             "body-v1",
@@ -50,7 +57,14 @@
         },
         {
           "id": "star-witch",
-          "wardrobe": {"label": "settings.caelisStarWitch", "frame": [0.062, 1.585, 0.75]},
+          "wardrobe": {
+            "label": "settings.caelisStarWitch",
+            "frame": [
+              0.062,
+              1.585,
+              0.75
+            ]
+          },
           "model": "frontend/public/models/caelis-star-witch-v2.glb",
           "capabilities": [
             "body-v1",
@@ -90,7 +104,14 @@
         },
         {
           "id": "berry-winter",
-          "wardrobe": {"label": "settings.caelisBerryWinter", "frame": [0.036, 1.543, 0.657]},
+          "wardrobe": {
+            "label": "settings.caelisBerryWinter",
+            "frame": [
+              0.036,
+              1.543,
+              0.657
+            ]
+          },
           "model": "frontend/public/models/caelis-berry-winter-v2.glb",
           "capabilities": [
             "body-v1",
@@ -130,7 +151,14 @@
         },
         {
           "id": "sakura-tea",
-          "wardrobe": {"label": "settings.caelisSakuraTea", "frame": [0.009, 1.492, 0.644]},
+          "wardrobe": {
+            "label": "settings.caelisSakuraTea",
+            "frame": [
+              0.009,
+              1.492,
+              0.644
+            ]
+          },
           "model": "frontend/public/models/caelis-sakura-tea-v2.glb",
           "capabilities": [
             "body-v1",
@@ -254,6 +282,82 @@
           "avatar": "frontend/public/portraits/whale-girl-maid-v1/poster.png",
           "version": "1.39.0",
           "notice": "frontend/public/models/whale-girl-SOURCES.md"
+        }
+      ]
+    },
+    {
+      "id": "ne10",
+      "name": "Ne10",
+      "variants": [
+        {
+          "id": "prism",
+          "wardrobe": {
+            "label": "settings.nePrism",
+            "frame": [
+              0,
+              1.56,
+              0.26
+            ]
+          },
+          "model": "frontend/public/models/ne10-prism-v1.glb",
+          "capabilities": [
+            "basic-3d-v1"
+          ],
+          "presentation": {
+            "idle": [
+              "idle"
+            ],
+            "feedback": {
+              "greet": "greet",
+              "touch": "touch"
+            },
+            "run": {
+              "clip": "run",
+              "yaw": 1.045,
+              "strideHz": [
+                0.8,
+                2.5
+              ]
+            }
+          },
+          "avatar": "frontend/public/portraits/ne10-prism-v1/poster.png",
+          "version": "1.0.0",
+          "notice": "frontend/public/models/ne10-SOURCES.md"
+        },
+        {
+          "id": "sailor",
+          "wardrobe": {
+            "label": "settings.neSailor",
+            "frame": [
+              0,
+              1.56,
+              0.26
+            ]
+          },
+          "model": "frontend/public/models/ne10-sailor-v1.glb",
+          "capabilities": [
+            "basic-3d-v1"
+          ],
+          "presentation": {
+            "idle": [
+              "idle"
+            ],
+            "feedback": {
+              "greet": "greet",
+              "touch": "touch"
+            },
+            "run": {
+              "clip": "run",
+              "yaw": 1.045,
+              "strideHz": [
+                0.8,
+                2.5
+              ]
+            }
+          },
+          "avatar": "frontend/public/portraits/ne10-sailor-v1/poster.png",
+          "version": "1.0.0",
+          "notice": "frontend/public/models/ne10-SOURCES.md"
         }
       ]
     }
@@ -489,7 +593,57 @@
       "path": "frontend/public/portraits/whale-girl-maid-v1/set.png",
       "sha256": "d686bcc56c7d07fabca984ce86fb81f7937c758783396a65284e57783ec22525",
       "license": "CC-BY-NC-SA-4.0"
+    },
+    {
+      "path": "frontend/public/models/ne10-prism-v1.glb",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "ccb8fd1d6378e2bc07b4be9e070403b069cd75287ec39a5101a9a9b33219ccd7"
+    },
+    {
+      "path": "frontend/public/models/ne10-SOURCES.md",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "bcf5fcb3be3251d330595c4197139665d7e7301adc43b76ae39d09445fca28d8"
+    },
+    {
+      "path": "frontend/public/portraits/ne10-prism-v1/poster.png",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "6054b6ba70a0948f41923bac13e4f6f9fd53590f01aa35f5250fe11b9e581f6c"
+    },
+    {
+      "path": "frontend/public/portraits/ne10-prism-v1/set.png",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "e8d412cfe62abf945c95124efb843501cfae57e29682ba8dd96a11efc0376892"
+    },
+    {
+      "path": "frontend/public/portraits/ne10-prism-v1/clothing.png",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "da01171e34519ff78b0924faa955402f85bd765a72a3e32a33204fd689c36b39"
+    },
+    {
+      "path": "frontend/public/portraits/ne10-prism-v1/headwear.png",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "6c1ed3132a7a6ba753474bd6078097c8be8eb3c4a8e82a94763f69f4f5f8d647"
+    },
+    {
+      "path": "frontend/public/models/ne10-sailor-v1.glb",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "4861065bdfc7afa4122bd3115493a3f90fd5531c1a977587ba5e4f752ef50547"
+    },
+    {
+      "path": "frontend/public/portraits/ne10-sailor-v1/poster.png",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "aa01720b9883600c37ba0fea259f34a63a94374c0ab322fc9325599443919137"
+    },
+    {
+      "path": "frontend/public/portraits/ne10-sailor-v1/set.png",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "28c4d6ec086fce64f439daf5784e8cf52a8f92234eeb045099a45372f6d02475"
+    },
+    {
+      "path": "frontend/public/portraits/ne10-sailor-v1/clothing.png",
+      "license": "LicenseRef-MITNC-1.0",
+      "sha256": "aaa60302b9a247854bba30f55712ef5d80aab8070a91c96ffaf9a455c2c28972"
     }
   ],
-  "version": "0.9.0"
+  "version": "0.10.0"
 }

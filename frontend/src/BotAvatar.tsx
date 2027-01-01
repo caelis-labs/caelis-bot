@@ -1,5 +1,4 @@
 import { memo, useEffect, useId, useMemo, useRef } from 'react';
-import { desktop } from './desktop';
 import { useAppearance } from './appearance';
 import { animateAvatar } from './avatar-motion';
 import { builtinPortrait, portraitFor, PortraitAvatar } from './PortraitAvatar';
@@ -10,7 +9,11 @@ const artwork=Object.values(import.meta.glob<string>('../assets/caelis-avatar-v1
 const avatarURL=Object.values(import.meta.glob<string>('../assets/caelis-avatar-v1.svg',{eager:true,query:'?url&no-inline',import:'default'}))[0]??'/icons/caelis-avatar.png';
 export function BotAvatar({animate=false,clip='companion'}:{animate?:boolean;clip?:PortraitClip}) {
  const appearance=useAppearance();
- if(appearance.avatar)return <img key={appearance.avatar} className="bot-avatar" src={appearance.avatar} alt="Caelis Bot" width="32" height="32" draggable={false} onError={e=>{if(e.currentTarget.dataset.fallback)return;e.currentTarget.dataset.fallback='true';e.currentTarget.src=avatarURL;void desktop('FallbackAppearance',appearance.revision).catch(()=>{});}}/>;
+ if(appearance.avatar)return <img key={appearance.avatar} className="bot-avatar" src={appearance.avatar} alt="Caelis Bot" width="32" height="32" draggable={false} onError={e=>{
+  if(e.currentTarget.dataset.fallback)return;
+  e.currentTarget.dataset.fallback='true';
+  e.currentTarget.src=avatarURL;
+ }}/>;
  const portrait=appearance.selection.avatar==='builtin:avatar'?builtinPortrait:appearance.selection.avatar==='follow'?portraitFor(appearance.key,appearance):undefined;
  if(portrait)return <PortraitAvatar portrait={portrait} clip={clip} animate={animate}/>;
  return animate&&artwork?<MovingAvatar/>:<img className="bot-avatar" src={avatarURL} alt="Caelis Bot" width="32" height="32" draggable={false} onError={e=>{if(!e.currentTarget.src.endsWith('/caelis-avatar.png'))e.currentTarget.src='/icons/caelis-avatar.png';}}/>;

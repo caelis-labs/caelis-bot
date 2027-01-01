@@ -3,6 +3,7 @@ enum { BotSystemDidWake = 25 };
 typedef struct { double x,y,width,height; } BotRect;
 void *bot_create(void *pet, void *bubble, void *history, void *prop, uintptr_t handle, unsigned char *icon, int iconLength);
 void bot_bubble(void *host, int visible);
+void bot_responsive_input(void *host, int enabled);
 void bot_tasks(void *host, char *json);
 int bot_screens(BotRect *rects, int capacity);
 void bot_apply(void *host, double x, double y, double scale, int visible);

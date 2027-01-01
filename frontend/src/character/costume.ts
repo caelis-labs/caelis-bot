@@ -27,12 +27,21 @@ export function fitSageSleeves(root:Object3D){
  });
 }
 
-// Bundled Caelis GLBs share one verified body. A costume owns only
-// these two top-level layers, with no expression or camera morphs.
-function wardrobe(root:Object3D){
- const hair=root.getObjectByName('Caelis_hair');
- if(!(hair instanceof SkinnedMesh))throw new Error('Missing costume rig');
- const {skeleton}=hair;
+export function actorSkeleton(root:Object3D){
+ // A Ne10 change only loads the garments. Their bind skeleton stands in
+ // for the live bones until the whole set has passed validation.
+ const mesh=root.getObjectByName('Caelis_hair')??root.getObjectByName('Ne10_hair')
+  ??root.getObjectByName('Caelis_clothing')?.getObjectByProperty('isSkinnedMesh',true);
+ if(!(mesh instanceof SkinnedMesh))throw new Error('Missing costume rig');
+ return mesh.skeleton;
+}
+
+// The imported rig can sit inside a centering pivot. Keep both replaceable
+// layers on the original scene so the pivot and mixer survive a change.
+function wardrobe(actor:Object3D){
+ const skeleton=actorSkeleton(actor);
+ const root=actor.getObjectByName('Caelis_clothing')?.parent;
+ if(!root)throw new Error('Missing actor scene');
  const layers=['Caelis_clothing','Caelis_accessories'].map(name=>{
   const layer=root.getObjectByName(name);
   const rigid=name==='Caelis_accessories'&&layer?.parent===skeleton.getBoneByName('head');
@@ -63,8 +72,8 @@ export function exchangeCostume(live:Object3D,spare:Object3D){
    for(const mesh of meshes)mesh.bind(to.skeleton,mesh.bindMatrix);
   }
  }
- const old=live.userData;
- live.userData=spare.userData;spare.userData=old;
+ const old=a.root.userData;
+ a.root.userData=b.root.userData;b.root.userData=old;
 }
 
 export function checkBindPose(a:Skeleton,b:Skeleton){

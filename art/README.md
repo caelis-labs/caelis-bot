@@ -1,6 +1,6 @@
 # Character studio
 
-Caelis in the sage dress is the default. Choose a costume or Whale Girl in **Settings → Appearance → Character and outfit**.
+Caelis in the sage dress is the default. Choose a costume, Ne10 or Whale Girl in **Settings → Appearance → Character and outfit**.
 The [built-in manifest](../resources/character-pack.json) pins their finished assets.
 Application builds use these files directly. Blender 5.2.1 is used for authoring.
 
@@ -16,11 +16,16 @@ their original terms; see [ASSET-LICENSE.md](../ASSET-LICENSE.md).
 | Caelis, Star Witch | [Editable scene](caelis/star-witch/star-witch.blend), [design and finished renders](caelis/star-witch/README.md), [generator](caelis/star-witch/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
 | Caelis, Berry Winter | [Editable scene](caelis/berry-winter/berry-winter.blend), [design and finished renders](caelis/berry-winter/README.md), [generator](caelis/berry-winter/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
 | Caelis, Sakura Tea | [Editable scene](caelis/sakura-tea/sakura-tea.blend), [design and finished renders](caelis/sakura-tea/README.md), [generator](caelis/sakura-tea/make-outfit.py), [source notice](../frontend/public/models/caelis-SOURCES.md). |
+| Ne10, Prism and Sailor | [Shared rig, performance and editable parts](ne10/ne10.blend), [authoring and export](ne10/README.md), [source notice](../frontend/public/models/ne10-SOURCES.md). |
 | Whale Girl, maid outfit (1.39.0) | [Shipped model](whale-girl/whale-girl.blend), [generator](whale-girl/model.py), [body clay](whale-girl/studies/body-clay-v1.blend), [reusable 1.18 face](whale-girl/reference/face-baseline-1.18.blend), [preview](whale-girl/preview.png), [attribution and license](whale-girl/LICENSE.md). |
 | Reusable skeletons | [Caelis 61-bone FK](rigs/caelis-humanoid-fk.blend), [22-bone rest](rigs/humanoid-rest.blend), [25- and 198-bone rest hierarchies](rigs/q-rest.blend). These libraries contain armatures only. The Q hierarchies reflect Blender Rigify Basic Human proportions. An earlier study used Julien Kaspar’s CC0 Body Female – Stylized mesh from Blender Human Base Meshes 1.4.1. |
 | Paper plane and branding | [Paper plane source](props/paper-plane.blend), [transparent avatar](brand/avatar-transparent.png) and [icon master](brand/app-icon-1024.png). Run `bash art/tools/prepare-brand-icons.sh` on macOS for the icon set. |
 
 ## Re-export
+
+For Ne10, follow the [collection and export guide](ne10/README.md).
+
+### Caelis
 
 Run from the repository root with Blender 5.2.1. The four editable outfit
 files contain garment and accessory geometry, weights, binding metadata and

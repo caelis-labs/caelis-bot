@@ -18,6 +18,22 @@ func (s *Service) Appearance() (contentpack.Appearance, error) {
 	state, e := s.ContentState()
 	return state.Appearance, e
 }
+
+// Keep the previous input policy while a new pet is loading. Only the
+// registry can select a model. Late acknowledgements do not change it.
+func (s *Service) petPresented(revision uint64) {
+	s.mu.Lock()
+	d, ok := s.native.(interface{ petInput(contentpack.Appearance) })
+	ready := ok && s.started && !s.stopped && s.content != nil
+	s.mu.Unlock()
+	if !ready {
+		return
+	}
+	if value, err := s.Appearance(); err == nil && value.Revision == revision {
+		d.petInput(value)
+	}
+}
+
 func (s *Service) publishContent(state contentpack.State, err error) (contentpack.State, error) {
 	if s.content != nil {
 		state = s.content.BotState()

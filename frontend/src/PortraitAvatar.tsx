@@ -25,7 +25,7 @@ for(const [key,{body,head}] of wardrobe){
 // The portrait worker receives the resolved URLs, never a path built from an item ID.
 export function portraitFor(key:string,appearance?:Appearance){
  const known=portraits.get(key);
- if(known||!appearance?.clothing?.id||!appearance.headwear?.id)return known;
+ if(known||!appearance?.clothing?.id||!appearance.headwear?.id||appearance.clothing.base==='ne10-v1')return known;
  const base=portraits.get(defaultCharacterKey)!;
  const {clothing,headwear}=appearance;
  const recipe=JSON.stringify({key,clothing,headwear});

@@ -2,7 +2,7 @@ import {formatMessage} from './i18n/core';
 import {Recovery} from './SurfaceBoundary';
 import {recoverRead} from './read-recovery';
 import { lazy, Suspense, useEffectEvent, useEffect, useRef, useState } from 'react';
-import { wardrobe, lookKey, outfits, characterSource, sets } from './character/assets';
+import { wardrobe, outfitKey, headwearKey, outfits, characterSource, sets } from './character/assets';
 import { desktop } from './desktop';
 import { notifyWebAppearance, acceptAppearance, useAppearance, type ContentState, type Appearance } from './appearance';
 import { SettingGroup, SettingRow } from './SettingsUI';
@@ -95,7 +95,8 @@ function Wardrobe({appearance,catalog,busy,onEdit,save}:{appearance:Appearance;c
  const slot=look?category:'set';
  const clothing=catalog.characters.find(c=>c.id===look?.body);
  const headwear=catalog.characters.find(c=>c.id===look?.head);
- const selected=slot==='set'?draft:slot==='clothing'?look?.body:look?.head;
+ const compatible=(id:string,base?:string)=>(sets[id]?.clothing.base??base)===(sets[look?.body??'']?.clothing.base??clothing?.base);
+ const selected=slot==='set'?draft:slot==='clothing'?look?.body:look&&headwearKey(look.head);
  const model=look?'':catalog.characters.find(c=>c.id===draft)?.model??(draft===appearance.key?appearance.model:'');
  const row=useRef<HTMLDivElement>(null);
  useEffect(()=>{
@@ -103,9 +104,10 @@ function Wardrobe({appearance,catalog,busy,onEdit,save}:{appearance:Appearance;c
   if(items&&item)items.scrollLeft=item.offsetLeft-(items.clientWidth-item.offsetWidth)/2;
  },[slot,selected]);
  const choose=(id:string)=>{
-  setDraft(!look||slot==='set'?id:slot==='clothing'?lookKey(id,look.head):lookKey(look.body,id));
+  setDraft(!look||slot==='set'?id:slot==='clothing'?outfitKey(id,look.head):outfitKey(look.body,id));
  };
  const outfitName=(id:string,name:string)=>{
+  if(slot==='headwear'&&id==='builtin:ne10/prism')return t('settings.neStar');
   const label=sets[id]?.label;
   if(label)return formatMessage(locale,label);
   return id==='builtin:whale-girl/maid'?t('settings.whaleGirl'):name;
@@ -120,7 +122,11 @@ function Wardrobe({appearance,catalog,busy,onEdit,save}:{appearance:Appearance;c
    </button>)}
   </div>
   <div ref={row} className="wardrobe-items" key={slot}>
-   {catalog.characters.filter(c=>slot==='set'?(!c.slot||c.slot==='set'):outfits.includes(c.id)||c.slot===slot).map(c=>{
+   {catalog.characters.filter(c=>{
+    if(slot==='set')return !c.slot||c.slot==='set';
+    if(slot==='headwear'&&headwearKey(c.id)!==c.id)return false;
+    return compatible(c.id,c.base)&&(outfits.includes(c.id)||c.slot===slot);
+   }).map(c=>{
     const title=outfitName(c.id,c.name)+(c.pack?' — '+c.group:'');
     const poster=characterSource(c.id,'').poster;
     const src=c.poster??poster?.replace('poster.png',slot+'.png');

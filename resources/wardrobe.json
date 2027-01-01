@@ -11,7 +11,7 @@
       "clothing": {
         "schema": 1,
         "id": "caelis.sage-dress-clothing",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "name": "caelis.sage-dress-clothing",
         "license": "LicenseRef-MITNC-1.0",
         "author": "Caelis Bot contributors",
@@ -24,7 +24,7 @@
       "headwear": {
         "schema": 1,
         "id": "caelis.sage-dress-headwear",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "name": "caelis.sage-dress-headwear",
         "license": "LicenseRef-MITNC-1.0",
         "author": "Caelis Bot contributors",
@@ -45,7 +45,7 @@
       "clothing": {
         "schema": 1,
         "id": "caelis.star-witch-clothing",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "name": "caelis.star-witch-clothing",
         "license": "LicenseRef-MITNC-1.0",
         "author": "Caelis Bot contributors",
@@ -58,7 +58,7 @@
       "headwear": {
         "schema": 1,
         "id": "caelis.star-witch-headwear",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "name": "caelis.star-witch-headwear",
         "license": "LicenseRef-MITNC-1.0",
         "author": "Caelis Bot contributors",
@@ -79,7 +79,7 @@
       "clothing": {
         "schema": 1,
         "id": "caelis.berry-winter-clothing",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "name": "caelis.berry-winter-clothing",
         "license": "LicenseRef-MITNC-1.0",
         "author": "Caelis Bot contributors",
@@ -92,7 +92,7 @@
       "headwear": {
         "schema": 1,
         "id": "caelis.berry-winter-headwear",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "name": "caelis.berry-winter-headwear",
         "license": "LicenseRef-MITNC-1.0",
         "author": "Caelis Bot contributors",
@@ -113,7 +113,7 @@
       "clothing": {
         "schema": 1,
         "id": "caelis.sakura-tea-clothing",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "name": "caelis.sakura-tea-clothing",
         "license": "LicenseRef-MITNC-1.0",
         "author": "Caelis Bot contributors",
@@ -126,7 +126,7 @@
       "headwear": {
         "schema": 1,
         "id": "caelis.sakura-tea-headwear",
-        "version": "0.9.0",
+        "version": "0.10.0",
         "name": "caelis.sakura-tea-headwear",
         "license": "LicenseRef-MITNC-1.0",
         "author": "Caelis Bot contributors",
@@ -136,13 +136,107 @@
         "anchor": "root",
         "model": "/models/sakura-tea-headwear.glb"
       }
+    },
+    "builtin:ne10/prism": {
+      "label": "settings.nePrism",
+      "frame": [
+        0,
+        1.56,
+        0.26
+      ],
+      "clothing": {
+        "schema": 1,
+        "id": "ne10.prism-clothing",
+        "version": "0.10.0",
+        "name": "ne10.prism-clothing",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "clothing",
+        "base": "ne10-v1",
+        "anchor": "root",
+        "model": "/models/ne10-prism-clothing.glb"
+      },
+      "headwear": {
+        "schema": 1,
+        "id": "ne10.prism-headwear",
+        "version": "0.10.0",
+        "name": "ne10.prism-headwear",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "headwear",
+        "base": "ne10-v1",
+        "anchor": "root",
+        "model": "/models/ne10-prism-headwear.glb"
+      },
+      "accessories": {
+        "schema": 1,
+        "id": "ne10.prism-accessories",
+        "version": "0.10.0",
+        "name": "ne10.prism-accessories",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "clothing",
+        "base": "ne10-v1",
+        "anchor": "root",
+        "model": "/models/ne10-prism-accessories.glb"
+      }
+    },
+    "builtin:ne10/sailor": {
+      "label": "settings.neSailor",
+      "frame": [
+        0,
+        1.56,
+        0.26
+      ],
+      "clothing": {
+        "schema": 1,
+        "id": "ne10.sailor-clothing",
+        "version": "0.10.0",
+        "name": "ne10.sailor-clothing",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "clothing",
+        "base": "ne10-v1",
+        "anchor": "root",
+        "model": "/models/ne10-sailor-clothing.glb"
+      },
+      "headwear": {
+        "schema": 1,
+        "id": "ne10.prism-headwear",
+        "version": "0.10.0",
+        "name": "ne10.prism-headwear",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "headwear",
+        "base": "ne10-v1",
+        "anchor": "root",
+        "model": "/models/ne10-prism-headwear.glb"
+      },
+      "accessories": {
+        "schema": 1,
+        "id": "ne10.sailor-accessories",
+        "version": "0.10.0",
+        "name": "ne10.sailor-accessories",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "skinned",
+        "slot": "clothing",
+        "base": "ne10-v1",
+        "anchor": "root",
+        "model": "/models/ne10-sailor-accessories.glb"
+      }
     }
   },
   "rig": "8f0b35717beb98460c62721dfbbbf5ac7950671f71713bb1845bca0d2033cb52",
   "base": {
     "schema": 1,
     "id": "caelis.base",
-    "version": "0.9.0",
+    "version": "0.10.0",
     "name": "caelis.base",
     "license": "LicenseRef-MITNC-1.0",
     "author": "Caelis Bot contributors",
@@ -151,5 +245,23 @@
     "base": "caelis-v1",
     "anchor": "root",
     "model": "/models/caelis-v1.glb"
+  },
+  "actors": {
+    "ne10-v1": {
+      "rig": "56485db8211fead3697aac8814ea975af804c15fd12c1691ba8ef197d348fa57",
+      "base": {
+        "schema": 1,
+        "id": "ne10.base",
+        "version": "0.10.0",
+        "name": "ne10.base",
+        "license": "LicenseRef-MITNC-1.0",
+        "author": "Caelis Bot contributors",
+        "type": "base",
+        "slot": "base",
+        "base": "ne10-v1",
+        "anchor": "root",
+        "model": "/models/ne10-v1.glb"
+      }
+    }
   }
 }

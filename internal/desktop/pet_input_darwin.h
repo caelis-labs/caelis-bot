@@ -7,6 +7,8 @@
 @property(nonatomic, copy) void (^beginDrag)(NSEvent *down);
 @property(nonatomic, copy) void (^pointerChanged)(void);
 @property(nonatomic, copy) NSMenu *(^contextMenu)(void);
+// The capture lease between clicks protects hit testing only.
+@property(nonatomic, readonly) BOOL primaryButtonHeld;
 - (void)cancelInteraction;
 - (BOOL)capturesPointer:(NSPoint)screenPoint atTime:(NSTimeInterval)time;
 @end

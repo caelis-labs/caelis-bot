@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {buildWardrobe} from './split-wardrobe.mjs';
 import {execFileSync} from 'node:child_process';
 import assert from 'node:assert/strict';
 import {mkdtempSync,mkdirSync,copyFileSync,writeFileSync,rmSync,readFileSync,readdirSync,statSync} from 'node:fs';
@@ -192,12 +193,19 @@ test('built-in distribution charges actual emitted parts and preserves full-file
   copyFileSync(p,join(root,p));
  }
  const save=()=>writeFileSync(join(root,manifestPath),JSON.stringify(m));
- const original=await distribution(root,{output});
+ const shipped=join(root,'shipped');
+ const original=await distribution(root,{output:shipped});
  // Independently inventory emitted files and the native/inline branding inputs.
- const paths=readdirSync(output,{recursive:true}).map(p=>join(output,p)).filter(p=>statSync(p).isFile());
+ const paths=readdirSync(shipped,{recursive:true}).map(p=>join(shipped,p)).filter(p=>statSync(p).isFile());
  for(const f of m.files)if(!f.path.startsWith('frontend/public/'))paths.push(join(root,f.path));
  assert.deepEqual(original,{count:paths.length,total:paths.reduce((n,p)=>n+statSync(p).size,0)});
  assert.deepEqual(await distribution('.',{output:'frontend/dist',reuse:true}),original);
+ // Keep all real actors and garments in the synthetic budget fixture.
+ // Leave room for the extra pair and boundary probes by omitting mix tiles.
+ const tiles=m.files.filter(f=>f.path.includes('/with-'));
+ m.files=m.files.filter(f=>!tiles.includes(f));
+ const count=original.count-tiles.length;
+ const total=original.total-tiles.reduce((n,f)=>n+statSync(join(root,f.path)).size,0);
  const c=m.characters.find(c=>c.id==='caelis'),v=c.variants[0];
  const extra='frontend/public/models/caelis-extra.glb';
  copyFileSync(v.model,join(root,extra));
@@ -211,7 +219,7 @@ test('built-in distribution charges actual emitted parts and preserves full-file
  await verifyPack(root);
  const actual=await distribution(root,{output});
  const delta=join(output,'models/extra-clothing.glb');
- assert.deepEqual(actual,{count:original.count+2+Number(padding>0),total:original.total+padding+statSync(delta).size+statSync(delta.replace('clothing','headwear')).size});
+ assert.deepEqual(actual,{count:count+2+Number(padding>0),total:total+padding+statSync(delta).size+statSync(delta.replace('clothing','headwear')).size});
  assert.deepEqual(await distribution(root,{output,reuse:true}),actual);
  const stale=join(output,'models/caelis-extra.glb');
  copyFileSync(v.model,stale);
@@ -240,7 +248,8 @@ test('built-in distribution charges actual emitted parts and preserves full-file
  addNotice(1);
  await assert.rejects(distribution(root),/distribution byte budget/);
  m.files.splice(beforePadding);
- while(m.files.length<64-1-c.variants.length)addNotice(1);
+ // Charge each additional actor's base and each accessory part, too.
+ for(let n=actual.count;n<64;n++)addNotice(1);
  assert.equal((await distribution(root)).count,64);
  addNotice(1);
  await assert.rejects(distribution(root),/distribution file count/);
@@ -249,6 +258,40 @@ test('built-in distribution charges actual emitted parts and preserves full-file
  await assert.rejects(distribution(root),/asset size/);
  writeFileSync(join(root,extra),'bad');
  await assert.rejects(distribution(root),/hash mismatch/);
+});
+
+test('Ne10 variants share one actor with or without a clothing accessory',()=>{
+ const pack=readManifest(),c=pack.characters.find(c=>c.id==='ne10');
+ const first=c.variants.find(v=>v.id==='prism'),second={...first,id:'plain',model:'plain.glb'};
+ const original=readFileSync(first.model),end=20+original.readUInt32LE(12);
+ const doc=JSON.parse(original.toString('utf8',20,end));
+ // Keep the binary payload. The splitter must drop all unused views.
+ const removed=doc.nodes.findIndex(n=>n.name==='Ne10_accessories');
+ assert.equal(removed,doc.nodes.length-1);
+ doc.nodes.pop();
+ const scene=doc.scenes[doc.scene??0];
+ scene.nodes=scene.nodes.filter(n=>n!==removed);
+ function assemble(shared=true){
+  const json=Buffer.from(JSON.stringify(doc));
+  const data=Buffer.concat([original.subarray(0,20),json,Buffer.alloc((-json.length)&3,32),original.subarray(end)]);
+  data.writeUInt32LE(data.length,8);
+  data.writeUInt32LE((json.length+3)&~3,12);
+  const result=new Set();
+  const inputs=new Map([[first.model,original],[second.model,data]]);
+  const catalog=buildWardrobe(inputs,path=>{
+   assert.ok(!result.has(path),'duplicate output '+path);
+   result.add(path);
+  },{...pack,characters:[{...c,variants:[first,second]}]});
+  assert.equal(result.size,shared?5:6);
+  assert.equal(catalog.sets['builtin:ne10/prism'].headwear.model===catalog.sets['builtin:ne10/plain'].headwear.model,shared);
+  assert.ok(catalog.sets['builtin:ne10/prism'].accessories);
+  assert.equal(catalog.sets['builtin:ne10/plain'].accessories,undefined);
+ }
+ assemble();
+ doc.meshes[doc.nodes.find(n=>n.name==='Ne10_headwear').mesh].name='Another clip';
+ assemble(false);
+ doc.meshes[doc.nodes.find(n=>n.name==='Ne10_hair').mesh].name='Different hair';
+ assert.throws(assemble,/Inconsistent shared actor/);
 });
 
 test('v8 ships checked model posters without sheets',()=>{

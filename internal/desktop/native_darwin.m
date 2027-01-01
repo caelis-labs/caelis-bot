@@ -72,6 +72,8 @@ static NSWindowCollectionBehavior bot_space_behavior(BOOL pet) {
 @property id localMonitor;
 @property NSMutableArray *observers;
 @property BOOL dragging;
+@property BOOL fastPetInput;
+@property double previousPetMove;
 @property(readonly) BOOL pressing;
 @property BotPetInputView *inputView;
 @property NSTimer *dragCompletion;
@@ -131,6 +133,7 @@ static NSWindowCollectionBehavior bot_space_behavior(BOOL pet) {
     return self;
 }
 - (BOOL)pressing {
+    if (self.fastPetInput) return self.inputView.primaryButtonHeld;
     return [self.inputView capturesPointer:NSEvent.mouseLocation atTime:NSProcessInfo.processInfo.systemUptime];
 }
 - (void)showPetWithoutActivation {
@@ -604,7 +607,16 @@ void *bot_create(void *pet, void *bubble, void *history, void *prop, uintptr_t h
     view.singleClick = ^{ [weak singleClick]; };
     view.doubleClick = ^{ [weak doubleClick]; };
     view.beginDrag = ^(NSEvent *event){ [weak beginDrag:event]; };
-    view.pointerChanged = ^{ [weak updateHit]; };
+    view.pointerChanged = ^{
+        [weak updateHit];
+        if (!weak.fastPetInput || [weak.lastContext[@"interaction"][@"pressing"] boolValue] == weak.pressing) return;
+        if (weak.pressing) [weak publishContext];
+        // A newly recognised pan clears the click first. Let beginDrag
+        // publish the complete transition without an intervening tap.
+        else dispatch_async(dispatch_get_main_queue(), ^{
+            if (weak.fastPetInput && !weak.pressing) [weak publishContext];
+        });
+    };
     view.contextMenu = ^NSMenu *{ return [weak petMenu]; };
     [surface addSubview:view positioned:NSWindowAbove relativeTo:content];
     view.accessibilityElement = YES;
@@ -625,6 +637,13 @@ void *bot_create(void *pet, void *bubble, void *history, void *prop, uintptr_t h
     host.observers = [NSMutableArray new];
     id moved = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidMoveNotification object:host.pet queue:nil usingBlock:^(NSNotification *note) {
         if (weak.dragging && !(NSEvent.pressedMouseButtons & 1)) [weak finishDrag];
+        else if (weak.dragging && weak.fastPetInput) {
+            double t = NSProcessInfo.processInfo.systemUptime;
+            if (t - weak.previousPetMove >= 1.0/60) {
+                weak.previousPetMove = t;
+                [weak publishContext];
+            }
+        }
     }];
     [host.observers addObject:moved];
     id display = [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidChangeScreenParametersNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
@@ -682,6 +701,13 @@ int bot_screens(BotRect *rects, int capacity) {
     int count = MIN((int)screens.count,capacity);
     for (int i=0;i<count;i++) { NSRect r = screens[i].visibleFrame; rects[i]=(BotRect){r.origin.x,r.origin.y,r.size.width,r.size.height}; }
     return count;
+}
+void bot_responsive_input(void *pointer, int enabled) {
+    BotHost *host = (__bridge BotHost *)pointer;
+    if (host.fastPetInput == (enabled != 0)) return;
+    host.fastPetInput = enabled != 0;
+    host.previousPetMove = 0;
+    [host publishContext];
 }
 void bot_apply(void *pointer, double x, double y, double scale, int visible) {
     BotHost *host = (__bridge BotHost *)pointer;
