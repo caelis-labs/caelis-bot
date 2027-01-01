@@ -320,6 +320,8 @@
   "extras": "附加功能",
   "extrasIntro": "在这台电脑上截图和贴图。聊天附件与桌面任务分别控制。",
   "extrasCaptureTitle": "截屏工具",
+  "predictions": "显示预测消息",
+  "predictionsHint": "根据对话内容预测你的下一条消息。按 Tab 键即可接受。",
   "extrasCaptureToggle": "截屏",
   "extrasCaptureDescription": "截屏提问，或将图片贴在桌面上。",
   "extrasCaptureIncludeBot": "包含 Bot 自身",

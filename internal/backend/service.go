@@ -27,6 +27,10 @@ import (
 // Service is the Wails boundary. Engine owns execution; desktop owns surfaces and
 // selection. Neither panel visibility nor renderer lifetime closes this service.
 type Service struct {
+	prediction         prediction // guarded by engineMu
+	predictionFile     string
+	predictionsEnabled bool
+
 	legacyRemoteCommand         func(api.Item) bool
 	processEpoch                string // Protected with engine by engineMu; revisions belong to this binding.
 	workerInteractionMu         sync.RWMutex
@@ -138,6 +142,10 @@ func (s *Service) currentEngine() api.Engine {
 
 func (s *Service) setEngine(engine api.Engine) {
 	s.engineMu.Lock()
+	s.prediction.stop()
+	if old, ok := s.engine.(predictionSource); ok {
+		old.RetirePrediction()
+	}
 	s.engine = engine
 	s.processEpoch = rand.Text()
 	s.engineMu.Unlock()
@@ -354,6 +362,9 @@ func (s *Service) snapshot(recent, chatView bool) api.Snapshot {
 }
 func (s *Service) decorate(v api.Snapshot, epoch string) api.Snapshot {
 	v.ProcessEpoch = epoch
+	if !s.PredictionsEnabled() {
+		v.PredictionKey = ""
+	}
 	if owner, ok := s.workerInteractionOwner().(interface {
 		RetainedApprovalState() ([]api.Approval, uint64)
 	}); ok {
@@ -1019,6 +1030,7 @@ func (s *Service) submitChat(ctx context.Context, input api.Submission, fromComp
 			projected.AttachmentOffsets = append(slices.Clone(projected.AttachmentOffsets), len(projected.Text))
 		}
 	}
+	projected.Foreground = fromComposer && input.Foreground && source == "" && s.PredictionsEnabled()
 	receipt, err := submit(ctx, projected, nativeFiles)
 	if source != "" && receipt.ID == "" && !errors.Is(err, api.ErrRecoveryPending) {
 		receipt = api.Receipt{ID: input.ID, Outcome: "unknown"}

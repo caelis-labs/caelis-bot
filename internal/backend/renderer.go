@@ -20,6 +20,10 @@ type rendererMethods interface {
 	Snapshot() api.Snapshot
 	ChatSnapshot(revision uint64, botStatus string, processEpoch string) api.ChatUpdate
 	ComposerSnapshot() api.Snapshot
+	ComposerPrediction(ctx context.Context, epoch, id string, live bool) string
+	CancelComposerPrediction(id string)
+	PredictionsEnabled() bool
+	SetPredictionsEnabled(enabled bool) error
 	LoadEarlier(ctx context.Context) error
 	Draft() api.Draft
 	SaveDraft(d api.Draft) (api.Draft, error)

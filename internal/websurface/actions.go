@@ -101,8 +101,14 @@ func (s *Server) register(a action) {
 		}
 		if a.Composer {
 			s.composerMu.Lock()
-			defer s.composerMu.Unlock()
-			if !s.ownsComposer(r) {
+			owned := s.ownsComposer(r)
+			// Never hold the writer lease lock across a model request.
+			if a.Path == "/api/v1/conversation/prediction" {
+				s.composerMu.Unlock()
+			} else {
+				defer s.composerMu.Unlock()
+			}
+			if !owned {
 				fail(w, 409, "composer_owned_elsewhere")
 				return
 			}

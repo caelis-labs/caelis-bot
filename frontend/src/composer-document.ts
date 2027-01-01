@@ -12,7 +12,13 @@ export function readComposer(root:Node):ComposerDocument {
   if(id){if(!referenceIds.includes(id)){referenceIds.push(id);referencePositions.push({id,offset:text.length});}return;}
   // A final BR in an inline run is the browser's empty-line placeholder;
   // the following block boundary (if any) supplies the line break.
-  if(el.tagName==='BR'){if(node.nextSibling&&!isBlock(node.nextSibling))text+='\n';return;}
+  if(el.tagName==='BR'){
+   // Deleting a selection can leave empty text nodes after the placeholder.
+   let next=node.nextSibling;
+   while(next?.nodeType===Node.TEXT_NODE&&!next.textContent)next=next.nextSibling;
+   if(next&&!isBlock(next))text+='\n';
+   return;
+  }
   const block=isBlock(node)&&node!==root;
   // Empty blocks are logical lines too. A preceding newline cannot stand in
   // for this boundary (e.g. alpha<div><br></div><div>beta</div>).

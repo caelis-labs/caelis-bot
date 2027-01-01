@@ -169,6 +169,7 @@ export function sameComposerSnapshot(a:Snapshot|null,b:Snapshot|null):boolean {
  return a.connection===b.connection&&a.connectionIssue===b.connectionIssue&&a.phase===b.phase&&a.maintenance===b.maintenance&&
   a.canSend===b.canSend&&a.canSteer===b.canSteer&&a.canInterrupt===b.canInterrupt&&
   a.processEpoch===b.processEpoch&&a.currentTurn===b.currentTurn&&
+  a.predictionKey===b.predictionKey&&a.scheduled===b.scheduled&&
   sameReceipt(a.lastReceipt,b.lastReceipt)&&sameReceipt(a.quotedReceipt??undefined,b.quotedReceipt??undefined)&&
   JSON.stringify(sendingSteers(a))===JSON.stringify(sendingSteers(b))&&JSON.stringify(a.references)===JSON.stringify(b.references);
 }

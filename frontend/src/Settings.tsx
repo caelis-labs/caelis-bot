@@ -1,3 +1,4 @@
+import {PredictionSetting} from './PredictionSetting';
 import {AppearanceSettings,ContentPacks} from './AppearanceSettings';
 import {isWebSurface} from './transport';
 import { surfaceReady, surfaceMounted } from './surface-ready';
@@ -91,7 +92,7 @@ export function Settings({onNavigate,onCloseSettings}:{onNavigate?:(section:Sect
    <div className="settings-page" data-section="chatConnections" hidden={section!=='chatConnections'}><Suspense fallback={section==='chatConnections'?loading:null}>{section==='chatConnections'&&<MessagingSettings active={visible} focusVersion={focusVersion} openTelegram={()=>navigate('telegram')} openWeixin={()=>navigate('weixin')}/>}</Suspense></div>
    <div className="settings-page" data-section="telegram" hidden={section!=='telegram'}><Suspense fallback={section==='telegram'?loading:null}>{(telegramVisited||section==='telegram')&&<TelegramSettings active={visible&&section==='telegram'}/>}</Suspense></div>
    <div className="settings-page" data-section="weixin" hidden={section!=='weixin'}><Suspense fallback={section==='weixin'?loading:null}>{(weixinVisited||section==='weixin')&&<WeixinSettings active={visible&&section==='weixin'}/>}</Suspense></div>
-   <div className="settings-page" data-section="extras" hidden={section!=='extras'}><Suspense fallback={section==='extras'?loading:null}>{section==='extras'&&<><h1>{t('settings.extras')}</h1><ScreenInputSettings/></>}</Suspense></div>
+   <div className="settings-page" data-section="extras" hidden={section!=='extras'}><Suspense fallback={section==='extras'?loading:null}>{section==='extras'&&<><h1>{t('settings.extras')}</h1><ScreenInputSettings/><PredictionSetting/></>}</Suspense></div>
    <div className="settings-page" data-section="plugins" hidden={section!=='plugins'}><Suspense fallback={section==='plugins'?loading:null}>{section==='plugins'&&<PluginSettings visible={visible}/>}</Suspense></div>
    <div className="settings-page" data-section="machines" hidden={section!=='machines'}><Suspense fallback={section==='machines'?loading:null}>{section==='machines'&&<MachineSettings standalone active={visible}/>}</Suspense></div>
    {section==='contentPacks'&&visible&&<div className="settings-page" data-section="contentPacks"><h1>{t('settings.contentPacks')}</h1><ContentPacks/></div>}

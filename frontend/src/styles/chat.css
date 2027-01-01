@@ -2405,3 +2405,27 @@ dialog.chat-image-viewer[open] {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .html-file .html-cover img { width: 100%; height: 100%; object-fit: cover; object-position: top; }
+
+.composer-scroll:has(.composer-prediction) {
+  display: grid;
+}
+
+.composer-placeholder.composer-prediction,
+.composer-prediction + .composer-editor {
+  grid-area: 1 / 1;
+}
+
+.composer-placeholder.composer-prediction {
+  position: static;
+  height: auto;
+  overflow-wrap: anywhere;
+  color: color-mix(in srgb, var(--muted) 82%, transparent);
+}
+
+.composer-prediction kbd {
+  font: inherit;
+  font-size: 11px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  padding-inline: 4px;
+}

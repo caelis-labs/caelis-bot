@@ -125,6 +125,9 @@ type connection interface {
 type workerCommandResultKey struct{}
 
 type transport struct {
+	samples           map[string]*sampleStream
+	sampleUnsupported atomic.Bool
+
 	diagnostics    *diagnosticlog.Logger
 	conn           connection
 	mu             sync.Mutex
@@ -406,7 +409,7 @@ func (t *transport) sendFrame(ctx context.Context, message wireMessage, opts fra
 	return true, err
 }
 func (t *transport) call(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	return t.request(ctx, method, params, false)
+	return t.request(ctx, method, params, false, nil)
 }
 
 // observe cancels admission and response observation, but lets an admitted frame
@@ -415,10 +418,10 @@ func (t *transport) call(ctx context.Context, method string, params any) (json.R
 // An actual write failure still makes the transport unusable, even at zero bytes:
 // a framed connection may have written bytes below this adapter boundary.
 func (t *transport) observe(ctx context.Context, method string, params any) (json.RawMessage, error) {
-	return t.request(ctx, method, params, true)
+	return t.request(ctx, method, params, true, nil)
 }
 
-func (t *transport) request(ctx context.Context, method string, params any, finishFrame bool) (json.RawMessage, error) {
+func (t *transport) request(ctx context.Context, method string, params any, finishFrame bool, stream *sampleStream) (json.RawMessage, error) {
 	b, err := json.Marshal(params)
 	if err != nil {
 		return nil, &RequestError{method, false, err}
@@ -433,6 +436,12 @@ func (t *transport) request(ctx context.Context, method string, params any, fini
 	id := strconv.FormatUint(t.next, 10)
 	ch := make(chan response, 1)
 	t.pending[id] = ch
+	if stream != nil {
+		if t.samples == nil {
+			t.samples = make(map[string]*sampleStream)
+		}
+		t.samples[id] = stream
+	}
 	if method == "thread/turns/list" && ctx.Value(workerCommandResultKey{}) != nil {
 		if t.commandResults == nil {
 			t.commandResults = map[string]bool{}
@@ -444,11 +453,19 @@ func (t *transport) request(ctx context.Context, method string, params any, fini
 		t.mu.Lock()
 		delete(t.pending, id)
 		delete(t.commandResults, id)
+		delete(t.samples, id)
 		t.mu.Unlock()
 	}()
 	sent, err := t.sendFrame(ctx, wireMessage{ID: json.RawMessage(id), Method: method, Params: b}, frameOptions{finishFrame: finishFrame})
 	if err != nil {
 		return nil, &RequestError{method, sent, err}
+	}
+	if method == "thread/sample" {
+		defer func() {
+			if ctx.Err() != nil {
+				go t.cancelSample(id)
+			}
+		}()
 	}
 	select {
 	case reply := <-ch:
@@ -546,6 +563,10 @@ func (t *transport) receive(m wireMessage, omitted bool) error {
 	}
 	if len(m.Result) > 0 || m.Error != nil {
 		return ErrProtocol
+	}
+	if m.Method == "thread/sample/textDelta" && len(m.ID) == 0 {
+		t.sampleDelta(m.Params)
+		return nil
 	}
 	event := Notification{Method: m.Method, Params: m.Params, EmittedAtMS: m.EmittedAtMS}
 	if len(m.ID) > 0 {

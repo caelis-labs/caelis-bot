@@ -1,5 +1,7 @@
 // Mirrors the explicit server allowlist; never sends a receiver/method name.
 export const webRoutes:Record<string,{path:string;read:boolean}> = {
+ "backend.ComposerPrediction":{"path":"/api/v1/conversation/prediction","read":true},
+ "backend.CancelComposerPrediction":{"path":"/api/v1/conversation/cancel-prediction","read":true},
  "backend.SSHHosts":{"path":"/api/v1/machines/ssh-hosts","read":true},
  "backend.ManageMachine":{"path":"/api/v1/machines/manage","read":true},
  "backend.MachineMutation":{"path":"/api/v1/machines/mutation","read":true},

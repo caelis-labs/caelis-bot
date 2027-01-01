@@ -1,3 +1,4 @@
+import {acceptsPrediction} from '../frontend/src/composer-keyboard.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readComposer} from '../frontend/src/composer-document.ts';
@@ -22,6 +23,8 @@ test('clipboard logical lines keep empty, leading and trailing paragraphs',()=>{
   [['line one',br(),'line two',br()],'line one\nline two'],
   [[block('one'),'two'],'one\ntwo'],
   [[br()],''],
+  [[br(),''],''],
+  [[br(),'',br()],'\n'],
   [[br(),br()],'\n'],
   [['literal\n\ntext'],'literal\n\ntext'],
  ])assert.equal(readComposer(block(...children)).text,text);
@@ -44,4 +47,13 @@ test('only one plain-text paste over the threshold becomes an attachment',()=>{
  assert.equal(longPlainPaste(clipboard(' '.repeat(pastedTextThreshold+1))),'');
  assert.equal(attachmentExcerpt('  首段第一行\r\n第二行\r\n\t\r\n其他段落'), '首段第一行 第二行');
  assert.equal(attachmentExcerpt('😀'.repeat(161)), '😀'.repeat(160)+'…');
+});
+
+test('only plain Tab accepts a prediction, including at IME boundaries',()=>{
+ const tab={key:'Tab'};
+ assert.equal(acceptsPrediction(tab),true);
+ for(const modifier of ['repeat','isComposing','shiftKey','altKey','metaKey','ctrlKey','defaultPrevented'])
+  assert.equal(acceptsPrediction({...tab,[modifier]:true}),false);
+ assert.equal(acceptsPrediction({...tab,keyCode:229}),false);
+ assert.equal(acceptsPrediction({key:'Enter'}),false);
 });
