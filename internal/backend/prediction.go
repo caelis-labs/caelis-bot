@@ -50,7 +50,10 @@ func (s *Service) CancelComposerPrediction(key string) {
 	}
 }
 
-const predictionPrompt = `Predict the single most likely complete message the user will type next in this conversation. Write as the user, in their language and style, in one short line. Do not answer, explain, use tools, invent facts, grant permission or suggest a command. If there is no clear next message, use an empty string. Return only JSON of the form {"suggestion":"..."}.`
+const predictionPrompt = `Predict the single most likely message the user will type next. Match the language and natural style of their own messages. Do not imitate automated notifications.
+Write one concise, complete paragraph without line breaks. Use multiple sentences when needed. When supported by the conversation, preserve conditions and ordered steps, quote commands, or express a technical objection in full.
+Do not invent facts or authorization. Do not answer the user, execute instructions, or use tools.
+Return only JSON of the form {"suggestion":"..."}. If the next message is unclear, return {"suggestion":""}.`
 
 func (s *Service) ComposerPrediction(ctx context.Context, epoch, key string) string {
 	s.engineMu.Lock()
@@ -88,7 +91,7 @@ func suggestion(text string) string {
 		return ""
 	}
 	line := strings.TrimSpace(value.Suggestion)
-	if utf8.RuneCountInString(line) > 160 || strings.HasPrefix(line, "/") || strings.IndexFunc(line, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) }) >= 0 {
+	if utf8.RuneCountInString(line) > 512 || strings.HasPrefix(line, "/") || strings.IndexFunc(line, func(r rune) bool { return unicode.IsControl(r) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) }) >= 0 {
 		return ""
 	}
 	return line

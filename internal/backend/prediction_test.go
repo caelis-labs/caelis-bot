@@ -81,10 +81,28 @@ func TestPredictionCancel(t *testing.T) {
 	}
 }
 
-func TestSuggestion(t *testing.T) {
-	for _, s := range []string{"plain", `{"suggestion":"a\nb"}`, `{"suggestion":"/command"}`, `{"suggestion":"\u202eabc"}`, `{"suggestion":"` + strings.Repeat("x", 161) + `"}`} {
-		if suggestion(s) != "" {
-			t.Fatal("invalid preview")
+func TestSuggestionPreservesCompleteMessages(t *testing.T) {
+	for _, want := range []string{
+		"等 CI 通过后再合并，然后继续发布。如果有检查失败，先停下来告诉我。",
+		"按刚才的方案实施，改完跑一下 go test ./...，再回归一下之前失败的场景。",
+		"你说取消后不会再显示旧结果，但如果服务端已经返回、前端还没处理，这时切换会话再切回来，靠什么保证迟到的响应不会覆盖新草稿？这个时序有测试吗？",
+		strings.Repeat("测", 511) + "𠮷",
+	} {
+		if got := suggestion(`{"suggestion":"` + want + `"}`); got != want {
+			t.Errorf("got %q, want %q", got, want)
+		}
+	}
+}
+
+func TestSuggestionRejectsInvalidMessages(t *testing.T) {
+	for _, s := range []string{
+		"plain", `{"suggestion":""}`, `{"suggestion":"a\nb"}`, `{"suggestion":"a\tb"}`,
+		`{"suggestion":" /command"}`, `{"suggestion":"\u202eabc"}`,
+		`{"suggestion":"a\u2028b"}`, `{"suggestion":"a\u2029b"}`,
+		`{"suggestion":"` + strings.Repeat("测", 512) + `𠮷"}`,
+	} {
+		if got := suggestion(s); got != "" {
+			t.Errorf("unexpected preview %q", got)
 		}
 	}
 }
