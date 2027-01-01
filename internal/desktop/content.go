@@ -36,7 +36,12 @@ func (s *Service) petPresented(revision uint64) {
 
 func (s *Service) publishContent(state contentpack.State, err error) (contentpack.State, error) {
 	if s.content != nil {
+		s.mu.Lock()
 		state = s.content.BotState()
+		if base := state.Appearance.PetScale(); s.started && !s.stopped && base != s.petScale {
+			s.resizePet(s.placement.Scale, base)
+		}
+		s.mu.Unlock()
 	}
 	if err == nil && s.contentChanged != nil {
 		s.contentChanged(state.Appearance)

@@ -93,7 +93,8 @@ export function validateManifest(m){
  assert.ok(Array.isArray(m.characters)&&m.characters.length>0);
  const characters=new Set();
  for(const c of m.characters){
-  exactKeys(c,['id','variants',...(m.contractVersion>=4?['name']:[]),...(m.contractVersion>=5&&'hidden' in c?['hidden']:[])]);
+  exactKeys(c,['id','variants',...(m.contractVersion>=4?['name']:[]),...(m.contractVersion>=5&&'hidden' in c?['hidden']:[]),...('petScale' in c?['petScale']:[])]);
+  if('petScale' in c)assert.ok(Number.isFinite(c.petScale)&&c.petScale>0,'invalid petScale');
   if('hidden' in c)assert.ok(typeof c.hidden==='boolean'&&!(c.hidden&&c.id===m.defaultCharacter),'invalid hidden character');
   if(m.contractVersion>=4)assert.ok(typeof c.name==='string'&&c.name.trim()&&c.name.length<=64&&c.id!=='stick');
   assert.ok(id(c.id)&&!characters.has(c.id));characters.add(c.id);

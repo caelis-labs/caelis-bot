@@ -23,6 +23,7 @@ var wardrobeCatalog = func() builtinCatalog {
 
 type figure struct {
 	model, avatar string
+	petScale      float64
 }
 
 type builtinFigure struct {
@@ -40,6 +41,7 @@ func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 		DefaultCharacter, DefaultVariant, FallbackModel string
 		Characters                                      []struct {
 			ID, Name string
+			PetScale float64
 			Hidden   bool
 			Variants []struct {
 				ID, Model, Avatar string
@@ -73,7 +75,7 @@ func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 				choice.Base = set.Clothing.Base
 				model = ""
 			}
-			figures = append(figures, builtinFigure{choice, figure{model, publicURL(variant.Avatar)}, character.Hidden})
+			figures = append(figures, builtinFigure{choice, figure{model, publicURL(variant.Avatar), character.PetScale}, character.Hidden})
 		}
 	}
 	// Recognize retired built-in selections on profile upgrade.
@@ -82,6 +84,17 @@ func readBuiltinFigures(manifest string) ([]builtinFigure, string) {
 		builtinFigure{Choice{ID: "builtin:caelis/local-time", Group: "内置"}, figure{}, true},
 		builtinFigure{Choice{ID: "builtin:stick", Name: "Stick", Group: "内置"}, figure{model: publicURL(pack.FallbackModel)}, true},
 	), defaultKey
+}
+
+// PetScale follows the body of a mixed outfit, independent of its portrait.
+func (a Appearance) PetScale() float64 {
+	body, _, _ := strings.Cut(a.Selection.Character, "+")
+	for _, f := range builtinFigures {
+		if f.choice.ID == body && f.petScale > 0 {
+			return f.petScale
+		}
+	}
+	return 1
 }
 
 // Resolve retired selections at both admission and startup. Keep the original

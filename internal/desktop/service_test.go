@@ -197,7 +197,7 @@ func TestFileStoreRecovery(t *testing.T) {
 	}
 }
 func TestNormalizeNonFiniteAndSmallScreen(t *testing.T) {
-	p := normalize(Placement{X: math.Inf(1), Y: math.NaN(), Scale: math.Inf(1), Positioned: true}, []Rect{{0, 0, 800, 600}})
+	p, _ := normalize(Placement{X: math.Inf(1), Y: math.NaN(), Scale: math.Inf(1), Positioned: true}, []Rect{{0, 0, 800, 600}}, 1)
 	if !finite(p.X) || !finite(p.Y) || p.Scale != 1 {
 		t.Fatalf("invalid normalized placement: %+v", p)
 	}

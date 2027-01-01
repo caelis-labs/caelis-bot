@@ -91,6 +91,7 @@ type Service struct {
 	native                  driver
 	store                   preferences
 	placement               Placement
+	petScale                float64
 	started                 bool
 	stopped                 bool
 	pickFiles               func() ([]string, error)
@@ -173,7 +174,10 @@ func (s *Service) start(d driver) {
 	defer s.mu.Unlock()
 	s.native = d
 	s.started = true
-	s.placement = normalize(s.placement, d.screens())
+	s.petScale = 1
+	if s.content != nil {
+		s.petScale = s.content.BotState().Appearance.PetScale()
+	}
 	if capture, ok := d.(captureDriver); ok {
 		for i := range s.capture.shortcuts {
 			state := &s.capture.shortcuts[i]
@@ -191,11 +195,29 @@ func (s *Service) start(d driver) {
 			capture.restoreCaptures(screeninput.Pending(s.capture.root))
 		}
 	}
-	d.apply(s.placement)
+	s.applyPlacement()
 	close(s.ready)
 	s.startShortcutRecovery()
 	slog.Info("Desktop native host ready")
 }
+
+// Keep the global slider value in preferences. Only drivers see the effective scale.
+func (s *Service) applyPlacement() {
+	p, effective := normalize(s.placement, s.native.screens(), s.petScale)
+	s.placement = p
+	p.Scale = effective
+	s.native.apply(p)
+}
+
+func (s *Service) resizePet(scale, base float64) {
+	// Keep the feet centered across slider and character changes.
+	delta := s.placement.Scale*s.petScale - scale*base
+	s.placement.X += BaseWidth * delta / 2
+	s.placement.Y += 44 * delta
+	s.placement.Scale, s.petScale = scale, base
+	s.applyPlacement()
+}
+
 func (s *Service) persist() error {
 	err := s.store.Save(s.placement)
 	if err != nil {
@@ -224,12 +246,7 @@ func (s *Service) setScale(scale float64, persist bool) error {
 	if !finite(scale) || scale < MinScale || scale > MaxScale {
 		return errors.New("invalid pet size")
 	}
-	// Keep the feet centered when changing scale.
-	s.placement.X += BaseWidth * (s.placement.Scale - scale) / 2
-	s.placement.Y += 44 * (s.placement.Scale - scale)
-	s.placement.Scale = scale
-	s.placement = normalize(s.placement, s.native.screens())
-	s.native.apply(s.placement)
+	s.resizePet(scale, s.petScale)
 	if persist {
 		return s.persist()
 	}
@@ -248,8 +265,7 @@ func (s *Service) resized(x, y, scale float64) error {
 		return errors.New("invalid pet geometry")
 	}
 	s.placement.X, s.placement.Y, s.placement.Scale = x, y, scale
-	s.placement = normalize(s.placement, s.native.screens())
-	s.native.apply(s.placement)
+	s.applyPlacement()
 	return s.persist()
 }
 
@@ -260,8 +276,7 @@ func (s *Service) SetVisible(visible bool) error {
 		return errors.New("desktop is not ready")
 	}
 	s.placement.Visible = visible
-	s.placement = normalize(s.placement, s.native.screens())
-	s.native.apply(s.placement)
+	s.applyPlacement()
 	return s.persist()
 }
 
@@ -346,8 +361,7 @@ func (s *Service) moved(x, y float64) {
 		return
 	}
 	s.placement.X, s.placement.Y = x, y
-	s.placement = normalize(s.placement, s.native.screens())
-	s.native.apply(s.placement)
+	s.applyPlacement()
 	_ = s.persist()
 }
 func (s *Service) recoverDisplay() {
@@ -356,8 +370,7 @@ func (s *Service) recoverDisplay() {
 	if !s.started || s.stopped {
 		return
 	}
-	s.placement = normalize(s.placement, s.native.screens())
-	s.native.apply(s.placement)
+	s.applyPlacement()
 	_ = s.persist()
 }
 func (s *Service) shutdown() {
