@@ -3,12 +3,15 @@ package backend
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
 	"strings"
 	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
+	"github.com/caelis-labs/caelis-bot/internal/localstate"
 )
 
 // Only the resident Codex adapter opts into the composer workflow.
@@ -29,6 +32,42 @@ func (p *prediction) stop() {
 		p.cancel()
 		p.cancel = nil
 	}
+}
+
+// ConfigurePredictions loads this Bot's preference before exposing the renderer.
+func (s *Service) ConfigurePredictions(path string) error {
+	s.predictionFile = path
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, &s.predictionsEnabled)
+}
+
+func (s *Service) PredictionsEnabled() bool {
+	s.engineMu.RLock()
+	defer s.engineMu.RUnlock()
+	return s.predictionsEnabled
+}
+
+func (s *Service) SetPredictionsEnabled(enabled bool) error {
+	s.engineMu.Lock()
+	if err := localstate.Write(s.predictionFile, enabled); err != nil {
+		s.engineMu.Unlock()
+		return err
+	}
+	s.predictionsEnabled = enabled
+	if !enabled {
+		s.prediction.stop()
+	}
+	s.engineMu.Unlock()
+	s.mu.Lock()
+	s.presentationRevision++
+	s.mu.Unlock()
+	return nil
 }
 
 func (s *Service) CancelComposerPrediction(key string) {
@@ -58,7 +97,7 @@ Return only JSON of the form {"suggestion":"..."}. If the next message is unclea
 func (s *Service) ComposerPrediction(ctx context.Context, epoch, key string) string {
 	s.engineMu.Lock()
 	source, ok := s.engine.(predictionSource)
-	if !ok || key == "" || s.processEpoch != epoch {
+	if !s.predictionsEnabled || !ok || key == "" || s.processEpoch != epoch {
 		s.engineMu.Unlock()
 		return ""
 	}

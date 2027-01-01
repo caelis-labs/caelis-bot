@@ -22,6 +22,8 @@ type rendererMethods interface {
 	ComposerSnapshot() api.Snapshot
 	ComposerPrediction(ctx context.Context, epoch, id string) string
 	CancelComposerPrediction(id string)
+	PredictionsEnabled() bool
+	SetPredictionsEnabled(enabled bool) error
 	LoadEarlier(ctx context.Context) error
 	Draft() api.Draft
 	SaveDraft(d api.Draft) (api.Draft, error)

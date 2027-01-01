@@ -222,7 +222,11 @@ func newApplication(root string, host Host, resolve factoryResolver) (applicatio
 		host.ReportError(err)
 	}
 	service.SetBotPluginSource(app.PluginSnapshot)
-	for _, err := range []error{service.ConfigurePresentation(filepath.Join(directory, "preview.json")), service.ConfigureDraft(filepath.Join(directory, "draft.json"))} {
+	for _, err := range []error{
+		service.ConfigurePredictions(filepath.Join(root, "composer-predictions.json")),
+		service.ConfigurePresentation(filepath.Join(directory, "preview.json")),
+		service.ConfigureDraft(filepath.Join(directory, "draft.json")),
+	} {
 		if err != nil && host.ReportError != nil {
 			host.ReportError(err)
 		}

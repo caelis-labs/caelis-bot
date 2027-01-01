@@ -136,8 +136,9 @@ protocol range or establish every experimental capability. Unknown server reques
 rejected; compatibility never relaxes approval policy or discards original bindings.
 
 The optional [thread sampler and composer predictions](composer-predictions.md) use
-the loaded resident binding. Only the main Codex composer automatically requests a
-prediction after a successful foreground turn. The renderer can request the fixed
+the loaded resident binding. Only the main Codex composer can request a prediction
+after a successful foreground turn when the local Bot preference is enabled
+(default off). The renderer can request the fixed
 prediction operation only. Other Runtimes do not inherit this behavior from ThreadSampler.
 
 Caelis uses public service discovery/control and capability negotiation, not private

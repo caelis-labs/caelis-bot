@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -29,6 +30,16 @@ func (e predictionEngine) StorePrediction(key, text string) bool { return true }
 
 func (predictionEngine) RetirePrediction() {}
 
+func enablePredictions(t *testing.T, s *Service) {
+	t.Helper()
+	if err := s.ConfigurePredictions(filepath.Join(t.TempDir(), "predictions.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetPredictionsEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestPredictionAdmission(t *testing.T) {
 	const id = "composer-input"
 	ok := api.Snapshot{LastReceipt: api.Receipt{ID: id}}
@@ -42,10 +53,31 @@ func TestPredictionAdmission(t *testing.T) {
 		return api.SampleResult{Text: &text}, nil
 	}}
 	s := NewService(e, nil, nil, nil, nil)
+	if s.PredictionsEnabled() || s.ComposerPrediction(t.Context(), s.processEpoch, id) != "" || calls != 0 {
+		t.Fatal("default sampled")
+	}
+	enablePredictions(t, s)
+	restored := NewService(e, nil, nil, nil, nil)
+	if err := restored.ConfigurePredictions(s.predictionFile); err != nil || !restored.PredictionsEnabled() {
+		t.Fatal("preference missing", err)
+	}
 	if s.ComposerPrediction(t.Context(), s.processEpoch, "old") != "" {
 		t.Fatal("history triggered")
 	}
 
+	if err := s.SetPredictionsEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if s.ComposerPrediction(t.Context(), s.processEpoch, id) != "" || calls != 0 {
+		t.Fatal("disabled state sampled")
+	}
+	reloaded := NewService(e, nil, nil, nil, nil)
+	if err := reloaded.ConfigurePredictions(s.predictionFile); err != nil || reloaded.PredictionsEnabled() {
+		t.Fatal("disabled preference lost", err)
+	}
+	if err := s.SetPredictionsEnabled(true); err != nil {
+		t.Fatal(err)
+	}
 	if s.ComposerPrediction(t.Context(), "old", id) != "" || s.ComposerPrediction(t.Context(), s.processEpoch, id) != "继续吧" {
 		t.Fatal("wrong session")
 	}
@@ -56,7 +88,7 @@ func TestPredictionAdmission(t *testing.T) {
 }
 
 func TestPredictionCancel(t *testing.T) {
-	for _, reason := range []string{"input", "switch"} {
+	for _, reason := range []string{"input", "switch", "disable"} {
 		started := make(chan struct{})
 		e := predictionEngine{snapshotEngine{value: api.Snapshot{Connection: "ready", CanSend: true, Phase: "completed", LastReceipt: api.Receipt{ID: "id", Outcome: "accepted"}}}, func(ctx context.Context, _ api.SampleRequest) (api.SampleResult, error) {
 			close(started)
@@ -65,6 +97,7 @@ func TestPredictionCancel(t *testing.T) {
 			return api.SampleResult{Text: &text}, nil
 		}}
 		s := NewService(e, nil, nil, nil, nil)
+		enablePredictions(t, s)
 
 		done := make(chan string, 1)
 		go func() { done <- s.ComposerPrediction(t.Context(), s.processEpoch, "id") }()
@@ -72,11 +105,21 @@ func TestPredictionCancel(t *testing.T) {
 		switch reason {
 		case "input":
 			s.CancelComposerPrediction("id")
+		case "disable":
+			if err := s.SetPredictionsEnabled(false); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.SetPredictionsEnabled(true); err != nil {
+				t.Fatal(err)
+			}
 		case "switch":
 			s.setEngine(snapshotEngine{})
 		}
 		if <-done != "" {
 			t.Fatal("accepted after " + reason)
+		}
+		if reason == "disable" && s.ComposerPrediction(t.Context(), s.processEpoch, "id") != "" {
+			t.Fatal("revived canceled result")
 		}
 	}
 }
@@ -114,6 +157,7 @@ func (otherSampler) Sample(context.Context, api.SampleRequest) (api.SampleResult
 }
 func TestPredictionGenericSamplerIsInsufficient(t *testing.T) {
 	s := NewService(otherSampler{}, nil, nil, nil, nil)
+	enablePredictions(t, s)
 	if s.ComposerPrediction(t.Context(), s.processEpoch, "key") != "" {
 		t.Fatal("non-Codex prediction")
 	}
@@ -127,6 +171,7 @@ func TestPredictionEmptyOrFailureConsumed(t *testing.T) {
 			return api.SampleResult{}, err
 		}}
 		s := NewService(e, nil, nil, nil, nil)
+		enablePredictions(t, s)
 		for range 3 {
 			s.ComposerPrediction(t.Context(), s.processEpoch, "key")
 			s.CancelComposerPrediction("key")
@@ -143,6 +188,7 @@ func TestPredictionCancellationOvertakesStart(t *testing.T) {
 		return api.SampleResult{}, nil
 	}}
 	s := NewService(e, nil, nil, nil, nil)
+	enablePredictions(t, s)
 	s.CancelComposerPrediction("key")
 	s.ComposerPrediction(t.Context(), s.processEpoch, "key")
 }

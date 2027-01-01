@@ -28,8 +28,8 @@ See also the [request definitions](https://github.com/openai/codex/blob/def35dcf
   effort is not proof of effective effort. The response reports neither effective value.
 * The deadline is 30 seconds. Streaming text is provisional, capped at 64 KiB.
   Tool attempts or empty output can produce null final text. Cancellation targets
-  the original JSON-RPC ID on the same connection. Bot requests upstream interruption,
-  which cannot guarantee a refund. Usage fields are optional and belong to the sample.
+  the original JSON-RPC ID on the same connection. Bot requests upstream interruption.
+  Optional usage fields describe that sample.
 * Experimental initialization is necessary but insufficient. Bot caches method-not-found
   per connection. Errors, missing support and stale responses produce no preview or retry.
   A normal turn is never used as a substitute.
@@ -57,10 +57,9 @@ thread, inference request, private App preferences or remote configuration.
   returns method-not-found. It cannot establish support or user preference.
 * The [sample handler](https://github.com/openai/codex/blob/def35dcf1e9d26e96d542cbe87d9db15d088cb6b/codex-rs/app-server/src/request_processors/thread_processor.rs#L730-L764)
   resolves the loaded parent, checks its provider and calls generate_sample.
-  No composer preference is consulted. Bot automatically uses the first eligible
+  The handler checks no composer preference. When enabled, Bot uses the first eligible
   request itself and remembers method-not-found for that transport. There is
-  no extra probe, version allowlist or fallback turn. A successful prediction
-  consumes additional inference. This behavior is independent of any private
+  no extra probe, version allowlist or fallback turn. This behavior is independent of any private
   official App preference or rollout described below.
 
 ## Official client observation
@@ -85,18 +84,30 @@ effective model settings remain unknown. Observed High could be inherited or
 configured. Neither High nor a community proposal such as openai/codex#71376
 establishes a default.
 
+## Usage and billing
+
+The [OpenAI Composer Predictions FAQ](https://help.openai.com/en/articles/20001601-composer-predictions)
+states that generation in the supported official feature does not count toward
+usage limits or consume credits. Sending a message, including an accepted
+prediction, follows the normal usage and billing rules. The FAQ does not
+establish how third-party `thread/sample` calls are metered. That treatment
+remains publicly unconfirmed. Token counters alone cannot determine it.
+
 ## Bot choices and verification
 
 Only the resident Codex adapter implements prediction target and cache
 operations. Other Runtimes can provide ThreadSampler without enabling this UI.
-The composer passes foreground provenance on direct sends. Bot has no prediction
-setting or browser preference. The [Bot prompt](../internal/backend/prediction.go)
-asks for one short user message in JSON and omits model and effort overrides.
+The desktop preference **Show predictions** in **Settings → Extras** defaults
+off. Bot stores it locally in composer-predictions.json, independent of Codex
+configuration and generic ThreadSampler calls. Only direct foreground sends
+with this preference enabled can arm a prediction. The [Bot prompt](../internal/backend/prediction.go)
+asks for one complete user message in JSON and omits model and effort overrides.
 Only final text is shown. No new model tool or Bot workflow is exposed.
 
 | Event | Behavior |
 | --- | --- |
-| Active composer sends | Record eligibility on the actual new root turn returned by Codex. Exclude steering, Workers, scheduled and other background input. |
+| Disable predictions | Hide the preview and cancel pending work. Keep completed text and the consumed state. Re-enabling can display a matching cached result without resampling. |
+| Active composer sends while enabled | Record eligibility on the actual new root turn returned by Codex. Exclude steering, Workers, scheduled and other background input. |
 | Latest eligible turn succeeds | Wait for an active, focused, empty editor with no attachments or marked text. Opening or clearing later can spend this opportunity once. |
 | Typing, IME, attachment, blur or panel close during sampling | Cancel and ignore late output. Empty output, failure and cancellation all spend the attempt. |
 | Same events after completion | Hide the preview. Restore it when visible and empty again. Tab inserts an editable draft without sending. Clearing that draft restores the preview. |
@@ -117,7 +128,7 @@ workspace ID here. Missing email or another authentication type restricts reuse
 to the connection instance. Account updates withdraw eligibility. Persistence
 is best effort. A missing cache never authorizes a new request after restart.
 
-Automatic activation without a preference was tested with counted synthetic responses in Chromium
+The preference and preview lifecycle were tested with counted synthetic responses in Chromium
 and WebKit, native RPC fixtures and private binding reload tests. Chromium left
 an empty text node after the final BR on selection deletion. The document
 reader now ignores empty text siblings when identifying this placeholder.
@@ -136,5 +147,5 @@ The parent reported 11,538 input, 9,600 cached input and 5 output tokens.
 The sample reported 11,647 input, 11,535 cached input and 18 output tokens.
 Cached input is a subset. Thread and turn lists each stayed at one before and
 after sampling and after Tab plus an edit. One submission and one sample were
-observed. These numbers establish extra inference, not a billing rate or quota
-decrement. Native window focus, system IME and live cancellation were not exercised.
+observed. The counters describe tokens only. Native window focus, system IME
+and live cancellation were not exercised.

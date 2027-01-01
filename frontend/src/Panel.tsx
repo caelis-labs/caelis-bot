@@ -216,9 +216,9 @@ export function useConversation(active: boolean, pet=false, chat=false) {
    setConversation(previous=>previous.ambientTask===noAmbientTask?previous:{...previous,ambientTask:noAmbientTask});
   };
   clearAmbient();
+  const hidePrediction=()=>setConversation(old=>old.snapshot?.predictionKey?{...old,snapshot:{...old.snapshot,predictionKey:undefined}}:old);
   if(!active){
-   // A hidden panel stops polling. Require a fresh owner before showing a cached suggestion.
-   setConversation(old=>old.snapshot?.predictionKey?{...old,snapshot:{...old.snapshot,predictionKey:undefined}}:old);
+   hidePrediction();
    return;
   }
   observation.current={snapshot:null,liveReplies:new Set(),settledTurn:'',ambientTask:noAmbientTask};
@@ -226,8 +226,16 @@ export function useConversation(active: boolean, pet=false, chat=false) {
   let stopped=false,timer=0;
   const poll=async()=>{try{await refresh();if(!stopped)setObservationFailed(false);}catch{if(!stopped){clearAmbient();setObservationFailed(true);}}finally{if(!stopped)timer=window.setTimeout(()=>void poll(),450);}};
   const reset=()=>{order.current.reset();botStatus.current='';clearAmbient();void refresh().catch(()=>{});};
+  let predictions:BroadcastChannel|undefined;
+  if(chat)try{
+   predictions=new BroadcastChannel('caelis-predictions');
+   predictions.onmessage=event=>{
+    if(!event.data)hidePrediction();
+    void refresh().catch(()=>{});
+   };
+  }catch{/* The regular snapshot poll also observes the preference. */}
   window.addEventListener('conversation-reset',reset);
-  void poll();return()=>{stopped=true;clearTimeout(timer);window.removeEventListener('conversation-reset',reset);order.current.reset();};
+  void poll();return()=>{predictions?.close();stopped=true;clearTimeout(timer);window.removeEventListener('conversation-reset',reset);order.current.reset();};
  },[active,pet,chat,refresh]);
  return {...conversation,refresh,observationFailed};
 }

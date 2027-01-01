@@ -318,6 +318,8 @@
   "extras": "Extras",
   "extrasIntro": "Capture and pin images on this computer. Chat attachments and desktop tasks have separate controls.",
   "extrasCaptureTitle": "Screen tools",
+  "predictions": "Show predictions",
+  "predictionsHint": "Predict your next message based on the conversation. Press Tab to accept.",
   "extrasCaptureToggle": "Screenshot",
   "extrasCaptureDescription": "Ask Bot about a screenshot or pin an image.",
   "extrasCaptureIncludeBot": "Include Bot",

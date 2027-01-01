@@ -4,9 +4,10 @@ const {chromium,webkit}=await import(process.env.WORKER_PEER_PLAYWRIGHT_MODULE||
 for(const engine of [chromium,webkit]){
  const browser=await engine.launch();
  try{
-  const page=await browser.newPage({viewport:{width:484,height:680}});
+  const context=await browser.newContext({viewport:{width:484,height:680}});
+  const page=await context.newPage();
   page.setDefaultTimeout(6000);
-  await page.addInitScript(()=>{
+  await context.addInitScript(()=>{
    const snapshot={revision:1,processEpoch:'fixture',phase:'completed',connection:'ready',canSend:true,items:[],approvals:[],references:[],reviews:[],lastReceipt:{id:'history',outcome:'accepted'}};
    let draft={revision:1,text:'',referenceIds:[]};
    window.deactivate=()=>window.dispatchEvent(new Event('blur'));
@@ -17,12 +18,17 @@ for(const engine of [chromium,webkit]){
    if(saved){Object.assign(snapshot,saved.snapshot);window.counts=saved.counts;draft=saved.draft;}
    window.savePanel=()=>sessionStorage.setItem('fixture',JSON.stringify({snapshot,draft,counts:window.counts}));
    window.attach=attached=>{window.attached=attached;window.dispatchEvent(new CustomEvent('files-changed',{detail:''}));};
+   const enabled=()=>localStorage.getItem('fixture.enabled')==='true';
    window.fixtureProfileMethods={
+    CapturePreferences:()=>({enabled:false,includeBot:false}),
+    FeatureCapabilities:()=>({capture:{available:true,enabled:false}}),
+    PredictionsEnabled:enabled,
+    SetPredictionsEnabled:value=>localStorage.setItem('fixture.enabled',String(value)),
     Draft:()=>draft, DraftFiles:()=>window.attached?[{id:'file',name:'example.txt',size:10}]:[],
     SaveDraft:d=>draft={...d,revision:d.revision+1},
-    LocalChatSnapshot:()=>({changed:true,snapshot:structuredClone(snapshot)}),
+    LocalChatSnapshot:()=>({changed:true,snapshot:structuredClone({...snapshot,predictionKey:enabled()?snapshot.predictionKey:undefined})}),
     Submit:({id,foreground})=>{
-     snapshot.predictionKey=foreground&&!window.unsupported?id:undefined;
+     snapshot.predictionKey=enabled()&&foreground&&!window.unsupported?id:undefined;
      if(window.hold){
       snapshot.phase='working';snapshot.currentTurn='active';snapshot.canSend=false;
       window.complete=()=>{snapshot.phase='completed';snapshot.currentTurn='';snapshot.canSend=true;snapshot.revision++;};
@@ -41,6 +47,28 @@ for(const engine of [chromium,webkit]){
      if(sessionStorage.getItem('cached')===id)return '继续写第二段。';window.counts.cancels++;},
    };
   });
+  const settings=await context.newPage();
+  const url=new URL('/desktop-settings-preview.html?section=extras',process.argv[2]);
+  await settings.setViewportSize({width:960,height:720});
+  await settings.goto(url.href);
+  const toggle=settings.locator('#predictions-enabled:enabled');
+  await toggle.waitFor({timeout:8000});
+  assert.equal(await toggle.isChecked(),false);
+  const shot=async name=>{
+   if(process.env.PREDICTION_SHOTS&&engine===chromium)
+    await settings.screenshot({path:process.env.PREDICTION_SHOTS+'/'+name+'.png'});
+  };
+  await shot('off');
+  await toggle.check();
+  await toggle.waitFor();
+  await settings.reload();
+  await toggle.waitFor();
+  assert.equal(await toggle.isChecked(),true);
+  await shot('on');
+  await settings.goto(url.href+'&lang=en');
+  await toggle.waitFor();
+  await shot('english');
+  await page.bringToFront();
   await page.goto(process.argv[2]);
   const editor=page.locator('.composer-editor[contenteditable=true]'),preview=page.locator('.composer-prediction');
   const send=async n=>{
@@ -59,6 +87,11 @@ for(const engine of [chromium,webkit]){
   await page.evaluate(()=>window.finishPrediction());
   await preview.waitFor();
   assert.equal(await editor.textContent(),'');
+  await settings.evaluate(()=>document.querySelector('#predictions-enabled').click());
+  await preview.waitFor({state:'hidden'});
+  await settings.evaluate(()=>document.querySelector('#predictions-enabled').click());
+  await preview.waitFor();
+  assert.equal(await page.evaluate(()=>window.counts.samples),2);
   await editor.dispatchEvent('compositionstart');
   await preview.waitFor({state:'hidden'});
   await editor.dispatchEvent('compositionend');

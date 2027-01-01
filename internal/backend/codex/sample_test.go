@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 
@@ -136,6 +137,12 @@ func TestSampleLiveComposerOnly(t *testing.T) {
 	session, fixture := sessionPair(t, "early-terminal")
 	service := backend.NewService(session, func([]string) ([]api.InputFile, error) { return nil, nil }, func([]string) error { return nil }, nil, nil)
 	ctx := testContext(t)
+	if err := service.ConfigurePredictions(filepath.Join(t.TempDir(), "prediction.json")); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SetPredictionsEnabled(true); err != nil {
+		t.Fatal(err)
+	}
 	const id = "local-composer"
 	receipt, err := service.Submit(ctx, api.Submission{ID: id, Text: "synthetic", Foreground: true})
 	if err != nil || receipt.Outcome != "accepted" {
@@ -164,7 +171,16 @@ func TestSampleLiveComposerOnly(t *testing.T) {
 	if got := service.ComposerPrediction(ctx, epoch, key); got != "next" {
 		t.Fatal("missing prediction")
 	}
-	if service.ComposerPrediction(ctx, epoch, key) != "next" || calls.Load() != 1 {
+	if err := service.SetPredictionsEnabled(false); err != nil {
+		t.Fatal(err)
+	}
+	if service.ComposerSnapshot().PredictionKey != "" || service.ComposerPrediction(ctx, epoch, key) != "" {
+		t.Fatal("disabled preview")
+	}
+	if err := service.SetPredictionsEnabled(true); err != nil {
+		t.Fatal(err)
+	}
+	if service.ComposerSnapshot().PredictionKey != key || service.ComposerPrediction(ctx, epoch, key) != "next" || calls.Load() != 1 {
 		t.Fatal("duplicate")
 	}
 	if after := session.Snapshot(); after.Revision != before.Revision || len(after.Items) != len(before.Items) {
