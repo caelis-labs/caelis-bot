@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.42.0](https://github.com/caelis-labs/caelis-bot/compare/v0.41.0...v0.42.0) (2027-01-01)
+
+
+### Features
+
+* **appearance:** 支持单件 GLB 混搭和独立内容扩展管理 ([#686](https://github.com/caelis-labs/caelis-bot/issues/686)) ([1d2fdcf](https://github.com/caelis-labs/caelis-bot/commit/1d2fdcf8b881c5b7b9500c58a02cc95fd83bf299))
+* **appearance:** 放大 Ne10 桌宠并保留全局大小设置 ([#697](https://github.com/caelis-labs/caelis-bot/issues/697)) ([e08359b](https://github.com/caelis-labs/caelis-bot/commit/e08359bd837eb15f5a4beaaf750acd1447b69b6a))
+* **appearance:** 新增可换装角色 Ne10，提供棱彩裙和水手服 ([#695](https://github.com/caelis-labs/caelis-bot/issues/695)) ([202f427](https://github.com/caelis-labs/caelis-bot/commit/202f4270152621587454223336a031dbbe618bf3))
+* **composer:** suggest the next message after Codex replies ([#694](https://github.com/caelis-labs/caelis-bot/issues/694)) ([aab326d](https://github.com/caelis-labs/caelis-bot/commit/aab326d9e88b8aa634e74d9a3c1c0828288eb173))
+* **settings:** 简化插件连接流程，支持直接编辑截屏和贴图快捷键 ([#689](https://github.com/caelis-labs/caelis-bot/issues/689)) ([3a83bce](https://github.com/caelis-labs/caelis-bot/commit/3a83bce7aff2761d5d95839be83ff2c6f3599765))
+* **workbench:** group consecutive tool calls and preview images ([#692](https://github.com/caelis-labs/caelis-bot/issues/692)) ([7926656](https://github.com/caelis-labs/caelis-bot/commit/79266565b9150716a2fc8508465f48b2b383e7ed))
+
+
+### Bug Fixes
+
+* **macos:** 退役 Worker 外部终端，隐私与权限仅保留截图和通知 ([#688](https://github.com/caelis-labs/caelis-bot/issues/688)) ([c8be81f](https://github.com/caelis-labs/caelis-bot/commit/c8be81ff7160c0d24a887b8b7f936feb32dd4935))
+* **workbench:** unify scrolling in Worker Shell details ([#693](https://github.com/caelis-labs/caelis-bot/issues/693)) ([2a5344a](https://github.com/caelis-labs/caelis-bot/commit/2a5344a5c895873c8d130ca5048c782c9b6b5023))
+* **workbench:** 恢复已完成 Worker 的继续输入 ([#696](https://github.com/caelis-labs/caelis-bot/issues/696)) ([fbca47b](https://github.com/caelis-labs/caelis-bot/commit/fbca47b80157998b001ac46e92e0d5154d5dbab9))
+* **worker:** recover large Codex history reads without losing result ownership ([#691](https://github.com/caelis-labs/caelis-bot/issues/691)) ([2eefe53](https://github.com/caelis-labs/caelis-bot/commit/2eefe537a2cee94e26febcebd13c4fc7db676254))
+
 ## [0.41.0](https://github.com/caelis-labs/caelis-bot/compare/v0.40.0...v0.41.0) (2026-12-28)
 
 
