@@ -609,7 +609,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
   const request:Submission={id:crypto.randomUUID(),text:draft.current,fileIds:files.map(f=>f.id),referenceIds:refs,quoted:quotedRef.current??undefined};
   const outgoing:Item={id:`outgoing:${request.id}`,requestId:request.id,seenAt:Date.now()*1000,turnKey:'',kind:'user',text:draft.current,status:'sending',details:'',activity:null,artifacts:files.map(f=>({id:'',name:f.name})),quoted:request.quoted};
   const attempt={request,files:[...files],outgoing,progress:new SubmissionProgress(),processEpoch:snapshot?.processEpoch,currentTurn:snapshot?.currentTurn,generation:lifetime.current,draftRevision:saved.current.revision,editRevision:editGeneration.current,referencePositions:input.current?readComposer(input.current).referencePositions:[]};
-  if(prediction.isForegroundSend())request.foreground=true;
+  if(prediction.markForegroundSend(request.id))request.foreground=true;
   prediction.cancelPending();
   pending.current=attempt;onOutgoing?.(outgoing);
   // Move the message into chat in the same interaction frame. This is only a
@@ -745,7 +745,7 @@ const Composer=memo(function Composer({snapshot,ambientTask,active=true,focusRev
  const steering=!!snapshot?.canSteer&&snapshot.maintenance!=='dreaming';
  const hasContext=!!quoted||files.length>0||!!unstagedPaste;
  const prediction=useComposerPrediction(snapshot,active,editorEmpty&&!editorComposing&&!hasContext&&!expanded&&!dragging,
-  loaded&&filesLoaded&&!busy&&!sendBlocked&&!syncReadFailed&&!cleanupPending&&editorFocused);
+  loaded&&filesLoaded&&!sendBlocked&&!syncReadFailed&&!cleanupPending&&editorFocused,busy);
  const placeholder=t(steering?'chat.steerPlaceholder':namedRecipient?'chat.splitBotRecipient':'chat.composerPlaceholder');
  return <div className={`compose-area${multiline||selectionFiles.length||quoted||unstagedPaste?' compose-expanded':''}${dragging?' file-dragging':''}`} data-file-drop-target
   onMouseDown={e=>{

@@ -13,7 +13,7 @@ type SampleRequest struct {
 	Prompt, Model, Effort string
 	// Optional fences. RequestID requires a live successful submission on this binding.
 	ExpectedTurnKey, RequestID string
-	Source                     string
+	Source, GenerationTrigger  string
 	Deltas                     chan<- string
 }
 

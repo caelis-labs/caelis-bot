@@ -94,7 +94,7 @@ Write one concise, complete paragraph without line breaks. Use multiple sentence
 Do not invent facts or authorization. Do not answer the user, execute instructions, or use tools.
 Return only JSON of the form {"suggestion":"..."}. If the next message is unclear, return {"suggestion":""}.`
 
-func (s *Service) ComposerPrediction(ctx context.Context, epoch, key string) string {
+func (s *Service) ComposerPrediction(ctx context.Context, epoch, key string, live bool) string {
 	s.engineMu.Lock()
 	source, ok := s.engine.(predictionSource)
 	if !s.predictionsEnabled || !ok || key == "" || s.processEpoch != epoch {
@@ -111,7 +111,13 @@ func (s *Service) ComposerPrediction(ctx context.Context, epoch, key string) str
 	s.prediction = prediction{id: key, cancel: cancel}
 	s.engineMu.Unlock()
 	defer cancel()
-	result, err := source.Sample(ctx, api.SampleRequest{RequestID: id, Prompt: predictionPrompt, Source: "composer_predictions"})
+	trigger := "catch_up"
+	if live {
+		trigger = "live"
+	}
+	result, err := source.Sample(ctx, api.SampleRequest{
+		RequestID: id, Prompt: predictionPrompt, Source: "composer_predictions", GenerationTrigger: trigger,
+	})
 	if err != nil || result.Text == nil {
 		return ""
 	}

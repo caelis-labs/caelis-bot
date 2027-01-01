@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -26,7 +27,7 @@ func TestSampleStreamAndFinal(t *testing.T) {
 	}()
 	m := readWire(t, json.NewDecoder(server))
 	var p map[string]any
-	if m.Method != "thread/sample" || json.Unmarshal(m.Params, &p) != nil || p["threadId"] != "root" || p["expectedTurnId"] != "turn" || p["prompt"] != "custom" || p["model"] != "custom-model" || p["effort"] != "high" || p["stream"] != true {
+	if m.Method != "thread/sample" || json.Unmarshal(m.Params, &p) != nil || p["threadId"] != "root" || p["expectedTurnId"] != "turn" || p["prompt"] != "custom" || p["model"] != "custom-model" || p["effort"] != "high" || p["responsesapiClientMetadata"] != nil || p["stream"] != true {
 		t.Fatal("wrong sample")
 	}
 	for _, id := range []string{`"1"`, string(m.ID)} {
@@ -41,6 +42,27 @@ func TestSampleStreamAndFinal(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	writeWire(t, server, wireMessage{ID: m.ID, Result: json.RawMessage(`{"sourceTurnId":"turn","responseId":"r","text":null,"inputTokens":11,"cachedInputTokens":5,"outputTokens":2}`)})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSampleUnknownTriggerOmitted(t *testing.T) {
+	rpc, server := pair(t)
+	ctx := testContext(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := rpc.sample(ctx, "root", "turn", api.SampleRequest{Prompt: "test", Source: "composer_predictions", GenerationTrigger: "unknown"})
+		done <- err
+	}()
+	m := readWire(t, json.NewDecoder(server))
+	var p struct{ ResponsesapiClientMetadata map[string]string }
+	if json.Unmarshal(m.Params, &p) != nil || !maps.Equal(p.ResponsesapiClientMetadata, map[string]string{
+		"prediction_source_thread_id": "root", "prediction_source_turn_id": "turn",
+	}) {
+		t.Fatal("unexpected prediction metadata")
+	}
+	writeWire(t, server, wireMessage{ID: m.ID, Result: raw(map[string]string{"sourceTurnId": "turn", "responseId": "r"})})
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -134,6 +156,12 @@ func TestPredictionNoOpportunity(t *testing.T) {
 }
 
 func TestSampleLiveComposerOnly(t *testing.T) {
+	for _, trigger := range []string{"live", "catch_up"} {
+		t.Run(trigger, func(t *testing.T) { testComposerSample(t, trigger) })
+	}
+}
+
+func testComposerSample(t *testing.T, trigger string) {
 	session, fixture := sessionPair(t, "early-terminal")
 	service := backend.NewService(session, func([]string) ([]api.InputFile, error) { return nil, nil }, func([]string) error { return nil }, nil, nil)
 	ctx := testContext(t)
@@ -156,8 +184,14 @@ func TestSampleLiveComposerOnly(t *testing.T) {
 			return nil, false
 		}
 		calls.Add(1)
-		var p struct{ ThreadID, ExpectedTurnID, ThreadSource string }
-		if json.Unmarshal(m.Params, &p) != nil || p.ThreadID != "thread-native" || p.ExpectedTurnID != "run-native" || p.ThreadSource != "composer_predictions" {
+		var p struct {
+			ThreadID, ExpectedTurnID, ThreadSource, TurnTrigger string
+			ResponsesapiClientMetadata                          map[string]string
+		}
+		if json.Unmarshal(m.Params, &p) != nil || p.ThreadID != "thread-native" || p.ExpectedTurnID != "run-native" || p.ThreadSource != "composer_predictions" || p.TurnTrigger != p.ThreadSource ||
+			!maps.Equal(p.ResponsesapiClientMetadata, map[string]string{
+				"prediction_source_thread_id": "thread-native", "prediction_source_turn_id": "run-native", "prediction_trigger": trigger,
+			}) {
 			t.Error("incorrect target")
 		}
 		return map[string]string{"sourceTurnId": "run-native", "responseId": "response", "text": `{"suggestion":"next"}`}, true
@@ -168,19 +202,19 @@ func TestSampleLiveComposerOnly(t *testing.T) {
 	if key == "" {
 		t.Fatalf("no key %s %v", before.Phase, before.CanSend)
 	}
-	if got := service.ComposerPrediction(ctx, epoch, key); got != "next" {
+	if got := service.ComposerPrediction(ctx, epoch, key, trigger == "live"); got != "next" {
 		t.Fatal("missing prediction")
 	}
 	if err := service.SetPredictionsEnabled(false); err != nil {
 		t.Fatal(err)
 	}
-	if service.ComposerSnapshot().PredictionKey != "" || service.ComposerPrediction(ctx, epoch, key) != "" {
+	if service.ComposerSnapshot().PredictionKey != "" || service.ComposerPrediction(ctx, epoch, key, true) != "" {
 		t.Fatal("disabled preview")
 	}
 	if err := service.SetPredictionsEnabled(true); err != nil {
 		t.Fatal(err)
 	}
-	if service.ComposerSnapshot().PredictionKey != key || service.ComposerPrediction(ctx, epoch, key) != "next" || calls.Load() != 1 {
+	if service.ComposerSnapshot().PredictionKey != key || service.ComposerPrediction(ctx, epoch, key, true) != "next" || calls.Load() != 1 {
 		t.Fatal("duplicate")
 	}
 	if after := session.Snapshot(); after.Revision != before.Revision || len(after.Items) != len(before.Items) {

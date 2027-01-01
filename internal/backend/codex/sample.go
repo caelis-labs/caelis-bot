@@ -108,6 +108,16 @@ func (t *transport) sample(ctx context.Context, thread, turn string, r api.Sampl
 		params["threadSource"] = r.Source
 		params["turnTrigger"] = r.Source
 	}
+	if r.Source == "composer_predictions" {
+		metadata := map[string]string{
+			"prediction_source_thread_id": thread,
+			"prediction_source_turn_id":   turn,
+		}
+		if r.GenerationTrigger == "live" || r.GenerationTrigger == "catch_up" {
+			metadata["prediction_trigger"] = r.GenerationTrigger
+		}
+		params["responsesapiClientMetadata"] = metadata
+	}
 	var stream *sampleStream
 	if r.Deltas != nil {
 		params["stream"] = true

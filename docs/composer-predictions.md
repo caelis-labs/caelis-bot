@@ -79,6 +79,20 @@ Client version checks include sample at 0.164.0-alpha.11, interrupt override at
 0.167.0-alpha.1, model override at 0.173.0-alpha.4 and streaming at 0.175.0-alpha.2.
 These are observations of that build only.
 
+In this build, `runPrediction` passes the thread ID, latest turn ID and
+generation trigger to `sampleThread` as `responsesapiClientMetadata`. The
+paired `Resources/webview.asar` (SHA-256
+`a86afd07a59a80f4f4f2c980f919725d1f862be4206926edbe06f2d278ecbaa1`)
+shows two `requestUserMessagePrediction` paths. The completion handler uses
+`generationTrigger:"live"`. The composer query uses `generationTrigger:"catch_up"`.
+
+Bot maps the sending panel's immediate completion to `live` and a deferred
+request after clearing a draft or reopening the panel to `catch_up`.
+The Codex adapter sets `prediction_source_thread_id` and
+`prediction_source_turn_id` from the same native IDs as `threadId` and
+`expectedTurnId`. It omits `prediction_trigger` for unrecognized values.
+These labels confer no eligibility and make no claim about metering.
+
 No private config was fetched. Exact prompt, rollout, account-specific gates and
 effective model settings remain unknown. Observed High could be inherited or
 configured. Neither High nor a community proposal such as openai/codex#71376

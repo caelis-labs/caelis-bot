@@ -38,7 +38,8 @@ for(const engine of [chromium,webkit]){
      draft={revision:draft.revision+1,text:'',referenceIds:[]};
      return snapshot.lastReceipt={id,outcome:'accepted'};
     },
-    ComposerPrediction:(_,id)=>{
+    ComposerPrediction:(_,id,live)=>{
+     window.live=live;
      if(sessionStorage.getItem('cached')===id)return '继续写第二段。';
      window.counts.samples++;
      return new Promise(resolve=>{window.finishPrediction=()=>{sessionStorage.setItem('cached',id);resolve('继续写第二段。');};});
@@ -79,6 +80,7 @@ for(const engine of [chromium,webkit]){
   await editor.waitFor();
   assert.equal(await page.evaluate(()=>window.counts.samples),0);
   await send(1);
+  assert.equal(await page.evaluate(()=>window.live),true);
   await editor.fill('草稿');
   await page.waitForFunction(()=>window.counts.cancels===1);
   await page.evaluate(()=>window.finishPrediction());
@@ -155,6 +157,7 @@ for(const engine of [chromium,webkit]){
   assert.equal(await page.evaluate(()=>window.counts.samples),5);
   await editor.selectText();await editor.press('Backspace');
   await page.waitForFunction(()=>window.counts.samples===6);
+  assert.equal(await page.evaluate(()=>window.live),false);
   await page.evaluate(()=>window.finishPrediction());
   await preview.waitFor();
   assert.equal(await page.evaluate(()=>window.counts.samples),6);
