@@ -130,6 +130,7 @@ test('shipped project-owned assets use MITNC-1.0 while Whale Girl stays CC-BY-NC
 test('v5 validates presentation and visibility while v4 manifests retain their original contract',()=>{
  const reject=edit=>{const m=readManifest();edit(m);assert.throws(()=>validateManifest(m));};
  reject(m=>{m.characters[0].hidden=true;});
+ for(const value of [0,-1,"1.3",null])reject(m=>{m.characters[0].petScale=value;});
  reject(m=>{m.characters[1].hidden='yes';});
  reject(m=>{m.characters[1].variants[0].presentation.feedback.click='nod';});
  reject(m=>{m.characters[1].variants[0].presentation.turn=2;});
