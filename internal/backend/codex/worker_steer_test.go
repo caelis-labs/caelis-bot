@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/caelis-labs/caelis-bot/internal/backend"
 	"github.com/caelis-labs/caelis-bot/internal/backend/api"
@@ -256,5 +257,65 @@ func TestWorkbenchTextOnlyWorkerRejectsWholeImageMessage(t *testing.T) {
 	defer f.mu.Unlock()
 	if got.Outcome != "rejected" || d.sends != 1 {
 		t.Fatal("unsupported attachment was dispatched", got, d.sends)
+	}
+}
+
+func TestWorkbenchSettledActivityNeedsOriginalOwnerAndConfirmedRead(t *testing.T) {
+	s, f, _, m := workbenchPair(t)
+	s.workerIdleDelay = time.Millisecond
+	sendSynthetic(t, s, "parent-observe")
+	task := newTask(t, m, "worker-observe")
+	service := backend.NewService(s, nil, nil, nil, nil)
+	service.ConfigureWorkerTaskView(m)
+	s.mu.Lock()
+	thread := s.binding.Tasks[task.ID].Thread
+	s.mu.Unlock()
+	var reads atomic.Int32
+	var mismatch atomic.Bool
+	f.mu.Lock()
+	previous := f.handle
+	f.handle = func(msg wireMessage) (any, bool) {
+		if msg.Method == "thread/unsubscribe" {
+			return map[string]string{"status": "unsubscribed"}, true
+		}
+		if mismatch.Load() && msg.Method == "thread/read" && strings.Contains(string(msg.Params), thread) {
+			reads.Add(1)
+			return map[string]any{"thread": map[string]any{"id": "different-thread", "status": map[string]string{"type": "idle"}}}, true
+		}
+		return previous(msg)
+	}
+	f.mu.Unlock()
+	finishTask(s, f, task.ID, "completed")
+	waitWorkerRetired(t, s, thread)
+	mismatch.Store(true)
+
+	checkBlocked := func() {
+		t.Helper()
+		v, err := service.WorkerTaskObservation(t.Context(), task.ID)
+		if err != nil || v.CanContinue || v.SteerToken != "" {
+			t.Fatal("expected unavailable input", err, v.CanContinue)
+		}
+	}
+	s.mu.Lock()
+	r := s.binding.Tasks[task.ID]
+	r.Activity = ""
+	s.binding.LostOwnerTasks = map[string]bool{task.ID: true}
+	s.mu.Unlock()
+	checkBlocked()
+	s.mu.Lock()
+	delete(s.binding.LostOwnerTasks, task.ID)
+	watching := s.childWatching[thread]
+	s.mu.Unlock()
+	if watching || reads.Load() != 0 {
+		t.Fatal("observed lost owner")
+	}
+	checkBlocked()
+	waitWorkerRetired(t, s, thread)
+	checkBlocked()
+	s.mu.Lock()
+	failed := s.childObservationFailed[thread] && !s.childWatching[thread]
+	s.mu.Unlock()
+	if !failed || reads.Load() != 1 {
+		t.Fatal("mismatched read was not fenced", reads.Load())
 	}
 }

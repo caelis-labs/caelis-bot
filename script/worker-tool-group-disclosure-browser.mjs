@@ -1,9 +1,4 @@
-// Playwright / CDP UI regression for Worker tool-group visible-boundary disclosure:
-// current-turn tool groups stay open across tool completion, thinking pauses,
-// status refreshes, empty placeholders, hidden events, and appended tools;
-// they collapse only on a later standalone visible message or turn end.
-// Manual expand/collapse always wins over status updates, and the spinner
-// tracks genuine active execution.
+// Playwright regression for successful runs, live boundaries and manual disclosure.
 // Run against script/input-menu-preview.mjs via Playwright.
 async page=>{
  const base=new URL(page.url()).origin,errors=[];
@@ -76,7 +71,7 @@ async page=>{
  ];
 
  const groupDRunning=[
-  reply('t2-pD','turn-2','阶段 D：验证工具失败但轮次未结束时保持展开，直到下一段正文出现才收起。'),
+  reply('t2-pD','turn-2','阶段 D：验证失败命令保持独立显示。'),
   tool('d-r1','turn-2','read','package.json','{}','inProgress'),
   tool('d-e1','turn-2','execute','npm run build','building','inProgress'),
  ];
@@ -107,7 +102,7 @@ async page=>{
  ];
 
  const tallGroupRunning=[
-  reply('t2-pG','turn-2','阶段 G：验证上方长工具组因正文出现自动折叠时不产生滚动跳动。'),
+  reply('t2-pG','turn-2','阶段 G：验证最后一项并入长工具组时不产生滚动跳动。'),
   ...Array.from({length:12},(_,i)=>tool(`g-r${i}`,'turn-2','read',`src/file-${i}.ts`,`content ${i}`,i===11?'inProgress':'completed')),
  ];
  const tallGroupDone=[
@@ -134,7 +129,7 @@ async page=>{
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone]},
   // 3: B + blank assistant placeholder + hidden approval notice
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBHiddenEvents]},
-  // 4: C arrives -> B collapses once, C opens
+  // 4: C starts after the completed B run
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCRunning]},
   // 5: C streaming (manual collapse stays closed)
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCStreaming]},
@@ -142,9 +137,9 @@ async page=>{
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed]},
   // 7: D running
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDRunning]},
-  // 8: D failed (still open, spinner off)
+  // 8: D failed (standalone, spinner off)
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed]},
-  // 9: E running -> D collapses
+  // 9: E running after failure
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed,...groupERunning]},
   // 10: E cancelled (still open, spinner off)
   {status:'running',active:'turn-2',items:[...turn1,...baseTurn2,...groupBDone,...groupCFailed,...groupDFailed,...groupECancelled]},
@@ -156,7 +151,7 @@ async page=>{
   }))),
   // 22: tall group running (no message after it yet)
   {status:'running',active:'turn-2',items:[...throughF,...tallGroupRunning]},
-  // 23: tall group completed + visible belowAnchor -> collapses tall group
+  // 23: final read joins the folded run before belowAnchor
   {status:'running',active:'turn-2',items:[...throughF,...tallGroupDone,belowAnchor]},
   // 24: cancelled turn settles stale active group H
   {status:'cancelled',active:undefined,items:[...throughF,...tallGroupDone,belowAnchor,...groupStaleRunning]},
@@ -210,128 +205,126 @@ async page=>{
  };
  const spinnerCount=index=>triggerAt(index).locator('.worker-spinner').count();
 
- // Stage 0: group A (followed by t2-pB) defaults collapsed; running group B auto-expands with spinner.
- await turn2El.locator('[data-worker-message="b-o1"]').waitFor({state:'visible'});
- check(await triggerAt(0).getAttribute('aria-expanded')==='false','group A followed by visible prose should default collapsed');
- check(await triggerAt(1).getAttribute('aria-expanded')==='true','running mixed group B did not auto-expand');
- check(await spinnerCount(1)===1,'running group B missing spinner');
-
- await triggerAt(1).evaluate(btn=>{
-  window.__groupBMutations=[];
-  const obs=new MutationObserver(records=>{
-   for(const r of records)if(r.attributeName==='aria-expanded')window.__groupBMutations.push(btn.getAttribute('aria-expanded'));
-  });
-  obs.observe(btn,{attributes:true,attributeFilter:['aria-expanded']});
- });
-
- // Manually expand settled group A and verify updates never clobber it.
- await triggerAt(0).click();
- check(await triggerAt(0).getAttribute('aria-expanded')==='true','manual expand of settled group A failed');
- await turn2El.locator('[data-worker-message="a-r1"]').waitFor({state:'visible'});
-
- // Stage 1: partial completion -> group B stays expanded with spinner, zero mutations.
- await setStage(1);
- await page.waitForFunction(()=>document.querySelectorAll('.worker-turn')[1]?.querySelectorAll('.worker-tool-group')[1]?.querySelector('.worker-group-label')?.textContent?.includes('已读取文件并运行了命令'));
- check(await triggerAt(1).getAttribute('aria-expanded')==='true','group B collapsed while b-o1 was running');
- check(await spinnerCount(1)===1,'group B lost spinner while b-o1 was running');
- check(await triggerAt(0).getAttribute('aria-expanded')==='true','streaming update hijacked manually expanded group A');
- check((await page.evaluate(()=>window.__groupBMutations)).length===0,'group B flickered during partial completion');
-
- // Stage 2: all tools completed while model thinks -> group B STAYS OPEN, spinner turns OFF, zero mutations.
- await setStage(2);
- await groupAt(1).locator('.worker-group-label').getByText('已读取文件、运行命令并调用工具',{exact:true}).waitFor();
- check(await triggerAt(1).getAttribute('aria-expanded')==='true','completed group B collapsed prematurely without visible message boundary');
- check(await spinnerCount(1)===0,'completed group B still showed running spinner');
- check(await turn2El.locator('[data-worker-message="b-o1"]').isVisible(),'completed group B rows disappeared before visible message');
- check((await page.evaluate(()=>window.__groupBMutations)).length===0,'group B toggled when tools finished');
-
- // Stage 3: blank assistant placeholder & hidden approvalNotice do NOT collapse group B.
- await setStage(3);
- await page.waitForFunction(()=>Boolean(window.changedRows?.[3]?.includes('t2-b-blank')));
- await page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
- check(await triggerAt(1).getAttribute('aria-expanded')==='true','empty placeholder or hidden approval collapsed group B');
- check((await page.evaluate(()=>window.__groupBMutations)).length===0,'group B toggled on empty placeholder or hidden approval');
-
- // Stage 4: visible assistant message t2-pC arrives -> group B auto-collapses once, group C opens.
- await setStage(4);
- await groupAt(2).waitFor();
- await expectExpanded(triggerAt(1),'false','visible message t2-pC did not collapse group B');
- await expectExpanded(triggerAt(2),'true','running group C did not auto-expand');
- check(await triggerAt(0).getAttribute('aria-expanded')==='true','t2-pC hijacked manually expanded group A');
- check(JSON.stringify(await page.evaluate(()=>window.__groupBMutations))===JSON.stringify(['false']),
-  'unexpected group B transitions: '+JSON.stringify(await page.evaluate(()=>window.__groupBMutations)));
-
- // Stage 4 -> 5 -> 6: manual collapse on C survives streaming updates and failure.
- await triggerAt(2).click();
- check(await triggerAt(2).getAttribute('aria-expanded')==='false','manual collapse of running group C failed');
- await setStage(5);
- await page.waitForFunction(()=>document.querySelectorAll('.worker-turn')[1]?.querySelectorAll('.worker-tool-group')[2]?.querySelector('.worker-group-label')?.textContent?.includes('已读取文件'));
- check(await triggerAt(2).getAttribute('aria-expanded')==='false','streaming update hijacked manually collapsed group C');
- await setStage(6);
- await groupAt(2).locator('.worker-group-label').getByText('已读取文件、运行命令并调用工具',{exact:true}).waitFor();
- check(await triggerAt(2).getAttribute('aria-expanded')==='false','failed group C unexpectedly reopened');
-
- // Stage 7 -> 8 -> 9: untouched group D stays open after failure (spinner off), then collapses on t2-pE.
- await setStage(7);
- await groupAt(3).waitFor();
- await expectExpanded(triggerAt(3),'true','running group D did not auto-expand');
- check(await spinnerCount(3)===1,'running group D missing spinner');
- await setStage(8);
- await groupAt(3).locator('.worker-group-label').getByText('已读取文件并运行了命令',{exact:true}).waitFor();
- check(await triggerAt(3).getAttribute('aria-expanded')==='true','failed group D collapsed prematurely before visible message');
- check(await spinnerCount(3)===0,'failed group D still showed spinner');
- await setStage(9);
- await groupAt(4).waitFor();
- await expectExpanded(triggerAt(3),'false','visible message t2-pE did not collapse group D');
- await expectExpanded(triggerAt(4),'true','running group E did not auto-expand');
-
- // Stage 10 -> 11: untouched group E stays open after cancel (spinner off), then collapses on t2-pF.
- await setStage(10);
- await groupAt(4).locator('.worker-group-label').getByText('已运行命令 · 工具',{exact:true}).waitFor();
- check(await triggerAt(4).getAttribute('aria-expanded')==='true','cancelled group E collapsed prematurely before visible message');
- check(await spinnerCount(4)===0,'cancelled group E still showed spinner');
-
- // Stage 11 -> 17: continuous command append (running -> idle -> running -> idle) stays open with 0 mutations.
- const detail=id=>turn2El.locator('[data-worker-message="f-e'+id+'"] > button');
- const advanceCommands=async(count,running,open)=>{
-  const stage=12+(count-2)*2+Number(!running);
-  await setStage(stage);
-  await groupAt(5).locator('.worker-group-label').getByText(running?'正在运行命令':'已运行命令',{exact:true}).waitFor();
-  const changed=await page.evaluate(n=>window.changedRows?.[n],stage);
-  check(changed?.length===1&&changed[0]==='f-e'+count,'expected one changed command at '+stage+': '+JSON.stringify(changed));
-  check(await triggerAt(5).getAttribute('aria-expanded')===String(open),'unexpected group F state at stage '+stage);
-  check(await spinnerCount(5)===(running?1:0),'unexpected group F spinner at stage '+stage);
+ // A run contains only consecutive successful calls. Active and unsuccessful
+ // calls keep their own status, and must not be hidden in a summary.
+ const item=id=>turn2El.locator('[data-worker-message="'+id+'"]');
+ const label=async(index,text,open,spinning=false)=>{
+  await triggerAt(index).locator('.worker-group-label').getByText(text,{exact:true}).waitFor();
+  await expectExpanded(triggerAt(index),String(open),text+' disclosure');
+  check(await spinnerCount(index)===Number(spinning),text+' spinner');
  };
- await setStage(11);
- await expectExpanded(triggerAt(4),'false','visible message t2-pF did not collapse group E');
- await detail(1).click();
- await advanceCommands(2,true,true);
- check(await detail(1).getAttribute('aria-expanded')==='true','first detail lost on append');
- await triggerAt(5).evaluate(btn=>{
-  window.__groupFMutations=[];
-  const obs=new MutationObserver(records=>{
-   for(const r of records)if(r.attributeName==='aria-expanded')window.__groupFMutations.push(btn.getAttribute('aria-expanded'));
-  });
-  obs.observe(btn,{attributes:true,attributeFilter:['aria-expanded']});
+ const stage=async n=>{
+  await setStage(n);
+  await page.waitForFunction(n=>window.changedRows?.[n],n);
+ };
+ const standalone=async(id,spinning)=>{
+  const row=item(id);
+  await row.waitFor({state:'visible'});
+  check(await row.evaluate(el=>el.parentElement.classList.contains('worker-turn-process-body')),id+' incorrectly grouped');
+  await row.locator('.worker-spinner').waitFor({state:spinning?'visible':'detached'});
+ };
+ const watch=async button=>button.evaluate(btn=>{
+  window.groupChanges=[];
+  new MutationObserver(records=>window.groupChanges.push(...records.map(r=>r.oldValue)))
+   .observe(btn,{attributes:true,attributeOldValue:true,attributeFilter:['aria-expanded']});
  });
- await detail(2).click();
- await turn2El.locator('[data-worker-message="f-e2"] .worker-command-original').waitFor({state:'visible'});
- await advanceCommands(2,false,true);
- await advanceCommands(3,true,true);
- await advanceCommands(3,false,true);
- check((await page.evaluate(()=>window.__groupFMutations)).length===0,'group F flickered across idle/append transitions');
+ const stable=async button=>{
+  check(await button.evaluate(btn=>btn.isConnected&&window.groupChanges.length===0),'disclosure flickered');
+ };
+ const pair='已运行 1 条命令 · 工具调用（1）';
+ await label(0,pair,false);
+ await standalone('b-r1',false);
+ await standalone('b-e1',true);
+ await label(1,'正在使用工具',true,true);
+ await item('b-o1').waitFor();
+ const activeB=await triggerAt(1).elementHandle();
+ await watch(activeB);
+ await triggerAt(0).click();
+ await item('a-r1').waitFor();
+ await stage(1);
+ await label(1,pair,false);
+ await label(2,'正在使用工具',true,true);
+ await stable(activeB);
+ await stage(2);
+ const doneB='已运行 1 条命令 · 工具调用（2）';
+ await label(1,doneB,false);
+ await triggerAt(1).click();
+ for(const id of ['b-r1','b-e1','b-o1'])await item(id).waitFor();
+ const settledB=await triggerAt(1).elementHandle();
+ await watch(settledB);
+ await stage(3);
+ const hidden=await page.evaluate(()=>window.changedRows[3]);
+ check(hidden.includes('t2-b-blank')&&hidden.includes('t2-b-approval'),'missing hidden boundary updates');
+ await label(1,doneB,true);
+ await stage(4);
+ await standalone('c-r1',true);
+ await standalone('c-e1',true);
+ const liveCommand=item('c-e1').locator(':scope > button');
+ await liveCommand.click();
+ await expectExpanded(liveCommand,'true','live command detail did not open');
+ await liveCommand.click();
+ await expectExpanded(liveCommand,'false','live command detail did not close');
+ await stable(settledB);
+ await label(0,pair,true);
+ await label(1,doneB,true);
 
- // Manual collapse on group F survives idle -> append(5) -> running -> idle -> append(6).
- await advanceCommands(4,true,true);
- await triggerAt(5).click();
- check(await triggerAt(5).getAttribute('aria-expanded')==='false','manual collapse on group F failed');
- await advanceCommands(4,false,false);
- await advanceCommands(5,true,false);
- await advanceCommands(5,false,false);
- await advanceCommands(6,true,false);
- await advanceCommands(6,false,false);
+ // A manually collapsed live tool stays closed across completion and prose.
+ await stage(5);
+ await standalone('c-r1',false);
+ await standalone('c-e1',true);
+ await expectExpanded(liveCommand,'false','streaming reopened a closed command');
+ await label(2,'正在使用工具',true,true);
+ await triggerAt(2).click();
+ await stage(6);
+ await standalone('c-e1',false);
+ await expectExpanded(liveCommand,'false','failure reopened a closed command');
+ await label(2,'已调用工具',false);
+ await stage(7);
+ await standalone('d-r1',true);
+ await standalone('d-e1',true);
+ await label(2,'已调用工具',false);
+ await stage(8);
+ await standalone('d-r1',false);
+ await standalone('d-e1',false);
+ await stage(9);
+ await standalone('e-e1',true);
+ await label(3,'正在使用工具',true,true);
+ await stage(10);
+ await standalone('e-e1',false);
+ await label(3,'工具',true);
+ await stage(11);
+ await label(3,'工具',false);
 
- // Tall group G stays open while running, then auto-collapses when visible belowAnchor arrives without jumping scroll.
+ // The first inspected command becomes the first member of a growing run.
+ const detail=n=>item('f-e'+n).locator(':scope > button');
+ await detail(1).click();
+ await item('f-e1').locator('.worker-command-original').waitFor();
+ let run;
+ for(let count=2;count<=6;count++)for(const running of [true,false]){
+  const n=12+(count-2)*2+Number(!running);
+  await stage(n);
+  const changed=await page.evaluate(n=>window.changedRows[n],n);
+  check(changed.length===1&&changed[0]==='f-e'+count,'expected one changed command at '+n+': '+JSON.stringify(changed));
+  if(running)await standalone('f-e'+count,true);
+  const completed=count-Number(running);
+  if(completed>1)await label(4,'已运行 '+completed+' 条命令',completed<4);
+  if(count<=3)await expectExpanded(detail(1),'true','first detail lost on append');
+  if(count===2&&!running){
+   run=await triggerAt(4).elementHandle();
+   await watch(run);
+   await detail(2).click();
+   await item('f-e2').locator('.worker-command-original').waitFor();
+  }
+  if(count===3)await expectExpanded(detail(2),'true','second detail lost on append');
+  if(count===4&&running){
+   await stable(run);
+   await triggerAt(4).click();
+   await expectExpanded(triggerAt(4),'false','manual collapse failed');
+   await watch(run);
+  }
+ }
+ await stable(run);
+ // The last live row joins the tall run as prose arrives. Preserve the reading anchor.
  const scrollEl=page.locator('.worker-chat-scroll');
  const belowEl=turn2El.locator('[data-worker-message="t2-below-anchor"]');
  const painted=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve))));
@@ -346,9 +339,10 @@ async page=>{
  for(const mode of ['following','non-following']){
   await setStage(22);
   await page.reload();
-  await groupAt(6).waitFor();
-  await expectExpanded(triggerAt(6),'true','running tall group G did not expand');
-  check(await triggerAt(5).getAttribute('aria-expanded')==='false','reloaded group F did not collapse behind t2-pG');
+  await groupAt(5).waitFor();
+  await label(5,'工具调用（11）',false);
+  await standalone('g-r11',true);
+  check(await triggerAt(4).getAttribute('aria-expanded')==='false','reloaded group F did not collapse behind t2-pG');
   await painted();
   if(mode==='non-following'){
    await scrollEl.hover();
@@ -359,7 +353,7 @@ async page=>{
   const beforeTop=await scrollEl.evaluate(el=>el.scrollTop);
   await setStage(23);
   await belowEl.waitFor({state:'visible'});
-  await expectExpanded(triggerAt(6),'false','visible belowAnchor did not collapse tall group G');
+  await label(5,'工具调用（12）',false);
   await painted();
   const after=await measureWithBelow();
   if(mode==='following'){
@@ -369,14 +363,15 @@ async page=>{
   }else{
    check(!after.following,'collapse changed non-follow mode');
    scrollDeltas[mode]=Math.abs(await scrollEl.evaluate(el=>el.scrollTop)-beforeTop);
+   check(scrollDeltas[mode]<=2,'reading position jumped '+JSON.stringify(after));
   }
  }
 
  // Turn cancellation collapses stale active group H and clears spinner.
  await setStage(24);
  await turn2El.locator('.worker-turn-terminal[data-state="cancelled"]').waitFor();
- await expectExpanded(triggerAt(7),'false','cancelled turn did not collapse stale active tool group');
- check(await spinnerCount(7)===0,'cancelled turn kept spinner active on stale group H');
+ await label(6,'工具',false);
+ check(await spinnerCount(6)===0,'cancelled turn kept spinner active on stale group H');
 
  // Reload from history: all completed/cancelled/historic groups default collapsed, manual expand/collapse works.
  await page.reload();
@@ -398,7 +393,7 @@ async page=>{
  check(await historicGroup.getAttribute('aria-expanded')==='false','historic tool group did not manually close');
  check(await triggerAt(0).getAttribute('aria-expanded')==='false','reopened group A did not default collapsed');
  check(await triggerAt(1).getAttribute('aria-expanded')==='false','reopened group B did not default collapsed');
- check(await triggerAt(7).getAttribute('aria-expanded')==='false','reopened cancelled group H did not default collapsed');
+ check(await triggerAt(6).getAttribute('aria-expanded')==='false','reopened cancelled group H did not default collapsed');
 
  check(!errors.length,'page errors: '+errors.join('; '));
  return {passed:true,scrollDeltas,errors:errors.length};

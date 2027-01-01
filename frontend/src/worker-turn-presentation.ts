@@ -302,7 +302,7 @@ export function partitionWorkerTurn(turn: WorkerTurn, options: {
  historic?: boolean;
 }): WorkerTurnPartition {
  const input = turn.rows[0]?.role === 'user' ? turn.rows[0] : undefined;
- const body = input ? turn.rows.slice(1) : turn.rows;
+ const rows = input ? turn.rows.slice(1) : turn.rows;
 
  const taskTerminal = options.isLatestTurn && !options.historic &&
    (!options.activeTurn || !turn.turnKey || options.activeTurn === turn.turnKey)
@@ -317,8 +317,13 @@ export function partitionWorkerTurn(turn: WorkerTurn, options: {
   : !workerTerminal.has(options.taskStatus ?? '') && !unconfirmed && (latestActive || turn.rows.some(row => workerItemActive(row.status))));
 
  if (running) {
-  return {input, process: body, running: true};
+  return {input, process: rows, running: true};
  }
+
+ // A terminal turn rules out a live tool, but does not tell us whether
+ // that particular operation succeeded. Preserve the native evidence.
+ const body = terminalState ? rows.map(row => row.tool && workerItemActive(row.status || row.tool.status)
+  ? {...row, status: 'unknown'} : row) : rows;
 
  // A stopped execution can have no attributed output and no insertion
  // receipt. Only the original turn can settle this row's execution status.
